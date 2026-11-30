@@ -20,7 +20,12 @@ export function storefrontCurrency(cookies: {
 }): string | undefined {
 	const raw = cookies.get(STOREFRONT_CURRENCY_COOKIE)?.value;
 	if (!raw) return undefined;
-	return currencyCode(decodeURIComponent(raw));
+	// A hand-edited cookie can hold a malformed escape; treat it as unset.
+	try {
+		return currencyCode(decodeURIComponent(raw));
+	} catch {
+		return undefined;
+	}
 }
 
 function currencyCode(value: unknown): string | undefined {

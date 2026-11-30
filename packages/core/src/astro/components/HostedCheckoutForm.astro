@@ -845,6 +845,9 @@ const payHint = onPage
           if (!res.ok) {
             throw new Error(await errorMessage(res, "Couldn't save that. Please try again."));
           }
+          // The location changed while this was on its way: its rates are
+          // gone, so don't confirm the old choice or turn Pay back on.
+          if (!methStep || methStep.hidden) return;
           window.dispatchEvent(
             new CustomEvent("dashcommerce:cart-updated", {
               detail: { silent: true, shippingChosen: true },

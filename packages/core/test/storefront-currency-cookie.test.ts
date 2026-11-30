@@ -91,6 +91,7 @@ describe("storefrontCurrency", () => {
 
 	it("returns nothing before the first cart response, or for a value that isn't a currency code", () => {
 		expect(storefrontCurrency(jar())).toBeUndefined();
+		expect(storefrontCurrency(jar("%E0%A4%A"))).toBeUndefined();
 		expect(storefrontCurrency(jar("<script>"))).toBeUndefined();
 		expect(storefrontCurrency(jar("KESX"))).toBeUndefined();
 	});
