@@ -10,6 +10,12 @@
  * Listens for `dashcommerce:cart-updated` and refetches on every
  * update so the totals stay in sync with payment-form state changes
  * the host page may trigger.
+ *
+ * A checkout form whose shopper changes the delivery location sends
+ * `dashcommerce:shipping-pending`: the old shipping and tax no longer
+ * apply, so the summary hides them (and the total) until a
+ * `dashcommerce:cart-updated` with `detail.shippingChosen` says new rates
+ * are chosen.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -84,11 +90,19 @@ export function shippingTotalRow(
 	method: { label: string } | undefined,
 	total: Money,
 	format: (m: Money) => string,
+	pending = false,
 ): { label: string; value: string } | null {
+	if (pending) return { label: "Shipping", value: "Choose an option" };
 	if (!shippingPicker && method) {
 		return { label: `Shipping · ${method.label}`, value: total.amount > 0 ? format(total) : "Free" };
 	}
 	return total.amount > 0 ? { label: "Shipping", value: format(total) } : null;
+}
+
+/** Events that tell the summary new shipping rates are chosen. */
+export function choosesShipping(event: Event): boolean {
+	const detail = (event as CustomEvent<{ shippingChosen?: boolean } | null>).detail;
+	return detail?.shippingChosen === true;
 }
 
 export interface CheckoutSidebarIslandProps {
@@ -117,6 +131,8 @@ export default function CheckoutSidebarIsland({
 	const [methods, setMethods] = useState<ShippingRateOption[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
+	// The location changed: old shipping and tax are hidden until new rates are chosen.
+	const [shippingPending, setShippingPending] = useState(false);
 
 	const reload = useCallback(async () => {
 		try {
@@ -144,9 +160,17 @@ export default function CheckoutSidebarIsland({
 
 	useEffect(() => {
 		reload();
-		const onUpdate = () => reload();
+		const onUpdate = (event: Event) => {
+			if (choosesShipping(event)) setShippingPending(false);
+			reload();
+		};
+		const onPending = () => setShippingPending(true);
 		window.addEventListener("dashcommerce:cart-updated", onUpdate);
-		return () => window.removeEventListener("dashcommerce:cart-updated", onUpdate);
+		window.addEventListener("dashcommerce:shipping-pending", onPending);
+		return () => {
+			window.removeEventListener("dashcommerce:cart-updated", onUpdate);
+			window.removeEventListener("dashcommerce:shipping-pending", onPending);
+		};
 	}, [reload]);
 
 	async function pickMethod(methodId: string) {
@@ -166,6 +190,7 @@ export default function CheckoutSidebarIsland({
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
+			setShippingPending(false);
 			window.dispatchEvent(
 				new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
 			);
@@ -276,8 +301,12 @@ export default function CheckoutSidebarIsland({
 					</div>
 				)}
 				{(() => {
-					const row = shippingTotalRow(shippingPicker, cart.shippingMethod, cart.shippingTotal, (m) =>
-						formatMoney(m, locale),
+					const row = shippingTotalRow(
+						shippingPicker,
+						cart.shippingMethod,
+						cart.shippingTotal,
+						(m) => formatMoney(m, locale),
+						shippingPending,
 					);
 					return row ? (
 						<div className="dc-row">
@@ -286,7 +315,7 @@ export default function CheckoutSidebarIsland({
 						</div>
 					) : null;
 				})()}
-				{taxRows(cart.taxLines, cart.taxTotal).map((row, i) => (
+				{(shippingPending ? [] : taxRows(cart.taxLines, cart.taxTotal)).map((row, i) => (
 					<div className="dc-row" key={`${i}-${row.label}`}>
 						<span>{row.label}</span>
 						<span>{formatMoney(row.amount, locale)}</span>
@@ -294,7 +323,7 @@ export default function CheckoutSidebarIsland({
 				))}
 				<div className="dc-row dc-row-grand">
 					<strong>Total</strong>
-					<strong>{formatMoney(cart.total, locale)}</strong>
+					<strong>{shippingPending ? "—" : formatMoney(cart.total, locale)}</strong>
 				</div>
 			</section>
 

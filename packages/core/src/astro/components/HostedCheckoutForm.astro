@@ -719,7 +719,11 @@ const payHint = onPage
   // A changed postcode can change the zone, so once rates are showing,
   // fetch them again for the new postcode, and keep Pay off until then.
   if (!digitalOnly && locForm) {
+    // Tell the order summary the old shipping and tax no longer apply.
+    const markShippingPending = () =>
+      window.dispatchEvent(new CustomEvent("dashcommerce:shipping-pending"));
     postalInput?.addEventListener("change", () => {
+      markShippingPending();
       if (!methStep || methStep.hidden) return;
       methStep.hidden = true;
       if (payBtn) payBtn.disabled = true;
@@ -729,6 +733,7 @@ const payHint = onPage
     // So does a changed country, region or area.
     for (const select of [countrySelect, regionSelect, areaSelect]) {
       select?.addEventListener("change", () => {
+        markShippingPending();
         if (!methStep || methStep.hidden) return;
         // Old rates no longer apply: hide them and keep Pay off, then fetch
         // new ones once the shopper has filled in what's now required.
@@ -841,7 +846,9 @@ const payHint = onPage
             throw new Error(await errorMessage(res, "Couldn't save that. Please try again."));
           }
           window.dispatchEvent(
-            new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
+            new CustomEvent("dashcommerce:cart-updated", {
+              detail: { silent: true, shippingChosen: true },
+            }),
           );
           if (payBtn) payBtn.disabled = false;
           if (payStep) payStep.dataset.ready = "1";

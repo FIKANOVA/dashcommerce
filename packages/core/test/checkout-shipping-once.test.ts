@@ -7,7 +7,11 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { shippingTotalRow, showsShippingOptions } from "../src/astro/islands/CheckoutSidebarIsland";
+import {
+	choosesShipping,
+	shippingTotalRow,
+	showsShippingOptions,
+} from "../src/astro/islands/CheckoutSidebarIsland";
 
 const kes = (amount: number) => ({ amount, currency: "KES" });
 const format = (m: { amount: number; currency: string }) =>
@@ -62,5 +66,38 @@ describe("wiring", () => {
 		expect(read("../../starter/src/pages/checkout.astro")).toMatch(
 			/<CheckoutSidebar\b[^>]*\bshippingPicker=\{useStripeElements\}/,
 		);
+	});
+});
+
+describe("the summary after a location change", () => {
+	const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+
+	it("shows a pending shipping row instead of the old price", () => {
+		for (const picker of [true, false]) {
+			expect(shippingTotalRow(picker, { label: "Standard shipping" }, kes(500), format, true)).toEqual({
+				label: "Shipping",
+				value: "Choose an option",
+			});
+		}
+	});
+
+	it("clears the pending state only when new rates are chosen", () => {
+		const updated = (detail: unknown) => new CustomEvent("dashcommerce:cart-updated", { detail });
+		expect(choosesShipping(updated({ silent: true, shippingChosen: true }))).toBe(true);
+		expect(choosesShipping(updated({ silent: true }))).toBe(false);
+		expect(choosesShipping(updated(null))).toBe(false);
+	});
+
+	it("hides the old tax lines and total while pending", () => {
+		const island = read("../src/astro/islands/CheckoutSidebarIsland.tsx");
+		expect(island).toContain('window.addEventListener("dashcommerce:shipping-pending", onPending);');
+		expect(island).toContain("(shippingPending ? [] : taxRows(cart.taxLines, cart.taxTotal))");
+		expect(island).toContain('shippingPending ? "—" : formatMoney(cart.total, locale)');
+	});
+
+	it("the hosted form marks shipping pending on a location change and says when rates are chosen", () => {
+		const form = read("../src/astro/components/HostedCheckoutForm.astro");
+		expect(form.match(/markShippingPending\(\);/g)?.length).toBe(2);
+		expect(form).toContain("detail: { silent: true, shippingChosen: true },");
 	});
 });
