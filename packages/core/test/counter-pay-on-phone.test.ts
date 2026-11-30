@@ -268,6 +268,8 @@ describe("Pay on their phone", () => {
 			type: "charge.succeeded",
 			orderDraftId: draft,
 			paymentReference: `mock_counter_${draft}`,
+			// Paystack sends one reference as both.
+			checkoutReference: `mock_counter_${draft}`,
 			amount: 160_000,
 			currency: "KES",
 			email: EDITOR_USER.email,
