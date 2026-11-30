@@ -114,6 +114,11 @@ function counterKey(orderDraftId: string): string {
 	return `counter:${orderDraftId}`;
 }
 
+/** Whether a provider's error is about the payer's email address. */
+export function refusesEmail(message: string): boolean {
+	return /e-?mail/i.test(message);
+}
+
 function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -543,6 +548,12 @@ async function startSale(
 			orderDraftId,
 			error: message,
 		});
+		// No customer email was entered, so the seller's stood in, and the
+		// provider refused it (Paystack refuses a dev sign-in's
+		// `dev@emdash.local`, say). Only the customer's email can fix that.
+		if (!input.customerEmail && refusesEmail(message)) {
+			return fail("Enter the customer's email to take this payment.", 400);
+		}
 		return fail(`${provider.label} couldn't start the payment: ${message}`, 502);
 	}
 

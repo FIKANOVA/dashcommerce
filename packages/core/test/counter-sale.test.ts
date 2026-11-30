@@ -24,7 +24,13 @@ afterEach(() => resetPaymentProviders());
 type Caller = { id: string; email: string; role: number } | undefined;
 
 /** A Kenyan shop whose provider takes phone prompts and card terminals. */
-function shop(opts: { status?: () => PaymentStatusResult } = {}) {
+function shop(
+	opts: {
+		status?: () => PaymentStatusResult;
+		/** Runs when the provider is asked to start; throw to refuse. */
+		onStart?: (input: StartInPersonPaymentInput) => void;
+	} = {},
+) {
 	const started: StartInPersonPaymentInput[] = [];
 	let live: PaymentStatusResult = { status: "pending" };
 	registerPaymentProvider(
@@ -33,7 +39,10 @@ function shop(opts: { status?: () => PaymentStatusResult } = {}) {
 			inPerson: {
 				methods: ["phone", "terminal"],
 				terminals: [{ id: "TERM_front", name: "Front till" }],
-				onStart: (input) => started.push(input),
+				onStart: (input) => {
+					started.push(input);
+					opts.onStart?.(input);
+				},
 			},
 		}),
 	);
@@ -512,5 +521,49 @@ describe("counter sale: the customer", () => {
 			},
 		});
 		expect(bad.status).toBe(400);
+	});
+});
+
+describe("counter sale: the provider refuses the stand-in email", () => {
+	/** Paystack's answer to an address it won't take, such as a dev sign-in's. */
+	const refuseEmail = (input: StartInPersonPaymentInput) => {
+		if (input.customer.email === EDITOR_USER.email) throw new Error("Invalid Email Address Passed");
+	};
+
+	it("asks for the customer's email when none was entered", async () => {
+		const { ctx, kvStore } = shop({ onStart: refuseEmail });
+		const before = await stock(ctx);
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, { input: PHONE_SALE });
+		expect(res.status).toBe(400);
+		expect((res.body.error as { message: string }).message).toBe(
+			"Enter the customer's email to take this payment.",
+		);
+		// Nothing is left held.
+		expect([...kvStore.keys()].some((k) => k.startsWith("lock:"))).toBe(false);
+		expect(await stock(ctx)).toBe(before);
+	});
+
+	it("passes on the provider's own message when the customer's email was entered", async () => {
+		const { ctx } = shop({
+			onStart: () => {
+				throw new Error("Invalid Email Address Passed");
+			},
+		});
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: { ...PHONE_SALE, customerEmail: "fan@example.com" },
+		});
+		expect(res.status).toBe(502);
+		expect((res.body.error as { message: string }).message).toContain("Invalid Email Address Passed");
+	});
+
+	it("doesn't swallow other refusals", async () => {
+		const { ctx } = shop({
+			onStart: () => {
+				throw new Error("Insufficient balance");
+			},
+		});
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, { input: PHONE_SALE });
+		expect(res.status).toBe(502);
+		expect((res.body.error as { message: string }).message).toContain("Insufficient balance");
 	});
 });

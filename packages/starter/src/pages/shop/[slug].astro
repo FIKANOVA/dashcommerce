@@ -6,7 +6,7 @@ import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/a
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { formatPrice } from "../../lib/price";
-import { storefrontCurrency } from "@dashcommerce/core/astro";
+import { shopperCurrency } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
@@ -74,7 +74,7 @@ const firstCurrency = Object.keys(priceMap)[0];
 const firstPrice    = firstCurrency ? priceMap[firstCurrency] : undefined;
 const canonical     = `${Astro.url.origin}/shop/${d.slug ?? record.id}`;
 
-const currency = storefrontCurrency(Astro.cookies);
+const currency = await shopperCurrency(Astro.cookies);
 
 const relatedCards = related.map((p) => {
   const pm = p.data.prices as PriceMap;

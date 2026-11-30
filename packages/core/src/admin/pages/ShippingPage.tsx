@@ -43,6 +43,7 @@ import type {
 	ShippingZone,
 } from "../../types";
 import { normalizeShippingShape, type ShippingShape } from "../shipping-shape";
+import { duplicateMethodNames, partlyCoveredCountries } from "../shipping-warnings";
 import { getCountryName } from "../../data/countries";
 import { REGION_TABLE, regionLabel, regionName } from "../../data/regions";
 import { T } from "../theme";
@@ -78,6 +79,10 @@ export function ShippingPage() {
 
 	const [editingZone, setEditingZone] = useState<ShippingZone | null>(null);
 	const [creatingZone, setCreatingZone] = useState(false);
+	// A new zone's starting values, e.g. a country-wide zone for a partly covered country.
+	const [zoneDraft, setZoneDraft] = useState<Pick<ShippingZone, "name" | "locations"> | null>(
+		null,
+	);
 	const [editingMethod, setEditingMethod] = useState<{
 		zoneId: string;
 		method: ShippingMethod | null;
@@ -203,6 +208,13 @@ export function ShippingPage() {
 						Add zone
 					</Button>
 				</div>
+				<CoverageWarnings
+					zones={data.zones}
+					onAddCountryZone={(country) => {
+						setZoneDraft({ name: `Rest of ${getCountryName(country)}`, locations: [{ country }] });
+						setCreatingZone(true);
+					}}
+				/>
 				{data.zones.length === 0 ? (
 					<EmptyState
 						title="No shipping zones"
@@ -299,9 +311,11 @@ export function ShippingPage() {
 				<ZoneEditor
 					key={editingZone?.id ?? "new-zone"}
 					initial={editingZone}
+					draft={zoneDraft}
 					onClose={() => {
 						setEditingZone(null);
 						setCreatingZone(false);
+						setZoneDraft(null);
 					}}
 					onSave={async (patch) => {
 						try {
@@ -317,6 +331,7 @@ export function ShippingPage() {
 							}
 							setEditingZone(null);
 							setCreatingZone(false);
+							setZoneDraft(null);
 							await reload();
 						} catch (err) {
 							toast.error(
@@ -397,6 +412,51 @@ export function ShippingPage() {
 				/>
 			)}
 		</div>
+	);
+}
+
+/**
+ * One warning per country that only zones limited by county, area or
+ * postcode name, with a button to add a zone for the rest of it.
+ */
+export function CoverageWarnings({
+	zones,
+	onAddCountryZone,
+}: {
+	zones: ShippingZone[];
+	onAddCountryZone: (country: string) => void;
+}) {
+	return (
+		<>
+			{partlyCoveredCountries(zones).map((country) => (
+				<Alert
+					key={country}
+					type="warning"
+					title={`Shoppers elsewhere in ${getCountryName(country)} see no shipping options.`}
+				>
+					<p style={{ margin: "0 0 8px" }}>
+						Every zone that names {getCountryName(country)} is limited to some counties, areas or
+						postcodes.
+					</p>
+					<Button size="sm" onClick={() => onAddCountryZone(country)}>
+						Add a country-wide zone
+					</Button>
+				</Alert>
+			))}
+		</>
+	);
+}
+
+/** One warning per name that two of a zone's methods share. */
+export function DuplicateMethodWarnings({ methods }: { methods: ShippingMethod[] }) {
+	return (
+		<>
+			{duplicateMethodNames(methods).map((name) => (
+				<Alert key={name.toLowerCase()} type="warning">
+					Two methods in this zone are called '{name}'; shoppers can't tell them apart.
+				</Alert>
+			))}
+		</>
 	);
 }
 
@@ -486,6 +546,7 @@ function ZoneCard({
 						Add method
 					</Button>
 				</div>
+				<DuplicateMethodWarnings methods={methods} />
 				{methods.length === 0 ? (
 					<p style={{ color: T.textMuted, fontSize: "0.85em", margin: "4px 0 0" }}>
 						No methods yet — customers in this zone won't see any shipping
@@ -589,17 +650,20 @@ function MethodCostSummary({ method }: { method: ShippingMethod }) {
 
 function ZoneEditor({
 	initial,
+	draft,
 	onClose,
 	onSave,
 }: {
 	initial: ShippingZone | null;
+	/** Starting values for a new zone. */
+	draft?: Pick<ShippingZone, "name" | "locations"> | null;
 	onClose: () => void;
 	onSave: (patch: Partial<ShippingZone>) => Promise<void>;
 }) {
 	const countryOpts = useMemo(() => countryOptions(), []);
-	const [name, setName] = useState(initial?.name ?? "");
+	const [name, setName] = useState(initial?.name ?? draft?.name ?? "");
 	const [countries, setCountries] = useState<string[]>(
-		initial?.locations.map((l) => l.country) ?? [],
+		(initial ?? draft)?.locations.map((l) => l.country) ?? [],
 	);
 	// Region codes by country. Empty means the whole country.
 	const [regions, setRegions] = useState<Record<string, string[]>>(() =>
