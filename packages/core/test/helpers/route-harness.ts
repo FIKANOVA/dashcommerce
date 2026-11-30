@@ -4,6 +4,9 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { readStock, stockTarget } from "../../src/inventory/stock";
+import { normalizeProductFields } from "../../src/products/normalize";
+import { getVariant } from "../../src/products/variants";
 import sandbox from "../../src/sandbox-entry";
 import { DASHCOMMERCE_STORAGE } from "../../src/storage-collections";
 import type { CartState } from "../../src/types";
@@ -60,7 +63,10 @@ export function makeRouteContext(
 						const all = Array.from(col.entries()).map(([id, data]) => ({ id, data }));
 						const where = opts?.where;
 						const items = where
-							? all.filter((item) => Object.entries(where).every(([k, v]) => item.data[k] === v))
+							? all.filter((item) =>
+									// null matches a missing field, like EmDash's IS NULL.
+									Object.entries(where).every(([k, v]) => (item.data[k] ?? null) === v),
+								)
 							: all;
 						return { items, hasMore: false };
 					},
@@ -104,6 +110,9 @@ export function makeRouteContext(
 		],
 	]);
 
+	/** Draft revisions staged by `content.update`, by product id. */
+	const drafts = new Map<string, Row>();
+
 	const logs: Array<{ level: string; msg: string; meta?: unknown }> = [];
 	const log =
 		(level: string) =>
@@ -136,9 +145,12 @@ export function makeRouteContext(
 			async list(collection: string) {
 				return { items: collection === "products" ? [...products.values()] : [], hasMore: false };
 			},
+			// Like EmDash 1.6's updateDraftAware on a collection with
+			// revisions: the write is staged as a draft and the live row
+			// (what `get` returns) doesn't change.
 			async update(collection: string, id: string, patch: Row) {
 				const product = collection === "products" ? products.get(id) : undefined;
-				if (product) product.data = { ...product.data, ...patch };
+				if (product) drafts.set(id, { ...(drafts.get(id) ?? product.data), ...patch });
 				return product ?? null;
 			},
 		},
@@ -148,7 +160,7 @@ export function makeRouteContext(
 		log: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
 	} as unknown as PluginContext;
 
-	return { ctx, getCol, kvStore, logs, products };
+	return { ctx, getCol, kvStore, logs, products, drafts };
 }
 
 export function ticketCart(sessionId: string): CartState {
@@ -230,3 +242,16 @@ export const ADMIN_USER = {
 	createdAt: "2026-01-01T00:00:00.000Z",
 };
 export const EDITOR_USER = { ...ADMIN_USER, id: "user_editor", email: "editor@example.com", name: "Editor", role: 40 };
+
+/** DashCommerce's live stock for a product (or variant), as checkout sees it. */
+export async function liveStock(
+	ctx: PluginContext,
+	productId: string,
+	variantId?: string,
+): Promise<number | null> {
+	const record = await ctx.content?.get("products", productId);
+	if (!record) return null;
+	const fields = normalizeProductFields(record.data as Record<string, unknown>);
+	const variant = variantId ? await getVariant(ctx, variantId) : null;
+	return readStock(ctx, stockTarget(productId, fields, variant));
+}

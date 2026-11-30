@@ -15,7 +15,7 @@ import {
 import { adminApiRoutes } from "../src/routes/admin-api";
 import sandbox from "../src/sandbox-entry";
 import type { CartState, InventoryLedgerEntry, Order, Refund } from "../src/types";
-import { ADMIN_USER, deliverWebhook, makeRouteContext, ticketCart } from "./helpers/route-harness";
+import { ADMIN_USER, deliverWebhook, liveStock, makeRouteContext, ticketCart } from "./helpers/route-harness";
 
 afterEach(() => resetPaymentProviders());
 
@@ -103,7 +103,8 @@ async function duplicateOrder() {
 	const duplicate = orders.find((o) => o.paymentReference === "pay_1");
 	expect(duplicate?.status).toBe("on-hold");
 	// Both orders took a mug.
-	expect(h.products.get("prod_mug")?.data.stock_quantity).toBe(3);
+	expect(await liveStock(h.ctx, "prod_mug")).toBe(3);
+	expect(h.drafts.size).toBe(0);
 	return { ...h, duplicate: duplicate as Order };
 }
 
@@ -119,10 +120,10 @@ async function admin(ctx: PluginContext, route: keyof typeof adminApiRoutes, id:
 
 describe("stock on an on-hold duplicate order", () => {
 	it("is put back when the order is cancelled, once", async () => {
-		const { ctx, duplicate, products, getCol } = await duplicateOrder();
+		const { ctx, duplicate, getCol } = await duplicateOrder();
 		const res = await admin(ctx, "admin/orders/status", duplicate.id, { status: "cancelled" });
 		expect(res.status).toBe(200);
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(4);
+		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 		const ledger = [...getCol("inventory_ledger").values()] as unknown as InventoryLedgerEntry[];
 		expect(ledger.filter((e) => e.reason === "order_cancelled")).toEqual([
 			expect.objectContaining({ orderId: duplicate.id, productId: "prod_mug", delta: 1 }),
@@ -130,18 +131,18 @@ describe("stock on an on-hold duplicate order", () => {
 
 		// Saving the same status again puts nothing more back.
 		await admin(ctx, "admin/orders/status", duplicate.id, { status: "cancelled" });
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(4);
+		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 	});
 
 	it("is put back by a full refund with Restock items", async () => {
-		const { ctx, duplicate, products, getCol } = await duplicateOrder();
+		const { ctx, duplicate, getCol } = await duplicateOrder();
 		const res = await admin(ctx, "admin/orders/refund", duplicate.id, {
 			amount: 80000,
 			currency: "KES",
 			restock: true,
 		});
 		expect(res.status).toBe(200);
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(4);
+		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 		const refund = [...getCol("refunds").values()][0] as unknown as Refund;
 		expect(refund.restocked).toBe(true);
 		expect(refund.lineItemRefunds).toEqual([
@@ -150,7 +151,7 @@ describe("stock on an on-hold duplicate order", () => {
 	});
 
 	it("refuses Restock items on a partial refund that doesn't say which items", async () => {
-		const { ctx, duplicate, products, getCol } = await duplicateOrder();
+		const { ctx, duplicate, getCol } = await duplicateOrder();
 		const res = await admin(ctx, "admin/orders/refund", duplicate.id, {
 			amount: 40000,
 			currency: "KES",
@@ -159,7 +160,7 @@ describe("stock on an on-hold duplicate order", () => {
 		expect(res.status).toBe(400);
 		expect(String(res.body.error)).toMatch(/restock/i);
 		expect(getCol("refunds").size).toBe(0);
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(3);
+		expect(await liveStock(ctx, "prod_mug")).toBe(3);
 	});
 });
 
@@ -171,9 +172,9 @@ describe("restock is clamped to the stock the order still holds", () => {
 	}
 
 	it("a refund with Restock after a cancel puts nothing back twice", async () => {
-		const { ctx, duplicate, products, getCol } = await duplicateOrder();
+		const { ctx, duplicate, getCol } = await duplicateOrder();
 		await admin(ctx, "admin/orders/status", duplicate.id, { status: "cancelled" });
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(4);
+		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 
 		const res = await admin(ctx, "admin/orders/refund", duplicate.id, {
 			amount: 80000,
@@ -184,13 +185,13 @@ describe("restock is clamped to the stock the order still holds", () => {
 			],
 		});
 		expect(res.status).toBe(200);
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(4);
+		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 		const refund = [...getCol("refunds").values()][0] as unknown as Refund;
 		expect(refund.lineItemRefunds?.[0]?.restockedQuantity).toBe(0);
 	});
 
 	it("two partial refunds with Restock put back only what the order took", async () => {
-		const { ctx, duplicate, products, getCol } = await duplicateOrder();
+		const { ctx, duplicate, getCol } = await duplicateOrder();
 		const line = mugLine(getCol, duplicate.id);
 		for (const n of [1, 2]) {
 			const res = await admin(ctx, "admin/orders/refund", duplicate.id, {
@@ -202,11 +203,11 @@ describe("restock is clamped to the stock the order still holds", () => {
 			});
 			expect(res.status).toBe(200);
 		}
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(4);
+		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 	});
 
 	it("asking back more units than the line took restocks only those taken", async () => {
-		const { ctx, duplicate, products, getCol } = await duplicateOrder();
+		const { ctx, duplicate, getCol } = await duplicateOrder();
 		const res = await admin(ctx, "admin/orders/refund", duplicate.id, {
 			amount: 80000,
 			currency: "KES",
@@ -216,13 +217,14 @@ describe("restock is clamped to the stock the order still holds", () => {
 			],
 		});
 		expect(res.status).toBe(200);
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(4);
+		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 	});
 
 	it("an untracked line restocks nothing", async () => {
-		const { ctx, duplicate, products, getCol } = await duplicateOrder();
+		const { ctx, duplicate, getCol } = await duplicateOrder();
 		// As for an untracked or digital product: the order took no stock.
 		getCol("inventory_ledger").clear();
+		const before = await liveStock(ctx, "prod_mug");
 		const res = await admin(ctx, "admin/orders/refund", duplicate.id, {
 			amount: 80000,
 			currency: "KES",
@@ -232,6 +234,6 @@ describe("restock is clamped to the stock the order still holds", () => {
 			],
 		});
 		expect(res.status).toBe(200);
-		expect(products.get("prod_mug")?.data.stock_quantity).toBe(3);
+		expect(await liveStock(ctx, "prod_mug")).toBe(before);
 	});
 });

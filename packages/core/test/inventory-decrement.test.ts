@@ -1,15 +1,20 @@
 import { describe, expect, it } from "bun:test";
+import type { PluginContext } from "emdash";
+import { decrementForOrderItem, OversoldError } from "../src/inventory/decrement";
+import { restoreForOrderItem } from "../src/inventory/restore";
 import {
-	decrementForOrderItem,
-	OversoldError,
-} from "../src/inventory/decrement";
+	readStock,
+	resetFromLiveProduct,
+	setStock,
+	stockTarget,
+} from "../src/inventory/stock";
 import { money } from "../src/money";
-import type { OrderItem, ProductFields } from "../src/types";
+import { normalizeProductFields } from "../src/products/normalize";
+import type { InventoryLedgerEntry, OrderItem, ProductFields } from "../src/types";
 
 /**
- * Convert our camelCase ProductFields fixture into the snake_case
- * shape emdash returns from content.get. Keeps the individual `it`
- * blocks concise.
+ * Our camelCase ProductFields fixture as the snake_case `data` EmDash
+ * returns from content.get.
  */
 function toSnake(f: ProductFields): Record<string, unknown> {
 	return {
@@ -32,28 +37,26 @@ function toSnake(f: ProductFields): Record<string, unknown> {
 	};
 }
 
+type Row = Record<string, unknown>;
+
 /**
- * Minimal stub of PluginContext — only the surfaces decrement hits:
- * ctx.content.get/update, ctx.storage.product_variants.get/put,
- * ctx.storage.inventory_ledger.put.
- *
- * Product `data` uses snake_case field slugs to match emdash's real
- * collection storage — that's what decrement.ts's normalizer reads.
+ * A PluginContext stand-in. `ctx.content.update` behaves like EmDash 1.6's
+ * `updateDraftAware` on a collection with revisions: the write is staged as
+ * a draft and the live row (what `get` returns) stays as it was. Storage
+ * collections are in memory, with equality `where` like EmDash's.
  */
-function makeCtx(opts: {
-	product?: ProductFields;
-	variantStock?: number | null;
-}) {
-	const productStore = new Map<string, unknown>();
-	if (opts.product) {
-		productStore.set("p1", {
-			id: "p1",
-			data: toSnake(opts.product),
-		});
-	}
-	const variantStore = new Map<string, unknown>();
+function makeCtx(opts: { product?: ProductFields; variantStock?: number | null }) {
+	const live = new Map<string, { id: string; status: string; data: Row }>();
+	if (opts.product) live.set("p1", { id: "p1", status: "published", data: toSnake(opts.product) });
+	const drafts = new Map<string, Row>();
+	const collections = new Map<string, Map<string, Row>>();
+	const col = (name: string) => {
+		let c = collections.get(name);
+		if (!c) collections.set(name, (c = new Map()));
+		return c;
+	};
 	if (opts.variantStock !== undefined) {
-		variantStore.set("v1", {
+		col("product_variants").set("v1", {
 			id: "v1",
 			productId: "p1",
 			sku: "SKU-V1",
@@ -66,63 +69,63 @@ function makeCtx(opts: {
 			updatedAt: "2026-01-01T00:00:00Z",
 		});
 	}
-	const ledgerWrites: unknown[] = [];
-	const productUpdates: Array<[string, Record<string, unknown>]> = [];
-
+	const tick = () => new Promise((r) => setTimeout(r, 0));
+	const storage = new Proxy(
+		{},
+		{
+			get(_t, name: string) {
+				const c = col(name);
+				return {
+					async get(id: string) {
+						await tick();
+						return c.get(id) ?? null;
+					},
+					async put(id: string, data: Row) {
+						await tick();
+						c.set(id, data);
+					},
+					async query(q: { where?: Row } = {}) {
+						await tick();
+						const items = [...c.entries()]
+							.map(([id, data]) => ({ id, data }))
+							.filter((r) => Object.entries(q.where ?? {}).every(([k, v]) => (r.data[k] ?? null) === v));
+						return { items, hasMore: false };
+					},
+				};
+			},
+		},
+	);
 	const ctx = {
 		content: {
 			async get(collection: string, id: string) {
-				if (collection !== "products") return null;
-				return productStore.get(id) ?? null;
+				await tick();
+				return collection === "products" ? (live.get(id) ?? null) : null;
 			},
-			async update(
-				collection: string,
-				id: string,
-				patch: Record<string, unknown>,
-			) {
-				if (collection !== "products") return;
-				productUpdates.push([id, patch]);
-				const row = productStore.get(id) as { data: ProductFields } | undefined;
-				if (row) {
-					productStore.set(id, { ...row, data: { ...row.data, ...patch } });
-				}
+			async update(collection: string, id: string, patch: Row) {
+				const row = collection === "products" ? live.get(id) : undefined;
+				if (row) drafts.set(id, { ...(drafts.get(id) ?? row.data), ...patch });
+				return row ?? null;
 			},
 		},
-		storage: {
-			product_variants: {
-				async get(id: string) {
-					return variantStore.get(id) ?? null;
-				},
-				async put(id: string, data: unknown) {
-					variantStore.set(id, data);
-				},
-				async query() {
-					return { items: [], hasMore: false };
-				},
-				async count() {
-					return 0;
-				},
-			},
-			inventory_ledger: {
-				async put(id: string, data: unknown) {
-					ledgerWrites.push({ id, data });
-				},
-			},
-		},
-		log: {
-			debug() {},
-			info() {},
-			warn() {},
-			error() {},
-		},
-	} as unknown as import("emdash").PluginContext;
-
-	return { ctx, ledgerWrites, productUpdates, variantStore, productStore };
+		storage,
+		log: { debug() {}, info() {}, warn() {}, error() {} },
+	} as unknown as PluginContext;
+	const ledger = () => [...col("inventory_ledger").values()] as unknown as InventoryLedgerEntry[];
+	/** Merchant publishes a new live row. */
+	const publish = (patch: Row) => {
+		const row = live.get("p1");
+		if (row) row.data = { ...row.data, ...patch };
+	};
+	const stock = async (variantId?: string) => {
+		const row = live.get("p1");
+		const fields = normalizeProductFields((row?.data ?? {}) as Row);
+		const variant = variantId ? (col("product_variants").get(variantId) as never) : null;
+		return readStock(ctx, stockTarget("p1", row ? fields : null, variant));
+	};
+	return { ctx, live, drafts, col, ledger, publish, stock };
 }
 
-function orderItem(
-	overrides: Partial<OrderItem> = {},
-): OrderItem {
+function orderItem(overrides: Partial<OrderItem> = {}): OrderItem {
 	return {
 		id: "oi1",
 		orderId: "o1",
@@ -162,96 +165,140 @@ function baseProduct(overrides: Partial<ProductFields> = {}): ProductFields {
 	};
 }
 
-describe("decrementForOrderItem — product path", () => {
-	it("decrements stock when sufficient", async () => {
-		const { ctx, productUpdates } = makeCtx({
-			product: baseProduct({ stockQuantity: 5 }),
-		});
-		const result = await decrementForOrderItem(ctx, orderItem({ quantity: 2 }));
+describe("decrementForOrderItem: product", () => {
+	it("lowers live stock, and the next read sees it", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		const result = await decrementForOrderItem(h.ctx, orderItem({ quantity: 2 }));
 		expect(result.newStock).toBe(3);
-		expect(productUpdates[0]?.[1]).toMatchObject({ stock_quantity: 3 });
+		expect(await h.stock()).toBe(3);
+		await decrementForOrderItem(h.ctx, orderItem({ orderId: "o2", quantity: 1 }));
+		expect(await h.stock()).toBe(2);
 	});
 
-	it("throws OversoldError when decrement would go negative", async () => {
-		const { ctx } = makeCtx({ product: baseProduct({ stockQuantity: 1 }) });
-		await expect(
-			decrementForOrderItem(ctx, orderItem({ quantity: 3 })),
-		).rejects.toBeInstanceOf(OversoldError);
+	it("writes nothing to the product, so no draft is staged", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5, lowStockThreshold: 4 }) });
+		await decrementForOrderItem(h.ctx, orderItem({ quantity: 2 }));
+		expect(h.drafts.size).toBe(0);
+		expect(h.live.get("p1")?.data.stock_quantity).toBe(5);
 	});
 
-	it("leaves stock untouched when throwing (no partial write)", async () => {
-		const { ctx, productUpdates } = makeCtx({
-			product: baseProduct({ stockQuantity: 1 }),
-		});
-		await expect(
-			decrementForOrderItem(ctx, orderItem({ quantity: 3 })),
-		).rejects.toBeInstanceOf(OversoldError);
-		expect(productUpdates).toHaveLength(0);
+	it("appends one ledger row per movement", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		await decrementForOrderItem(h.ctx, orderItem({ quantity: 2 }));
+		expect(h.ledger()).toEqual([
+			expect.objectContaining({ productId: "p1", delta: -2, newStockLevel: 3, reason: "order_paid", orderId: "o1" }),
+		]);
 	});
 
-	it("skips decrement when product is not tracking stock", async () => {
-		const { ctx, productUpdates } = makeCtx({
-			product: baseProduct({ manageStock: false, stockQuantity: null }),
-		});
-		const result = await decrementForOrderItem(ctx, orderItem());
+	it("two orders paid together both count", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		await Promise.all([
+			decrementForOrderItem(h.ctx, orderItem({ orderId: "o1", quantity: 1 })),
+			decrementForOrderItem(h.ctx, orderItem({ orderId: "o2", quantity: 1 })),
+		]);
+		expect(await h.stock()).toBe(3);
+	});
+
+	it("throws OversoldError, writing nothing, when stock would go negative", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 1 }) });
+		await expect(decrementForOrderItem(h.ctx, orderItem({ quantity: 3 }))).rejects.toBeInstanceOf(
+			OversoldError,
+		);
+		expect(h.ledger()).toHaveLength(0);
+		expect(await h.stock()).toBe(1);
+	});
+
+	it("skips products that don't track stock", async () => {
+		const h = makeCtx({ product: baseProduct({ manageStock: false, stockQuantity: null }) });
+		const result = await decrementForOrderItem(h.ctx, orderItem());
 		expect(result.newStock).toBeNull();
-		expect(productUpdates).toHaveLength(0);
+		expect(h.ledger()).toHaveLength(0);
 	});
 
-	it("stamps belowThresholdAt the first time stock dips below threshold", async () => {
-		const { ctx, productUpdates } = makeCtx({
-			product: baseProduct({
-				stockQuantity: 10,
-				lowStockThreshold: 5,
-				belowThresholdAt: null,
-			}),
-		});
-		const result = await decrementForOrderItem(ctx, orderItem({ quantity: 6 }));
-		expect(result.belowThreshold).toBe(true);
-		expect(productUpdates[0]?.[1]).toHaveProperty("below_threshold_at");
-	});
-
-	it("does NOT re-stamp belowThresholdAt on subsequent decrements", async () => {
-		const { ctx, productUpdates } = makeCtx({
-			product: baseProduct({
-				stockQuantity: 3,
-				lowStockThreshold: 5,
-				belowThresholdAt: "2026-01-01T00:00:00Z",
-			}),
-		});
-		const result = await decrementForOrderItem(ctx, orderItem({ quantity: 1 }));
-		expect(result.belowThreshold).toBe(false);
-		expect(productUpdates[0]?.[1]).not.toHaveProperty("below_threshold_at");
+	it("reports crossing the low-stock threshold once", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 10, lowStockThreshold: 5 }) });
+		expect((await decrementForOrderItem(h.ctx, orderItem({ quantity: 6 }))).belowThreshold).toBe(true);
+		expect((await decrementForOrderItem(h.ctx, orderItem({ orderId: "o2" }))).belowThreshold).toBe(false);
 	});
 });
 
-describe("decrementForOrderItem — variant path", () => {
-	it("decrements a variant with sufficient stock", async () => {
-		const { ctx, variantStore } = makeCtx({ variantStock: 4 });
-		const result = await decrementForOrderItem(
-			ctx,
-			orderItem({ variantId: "v1", quantity: 2 }),
-		);
+describe("decrementForOrderItem: variant", () => {
+	it("lowers the variant's live stock and leaves its stockQuantity as the merchant set it", async () => {
+		const h = makeCtx({ product: baseProduct(), variantStock: 4 });
+		const result = await decrementForOrderItem(h.ctx, orderItem({ variantId: "v1", quantity: 2 }));
 		expect(result.newStock).toBe(2);
-		const v = variantStore.get("v1") as { stockQuantity: number };
-		expect(v.stockQuantity).toBe(2);
+		expect(await h.stock("v1")).toBe(2);
+		expect((h.col("product_variants").get("v1") as { stockQuantity: number }).stockQuantity).toBe(4);
+		// The product's own stock is separate.
+		expect(await h.stock()).toBe(5);
 	});
 
-	it("throws OversoldError for variant going negative", async () => {
-		const { ctx } = makeCtx({ variantStock: 1 });
+	it("throws OversoldError for a variant going negative", async () => {
+		const h = makeCtx({ product: baseProduct(), variantStock: 1 });
 		await expect(
-			decrementForOrderItem(ctx, orderItem({ variantId: "v1", quantity: 2 })),
+			decrementForOrderItem(h.ctx, orderItem({ variantId: "v1", quantity: 2 })),
 		).rejects.toBeInstanceOf(OversoldError);
 	});
 
-	it("skips when variant is not tracking stock", async () => {
-		const { ctx, variantStore } = makeCtx({ variantStock: null });
-		const result = await decrementForOrderItem(
-			ctx,
-			orderItem({ variantId: "v1" }),
-		);
-		expect(result.newStock).toBeNull();
-		const v = variantStore.get("v1") as { stockQuantity: unknown };
-		expect(v.stockQuantity).toBeNull();
+	it("skips a variant that doesn't track stock", async () => {
+		const h = makeCtx({ product: baseProduct(), variantStock: null });
+		expect((await decrementForOrderItem(h.ctx, orderItem({ variantId: "v1" }))).newStock).toBeNull();
+	});
+
+	it("a new stockQuantity saved on the variant resets its live stock", async () => {
+		const h = makeCtx({ product: baseProduct(), variantStock: 4 });
+		await decrementForOrderItem(h.ctx, orderItem({ variantId: "v1", quantity: 3 }));
+		const v = h.col("product_variants").get("v1") as Row;
+		h.col("product_variants").set("v1", { ...v, stockQuantity: 10 });
+		expect(await h.stock("v1")).toBe(10);
+	});
+});
+
+describe("restoreForOrderItem", () => {
+	it("puts refunded units back on live stock, with a ledger row", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		await decrementForOrderItem(h.ctx, orderItem({ quantity: 2 }));
+		const result = await restoreForOrderItem(h.ctx, {
+			orderItem: orderItem({ quantity: 2 }),
+			quantity: 2,
+			reason: "refund",
+			refundId: "r1",
+		});
+		expect(result.newStock).toBe(5);
+		expect(await h.stock()).toBe(5);
+		expect(h.ledger().map((e) => e.reason)).toEqual(["order_paid", "refund"]);
+		expect(h.drafts.size).toBe(0);
+	});
+});
+
+describe("merchant stock edits", () => {
+	it("publishing a new stock_quantity resets live stock; older sales stop counting", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		await decrementForOrderItem(h.ctx, orderItem({ quantity: 2 }));
+		await new Promise((r) => setTimeout(r, 2));
+		h.publish({ stock_quantity: 20 });
+		const fields = normalizeProductFields(h.live.get("p1")?.data as Row);
+		expect(await resetFromLiveProduct(h.ctx, "p1", fields)).toBe("reset");
+		expect(await h.stock()).toBe(20);
+		await decrementForOrderItem(h.ctx, orderItem({ orderId: "o2", quantity: 1 }));
+		expect(await h.stock()).toBe(19);
+	});
+
+	it("a draft save doesn't change live stock", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		await decrementForOrderItem(h.ctx, orderItem({ quantity: 2 }));
+		await h.ctx.content?.update?.("products", "p1", { stock_quantity: 50 });
+		const fields = normalizeProductFields(h.live.get("p1")?.data as Row);
+		expect(await resetFromLiveProduct(h.ctx, "p1", fields)).toBe("unchanged");
+		expect(await h.stock()).toBe(3);
+	});
+
+	it("an admin Set records the difference, so a sale at the same time still counts", async () => {
+		const h = makeCtx({ product: baseProduct({ stockQuantity: 5 }) });
+		const target = stockTarget("p1", normalizeProductFields(h.live.get("p1")?.data as Row));
+		expect(await setStock(h.ctx, target, 8)).toBe(8);
+		await decrementForOrderItem(h.ctx, orderItem({ quantity: 1 }));
+		expect(await h.stock()).toBe(7);
+		expect(h.ledger().find((e) => e.reason === "admin_adjustment")?.delta).toBe(3);
 	});
 });

@@ -71,22 +71,3 @@ export async function putVariant(
 export async function deleteVariant(ctx: PluginContext, variantId: string): Promise<boolean> {
 	return variantsStore(ctx).delete(variantId);
 }
-
-/**
- * Decrement a variant's stock by `delta`. Returns the new stock level, or
- * `null` if the variant is not tracking stock (`stockQuantity === null`).
- * Idempotency must be handled by the caller (e.g. ledger write + unique
- * index on orderId+variantId combination).
- */
-export async function adjustVariantStock(
-	ctx: PluginContext,
-	variantId: string,
-	delta: number,
-): Promise<number | null> {
-	const variant = await getVariant(ctx, variantId);
-	if (!variant) throw new Error(`Variant ${variantId} not found`);
-	if (variant.stockQuantity === null) return null;
-	const next = variant.stockQuantity + delta;
-	await putVariant(ctx, { ...variant, stockQuantity: next });
-	return next;
-}

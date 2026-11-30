@@ -92,6 +92,16 @@ function isInRange(installedVersion: string, range: EmDashVersionRange): boolean
 	);
 }
 
+/**
+ * Whether EmDash knows the `content:revisions:read` capability (1.6.0 and
+ * later). DashCommerce asks for it only then: it lets the stock clean-up
+ * read product drafts. Unknown versions don't get it.
+ */
+export function emDashCanReadRevisions(installedVersion: string | null | undefined): boolean {
+	if (!installedVersion || !parseVersion(installedVersion)) return false;
+	return compareVersions(installedVersion, "1.6.0") >= 0;
+}
+
 export function isEmDashVersionSupported(installedVersion: string): boolean {
 	return SUPPORTED_EMDASH_RANGES.some((range) => isInRange(installedVersion, range));
 }

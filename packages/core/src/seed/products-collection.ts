@@ -156,6 +156,7 @@ export function defineProductsCollection(
 			slug: "stock_quantity",
 			label: "Stock Quantity",
 			type: "integer",
+			help: "Starting stock. Sales, refunds and counter sales change live stock, shown in DashCommerce → Stock, not this number. Publishing a new number here resets live stock to it; saving a draft doesn't.",
 		},
 		{
 			slug: "stock_status",

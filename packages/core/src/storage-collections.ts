@@ -91,6 +91,13 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	inventory_ledger: {
 		indexes: ["productId", "variantId", "orderId", "createdAt"],
 	},
+	/**
+	 * Live stock, one record per product or variant (see
+	 * `inventory/stock.ts`). Id is `productId` or `productId:variantId`.
+	 */
+	stock_levels: {
+		indexes: ["productId", "variantId", "updatedAt"],
+	},
 	download_grants: {
 		indexes: ["orderId", "customerEmail", "expiresAt"],
 	},

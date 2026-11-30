@@ -33,6 +33,7 @@ import type {
 	VendorPayout,
 } from "../types";
 import { refundOrder } from "../orders/refund";
+import { lowStockRows } from "./stock-admin";
 import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { isPlausiblePostcode, parsePostcodeEntry, POSTCODE_MAX_ENTRIES } from "../shipping/postcodes";
@@ -2272,24 +2273,14 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 }
 
 async function widgetLowStock(ctx: PluginContext): Promise<Response> {
-	// Scan at most 200 products; for larger catalogues we'd need an index.
-	if (!ctx.content) return json({ items: [] });
-	const result = await ctx.content.list("products", { limit: 200 });
-	const items = result.items
-		.map((it) => {
-			const data = normalizeProductFields(
-				it.data as Record<string, unknown>,
-			);
-			return {
-				productId: it.id,
-				title: data.title,
-				stockQuantity: data.stockQuantity,
-				lowStockThreshold: data.lowStockThreshold,
-				belowThresholdAt: data.belowThresholdAt,
-			};
-		})
-		.filter((p) => p.belowThresholdAt !== null && p.belowThresholdAt !== undefined)
-		.slice(0, 10);
+	// Live stock (inventory/stock.ts) below each product's threshold.
+	// Scans at most 200 products; for larger catalogues we'd need an index.
+	const items = (await lowStockRows(ctx)).slice(0, 10).map((r) => ({
+		productId: r.productId,
+		title: r.title,
+		stockQuantity: r.onHand,
+		lowStockThreshold: r.lowStockThreshold,
+	}));
 	return json({ items });
 }
 

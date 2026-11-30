@@ -11,7 +11,11 @@ import type { PluginDescriptor } from "emdash";
 
 import pkg from "../package.json" with { type: "json" };
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
-import { detectEmDashVersionAtBuildTime, warnIfEmDashPatchMissing } from "./version-check";
+import {
+	detectEmDashVersionAtBuildTime,
+	emDashCanReadRevisions,
+	warnIfEmDashPatchMissing,
+} from "./version-check";
 
 export const DASHCOMMERCE_PLUGIN_ID = "dashcommerce";
 /** Sourced from package.json so Changesets version bumps cannot drift. */
@@ -80,6 +84,16 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 	const allowedHosts = resolveAllowedHosts(options.allowedHosts);
 	const emdashVersion = options.emdashVersion ?? detectEmDashVersionAtBuildTime() ?? undefined;
 	warnIfEmDashPatchMissing(emdashVersion);
+	const capabilities = [
+		"content:read",
+		"content:write",
+		"media:read",
+		"users:read",
+		"network:request",
+		"email:send",
+		// Lets Settings → "Stock-only drafts" read product drafts (EmDash 1.6+).
+		...(emDashCanReadRevisions(emdashVersion) ? ["content:revisions:read"] : []),
+	];
 
 	return {
 		id,
@@ -92,14 +106,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 		// returns a ResolvedPlugin via adaptSandboxEntry.
 		format: "native",
 		entrypoint: "@dashcommerce/core/sandbox",
-		capabilities: [
-			"content:read",
-			"content:write",
-			"media:read",
-			"users:read",
-			"network:request",
-			"email:send",
-		],
+		capabilities,
 		allowedHosts,
 		storage: DASHCOMMERCE_STORAGE,
 		// Native React admin UI. Pages + widgets populated progressively in Phase 12.
@@ -114,6 +121,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 			{ path: "/orders", label: "Orders", icon: "shopping-bag" },
 			{ path: "/counter", label: "Counter sale", icon: "credit-card" },
 			{ path: "/customers", label: "Customers", icon: "users" },
+			{ path: "/stock", label: "Stock", icon: "package" },
 			{ path: "/coupons", label: "Coupons", icon: "tag" },
 			{ path: "/shipping", label: "Shipping", icon: "truck" },
 			{ path: "/tax", label: "Tax", icon: "percent" },
@@ -203,14 +211,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 		options: {
 			id,
 			version: DASHCOMMERCE_VERSION,
-			capabilities: [
-				"content:read",
-				"content:write",
-				"media:read",
-				"users:read",
-				"network:request",
-				"email:send",
-			],
+			capabilities,
 			allowedHosts,
 			// Lets createPlugin run the version and shipped-patch check at init.
 			...(emdashVersion ? { emdashVersion } : {}),

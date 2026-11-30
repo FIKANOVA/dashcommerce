@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { fetchLiveStock, type LiveStockEntry } from "../live-stock";
 
 export interface VariantOption {
 	id: string;
@@ -37,6 +38,19 @@ export default function AddToCartIsland({
 	const [mismatch, setMismatch] = useState<CurrencyMismatch | null>(null);
 	const [selected, setSelected] = useState<Record<string, string>>({});
 	const [quantity, setQuantity] = useState(1);
+	// Live stock (DashCommerce's own count), for sold-out and quantity limits.
+	const [live, setLive] = useState<LiveStockEntry | null>(null);
+
+	useEffect(() => {
+		if (!productId) return;
+		let cancelled = false;
+		fetchLiveStock([productId]).then((items) => {
+			if (!cancelled) setLive(items[productId] ?? null);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [productId]);
 
 	async function switchCurrencyAndRetry(next: string) {
 		setError(null);
@@ -73,6 +87,11 @@ export default function AddToCartIsland({
 
 	const needsVariantPick =
 		variants.length > 0 && !variantId && !matchedVariant && attributeKeys.length > 0;
+
+	const chosenVariantId = matchedVariant?.id ?? variantId;
+	const liveEntry = chosenVariantId ? (live?.variants?.[chosenVariantId] ?? null) : live;
+	const soldOut = liveEntry !== null && !liveEntry.inStock;
+	const maxQuantity = liveEntry?.available ?? null;
 
 	async function add() {
 		if (!productId) {
@@ -167,16 +186,26 @@ export default function AddToCartIsland({
 					<input
 						type="number"
 						min={1}
+						{...(maxQuantity !== null && maxQuantity > 0 ? { max: maxQuantity } : {})}
 						value={quantity}
-						onChange={(e) => setQuantity(Math.max(1, Number(e.currentTarget.value) || 1))}
+						onChange={(e) => {
+							const wanted = Math.max(1, Number(e.currentTarget.value) || 1);
+							setQuantity(maxQuantity !== null && maxQuantity > 0 ? Math.min(wanted, maxQuantity) : wanted);
+						}}
 					/>
 				</label>
 				<button
 					type="button"
-					disabled={disabled || adding || needsVariantPick}
+					disabled={disabled || adding || needsVariantPick || soldOut}
 					onClick={add}
 				>
-					{adding ? "Adding…" : needsVariantPick ? "Pick a variant" : label}
+					{adding
+						? "Adding…"
+						: needsVariantPick
+							? "Pick a variant"
+							: soldOut
+								? "Out of stock"
+								: label}
 				</button>
 			</div>
 			{error && <p role="alert" className="dc-add-to-cart__error">{error}</p>}

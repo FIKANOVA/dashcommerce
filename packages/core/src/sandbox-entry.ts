@@ -39,6 +39,7 @@ import {
 } from "emdash";
 
 import { productBeforeSave } from "./hooks/content";
+import { productAfterPublish, productAfterSave } from "./hooks/stock";
 import { cronHandler } from "./hooks/cron";
 import { onActivate, onInstall } from "./hooks/install";
 import { adminApiRoutes } from "./routes/admin-api";
@@ -46,6 +47,7 @@ import { cartRoutes } from "./routes/cart";
 import { checkoutRoutes } from "./routes/checkout";
 import { configCheckRoutes } from "./routes/config-check";
 import { counterRoutes } from "./routes/counter";
+import { stockRoutes } from "./routes/stock-admin";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
 import { ordersPublicRoutes } from "./routes/orders-public";
@@ -80,6 +82,9 @@ type CommerceRouteEntry = {
 
 const HOOKS = {
 	"content:beforeSave": { handler: productBeforeSave },
+	// Publishing a new stock_quantity resets live stock (draft saves never do).
+	"content:afterSave": { handler: productAfterSave },
+	"content:afterPublish": { handler: productAfterPublish },
 	cron: { handler: cronHandler },
 	"plugin:install": { handler: onInstall },
 	"plugin:activate": { handler: onActivate },
@@ -97,6 +102,7 @@ export const ROUTES = {
 	...webhookRoutes,
 	...adminApiRoutes,
 	...counterRoutes,
+	...stockRoutes,
 } as unknown as Record<string, CommerceRouteEntry>;
 
 /**
@@ -163,6 +169,7 @@ const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/orders", label: "Orders", icon: "shopping-bag" },
 	{ path: "/counter", label: "Counter sale", icon: "credit-card" },
 	{ path: "/customers", label: "Customers", icon: "users" },
+	{ path: "/stock", label: "Stock", icon: "package" },
 	{ path: "/coupons", label: "Coupons", icon: "tag" },
 	{ path: "/shipping", label: "Shipping", icon: "truck" },
 	{ path: "/tax", label: "Tax", icon: "percent" },
@@ -228,23 +235,40 @@ export function createPlugin(options: CreatePluginOptions = {}) {
 	// Validate EmDash version compatibility before initializing the plugin
 	// The version is detected at build time in the descriptor and passed here
 	validateEmDashCompatibility(options.emdashVersion);
-	
-	return definePlugin({
-		id: options.id ?? "dashcommerce",
-		version: options.version ?? "0.0.0",
-		capabilities: options.capabilities ?? DEFAULT_CAPABILITIES,
-		allowedHosts: options.allowedHosts ?? DEFAULT_ALLOWED_HOSTS,
-		storage: toStorageConfig(DASHCOMMERCE_STORAGE),
-		hooks: HOOKS,
-		routes: toNativeRoutes(ROUTES),
-		admin: {
-			pages: ADMIN_PAGES,
-			widgets: ADMIN_WIDGETS,
-			fieldWidgets: FIELD_WIDGETS,
-			portableTextBlocks: PORTABLE_TEXT_BLOCKS,
-		},
-	});
+
+	const build = (capabilities: PluginCapability[]) =>
+		definePlugin({
+			id: options.id ?? "dashcommerce",
+			version: options.version ?? "0.0.0",
+			capabilities,
+			allowedHosts: options.allowedHosts ?? DEFAULT_ALLOWED_HOSTS,
+			storage: toStorageConfig(DASHCOMMERCE_STORAGE),
+			hooks: HOOKS,
+			routes: toNativeRoutes(ROUTES),
+			admin: {
+				pages: ADMIN_PAGES,
+				widgets: ADMIN_WIDGETS,
+				fieldWidgets: FIELD_WIDGETS,
+				portableTextBlocks: PORTABLE_TEXT_BLOCKS,
+			},
+		});
+
+	const capabilities = options.capabilities ?? DEFAULT_CAPABILITIES;
+	try {
+		return build(capabilities);
+	} catch (err) {
+		// An EmDash older than the version the descriptor claimed doesn't know
+		// `content:revisions:read`. Run without it: only the stock-only drafts
+		// check needs it, and that check then lists drafts unchecked.
+		if (!capabilities.includes(REVISIONS_READ)) throw err;
+		console.warn(
+			`[DashCommerce] This EmDash doesn't offer "${REVISIONS_READ}"; the stock-only drafts check will list drafts without comparing them.`,
+		);
+		return build(capabilities.filter((c) => c !== REVISIONS_READ));
+	}
 }
+
+const REVISIONS_READ = "content:revisions:read" as PluginCapability;
 
 /**
  * Default export kept for direct-import consumers + tests that read the raw

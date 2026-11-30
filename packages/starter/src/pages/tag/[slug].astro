@@ -163,7 +163,7 @@ function pickImage(d: unknown): ProductImage | null {
 											decoding="async"
 										/>
 									)}
-									{isOut  && <span class="tag-badge tag-badge-out">Sold out</span>}
+									<span class="tag-badge tag-badge-out" data-dc-stock-for={String(d.id ?? p.id)} hidden={!isOut}>Sold out</span>
 									{isFeat && <span class="tag-badge tag-badge-feat">Featured</span>}
 									<div class="tag-card-view">View →</div>
 								</div>

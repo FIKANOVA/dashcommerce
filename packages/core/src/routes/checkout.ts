@@ -12,7 +12,7 @@
  * Critical: we re-price the cart server-side against current product &
  * variant data. The `unit_price` + `lineSubtotal` on the client-submitted
  * cart are recomputed from source. Inventory availability is checked
- * against `stockQuantity − sumActiveLocksForProduct`.
+ * against live stock (`inventory/stock.ts`) − `sumActiveLocksForProduct`.
  */
 
 import type { PluginContext, RouteContext } from "emdash";
@@ -27,6 +27,7 @@ import {
 	sumActiveLocksForProduct,
 } from "../cart/lock";
 import { getCart, save } from "../cart/store";
+import { readStock, stockTarget } from "../inventory/stock";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { money, zero } from "../money";
 import {
@@ -227,11 +228,11 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 		}
 
 		// Stock quantity check: subtract active locks (excluding this session's own soft-hold).
-		const tracked =
-			(variant && variant.stockQuantity !== null) ||
-			(fields.manageStock && fields.stockQuantity !== null);
-		if (tracked) {
-			const onHand = variant?.stockQuantity ?? fields.stockQuantity ?? 0;
+		// Live stock is DashCommerce's own count (inventory/stock.ts), not the
+		// product's stock_quantity field.
+		const onHand = await readStock(ctx, stockTarget(line.productId, fields, variant));
+		const tracked = onHand !== null;
+		if (onHand !== null) {
 			const locked = await sumActiveLocksForProduct(
 				ctx,
 				line.productId,

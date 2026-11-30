@@ -6,7 +6,6 @@ interface Row {
 	title: string;
 	stockQuantity: number | null;
 	lowStockThreshold: number | null;
-	belowThresholdAt: string | null;
 }
 
 export function LowStockAlerts() {
@@ -26,7 +25,9 @@ export function LowStockAlerts() {
 		<ul style={{ margin: 0, paddingLeft: 18 }}>
 			{rows.map((r) => (
 				<li key={r.productId}>
-					{r.title} — {r.stockQuantity ?? "?"} left
+					{r.stockQuantity !== null && r.stockQuantity < 0
+						? `${r.title}: oversold by ${-r.stockQuantity}`
+						: `${r.title} — ${r.stockQuantity ?? "?"} left`}
 				</li>
 			))}
 		</ul>

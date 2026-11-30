@@ -247,6 +247,8 @@ p { margin: 0 0 1rem; }
 .dc-product-meta { color: var(--text-muted) !important; font-size: .875rem !important; }
 .dc-product-meta strong { color: var(--text-mid); }
 .dc-outofstock { color: var(--ember) !important; }
+/* Live "Sold out" badges stay hidden until live stock runs out. */
+[data-dc-stock-for][hidden] { display: none !important; }
 .dc-unavailable { color: var(--text-muted) !important; }
 .dc-rating { color: var(--gold) !important; }
 .dc-rating-count { color: var(--text-muted) !important; }
