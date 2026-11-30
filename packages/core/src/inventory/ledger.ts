@@ -1,9 +1,10 @@
 /**
  * Inventory ledger — an append-only audit log of every stock mutation.
  *
- * Every call to `inventory/decrement.ts` or `inventory/restore.ts` must
- * write a corresponding ledger entry. This makes refund-time restock and
- * admin reconciliation trivial: current stock = Σ ledger.delta.
+ * Every stock movement (order paid, refund or cancel restock, failed-refund
+ * reversal, admin adjustment) is one ledger row. Live stock is the stock
+ * record's baseline plus the sum of rows since its `baselineAt` (see
+ * `inventory/stock.ts`).
  *
  * Backed by `ctx.storage.inventory_ledger` (see `storage-collections.ts`).
  */
@@ -68,6 +69,41 @@ export async function listLedgerForProduct(
 		cursor: result.cursor,
 		hasMore: result.hasMore,
 	};
+}
+
+/**
+ * Sum of ledger deltas for a product (or one variant) created at or after
+ * `since`. Rows for a product's variants don't count towards the product,
+ * and the other way round. Reads newest first and stops at `since`.
+ */
+export async function sumLedgerSince(
+	ctx: PluginContext,
+	productId: string,
+	variantId: string | undefined,
+	since: string,
+): Promise<number> {
+	let total = 0;
+	let cursor: string | undefined;
+	for (;;) {
+		const page = await store(ctx).query({
+			where: { productId },
+			orderBy: { createdAt: "desc" },
+			limit: 100,
+			cursor,
+		});
+		let reachedOlder = false;
+		for (const row of page.items) {
+			const entry = row.data as InventoryLedgerEntry;
+			if (entry.createdAt < since) {
+				reachedOlder = true;
+				continue;
+			}
+			if ((entry.variantId ?? undefined) !== variantId) continue;
+			total += entry.delta;
+		}
+		if (reachedOlder || !page.hasMore || !page.cursor) return total;
+		cursor = page.cursor;
+	}
 }
 
 export async function listLedgerForOrder(
