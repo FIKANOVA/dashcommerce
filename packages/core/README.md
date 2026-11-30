@@ -148,7 +148,7 @@ POST   /reviews/item                      Submit a review (moderation queue)
 
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
 
-GET    /stock?ids={a,b}                   Live stock: { items: { id: { inStock, available, variants? } } } (up to 50 ids)
+GET    /stock?ids={a,b}                   Live stock: { items: { id: { inStock, available, variants? } } } (up to 24 ids; Cache-Control: public, max-age=15)
 ```
 
 Regions are ISO 3166-2 subdivision parts (`30` for Nairobi City). `cart/shipping-location`, `cart/shipping-address` and `cart/contact` take `KE-30` as `30` and a county or state name the shop knows ("Nairobi") as its code. In a country where a shipping zone names regions, a region the zones don't name is kept only if it is a real region (Mombasa stays `28`, priced as elsewhere); anything else is stored as no region, which gets the country-wide rate. Table tax rates match regions the same way, so a rate saved as "Nairobi" still applies to `30`. After a hosted Stripe payment the order keeps the cart's region rather than Stripe's free-text state.
@@ -195,7 +195,7 @@ GET    /admin/reports/top-products        Best sellers by qty or revenue
 GET    /admin/reports/top-customers       Lifetime-value leaderboard
 GET    /admin/reports/mrr                 Active subscription MRR by currency
 POST   /admin/shipping/check          "Check an address": zone, reason and rates per currency (read-only)
-GET    /admin/stock                       Live stock for tracked products and variants
+GET    /admin/stock                       Live stock for tracked products and variants (admin only)
 POST   /admin/stock/set                   Set live stock { productId, variantId?, quantity } (admin only)
 GET    /admin/stock/drafts                Stock-only drafts dry run (admin only, reads only)
 … plus coupons, vendors, shipping zones/methods, tax rates, subscriptions, reviews moderation, menu, customer-portal-session
@@ -277,9 +277,10 @@ Why: on EmDash 1.6, a plugin's `ctx.content.update` on a collection with revisio
 
 How it counts:
 
-- **Starting stock.** The product's Stock quantity field (`stock_quantity`), or a variant's `stockQuantity`, is the merchant's number. The first time DashCommerce reads a product it creates the stock record from the live (published) value, starting from when that value was set: the live row's `updatedAt`, which a staged draft doesn't change. No migration is needed.
+- **Starting stock.** The product's Stock quantity field (`stock_quantity`), or a variant's `stockQuantity`, is the merchant's number. The first time DashCommerce reads a product it creates the stock record from the live (published) value and the ledger (see the clean-up below). No migration is needed.
 - **Movements.** Every paid order, counter sale, refund or cancellation restock, failed-refund reversal and admin Set adds one row to `inventory_ledger`. Rows are only ever added.
-- **Live stock** = starting stock + the sum of ledger rows since the starting stock was set. Two orders paid at the same moment each add their own row, so neither is lost. If both pass the stock check for the last unit, live stock shows -1 rather than hiding a sale, and the second order is logged as oversold.
+- **Live stock** = starting stock + the sum of ledger rows since the starting stock was set. Two orders paid at the same moment each add their own row, so neither is lost. If both pass the stock check for the last unit, live stock shows below zero rather than hiding a sale: the order is logged as oversold, and Admin → Stock and the Low Stock widget show it as "oversold by N".
+- **Short reads.** A read only scans that product's (or variant's) rows. When it sums more than 50 rows, rows older than a minute are folded into the record's starting count with a conditional write: the count stays the same, and of two readers doing this at once only one write lands. The storefront `stock` route may be cached for 15 seconds; the cart and checkout always check again.
 - **The baseline rule.** Publishing a product with a different Stock quantity makes that number the new starting stock, from that moment; older ledger rows stop counting. Saving a draft changes nothing. Publishing the same number again doesn't reset stock, so to restock to the old number use Stock → Set. Changing a variant's `stockQuantity` works the same way.
 - **Who reads it.** Checkout stock checks and holds, the oversell guard, cart quantity limits, the counter product list, the Low Stock widget, Admin → Stock, and the storefront (the `stock` route: sold-out badges on product cards and the add-to-cart button's limit). The product's Stock status ("Out of stock") still stops sales on its own.
 
@@ -289,7 +290,11 @@ Multi-location stock isn't supported yet; the record keeps room for a location k
 
 Upgrading needs no data change, but check two things:
 
-1. **Counts correct themselves.** On EmDash 1.6, sales before this release never lowered the live number. The new stock record starts from the time the live number was set, so the ledger rows written since (the sales and restocks that never reached it) are counted: a mug published at 25 with 9 paid orders since shows 16. Rows from before that time don't count. Where the old writes did reach the live number (a products collection without revisions, or variants), the newest ledger row records the same level the live number shows; then the ledger is already in the number and only new movements count, so nothing is counted twice. If the live row has no usable time, the count starts from the upgrade. One case needs a look: if a product was published again after its sales (for example, an unrelated edit that also published a stale stock draft), only the sales after that publish are counted. Check Admin → Stock once and use Set where a count looks wrong.
+1. **Counts correct themselves.** On EmDash 1.6, sales before this release never lowered the live number. The first stock record is worked out from the ledger, not from the product's dates, so a later unrelated publish doesn't hide those sales:
+   - Each old row recorded the level it wrote, so `newStockLevel - delta` is the live number it read. Reading newest first, the rows written against the same number are counted; the first row written against another number is where the merchant set it, and older rows don't count. A mug at 25 with 9 paid orders since shows 16.
+   - If a publish pushed one of the old stock drafts live (say 24), the rows still read 25 and are counted from 25.
+   - Where the old writes did reach the live number (a products collection without revisions, or variants), the rows chain (each read the level the one before wrote) and the newest wrote today's number. Nothing is added then, so nothing is counted twice.
+   - After the record exists, only a merchant change resets it: publishing a different Stock quantity, or Stock → Set (an adjustment).
 2. **Stock-only drafts.** Each earlier sale left a draft with the new stock number on the product. Publishing one would set Stock quantity to that old number and reset live stock to it. In Settings → Stock-only drafts (admins only), "Check for stock-only drafts" lists the products with such a draft. It only reads. EmDash's plugin API can't discard a draft, so for each product:
    - **Only stock changed**: open the product and choose Discard changes.
    - **Also has your edits** ("mixed"): set Stock quantity back to the live number in the draft, then publish.
