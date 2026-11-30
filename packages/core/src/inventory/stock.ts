@@ -250,6 +250,12 @@ async function currentRecord(
 		// The merchant changed the number: it is the count from now.
 		const nowIso = now.toISOString();
 		const reset = recordFor(target, target.merchantQuantity, target.merchantQuantity, nowIso, nowIso);
+		if (got.revision !== null) {
+			// Only if nobody reset it since we read it: a second reset would move
+			// the baseline past a sale made in between and stop counting it.
+			await writeIf(ctx, key, got.revision, reset);
+			return (await getRecord(ctx, key)) ?? { record: reset, revision: null };
+		}
 		await store(ctx).put(key, reset);
 		return { record: reset, revision: null };
 	}
