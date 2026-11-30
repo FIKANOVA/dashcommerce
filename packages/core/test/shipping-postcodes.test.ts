@@ -368,7 +368,7 @@ describe("the hosted checkout form", () => {
 
 	it("re-quotes when the postcode changes after rates are shown", () => {
 		expect(form).toMatch(
-			/postalInput\?\.addEventListener\("change", \(\) => \{\s*if \(!methStep \|\| methStep\.hidden\) return;[\s\S]*?locForm\.requestSubmit\(\);/,
+			/postalInput\?\.addEventListener\("change", \(\) => \{\s*markShippingPending\(\);\s*if \(!methStep \|\| methStep\.hidden\) return;[\s\S]*?locForm\.requestSubmit\(\);/,
 		);
 	});
 });
