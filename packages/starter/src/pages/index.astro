@@ -108,6 +108,7 @@ const recentCards = recent.map((p) => ({
   grad:   getGrad(String(p.data.type)),
   isOut:  p.data.stock_status === "outofstock",
   isFeat: Boolean(p.data.featured),
+  stockId: String(p.data.id ?? p.id),
 }));
 
 // ── Hero slides ──
@@ -541,7 +542,7 @@ const marqueeLoop = marqueeItems.length
         {recentCards.map((c) => (
           <a href={c.href} class="product-card" aria-label={`${c.title}${c.price ? ` — ${c.price}` : ""}`}>
             <div class="product-card-img" style={`background: ${c.grad};`}>
-              {c.isOut  && <span class="product-badge-out">Sold out</span>}
+              <span class="product-badge-out" data-dc-stock-for={c.stockId} hidden={!c.isOut}>Sold out</span>
               {c.isFeat && <span class="product-badge-feat">Featured</span>}
               <div class="product-card-img-overlay"></div>
             </div>

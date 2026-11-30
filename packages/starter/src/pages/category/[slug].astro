@@ -109,7 +109,7 @@ const otherCategories = allTerms
             <li>
               <a href={href} class="cat-card" aria-label={`${p.data.title}${price ? ` — ${price}` : ""}`}>
                 <div class="cat-card-img" style={`background: ${grad};`}>
-                  {isOut  && <span class="cat-badge cat-badge-out">Sold out</span>}
+                  <span class="cat-badge cat-badge-out" data-dc-stock-for={String(p.data.id ?? p.id)} hidden={!isOut}>Sold out</span>
                   {isFeat && <span class="cat-badge cat-badge-feat">Featured</span>}
                   <div class="cat-card-view">View →</div>
                 </div>

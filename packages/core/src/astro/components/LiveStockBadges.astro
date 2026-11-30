@@ -1,0 +1,9 @@
+---
+// LiveStockBadges — include once on a page with product cards. Shows each
+// card's hidden "Sold out" badge (`data-dc-stock-for="<product id>"`) when
+// the product's live stock has run out. See ../live-stock.ts.
+---
+<script>
+	import { revealSoldOut } from "../live-stock";
+	void revealSoldOut();
+</script>

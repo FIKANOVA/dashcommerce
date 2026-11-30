@@ -16,6 +16,8 @@ export interface ProductCardProduct {
 	/** optional pre-picked slug for the href; falls back to data.slug, then id */
 	slug?: string | null;
 	data: {
+		/** Content ULID (the id DashCommerce's stock uses). */
+		id?: string;
 		title: string;
 		prices: Record<string, RawPrice>;
 		stock_status?: string;
@@ -50,6 +52,7 @@ const formatMoney = (amountMinor: number) => {
 
 const detailHref = href ?? `/shop/${product.slug ?? d.slug ?? product.id}`;
 const outOfStock = d.stock_status === "outofstock";
+const stockId = d.id ?? product.id;
 ---
 <a class="dc-product-card" href={detailHref}>
 	<div class="dc-product-card-body">
@@ -68,9 +71,14 @@ const outOfStock = d.stock_status === "outofstock";
 		) : (
 			<p class="dc-product-card-price dc-unavailable">Not available in {cc}</p>
 		)}
-		{outOfStock && <p class="dc-product-card-badge">Out of stock</p>}
+		{/* Shown by the script below when live stock has run out. */}
+		<p class="dc-product-card-badge" data-dc-stock-for={stockId} hidden={!outOfStock}>Out of stock</p>
 	</div>
 </a>
+<script>
+	import { revealSoldOut } from "../live-stock";
+	void revealSoldOut();
+</script>
 <style>
 	.dc-product-card {
 		display: block;
@@ -95,6 +103,7 @@ const outOfStock = d.stock_status === "outofstock";
 	}
 	.dc-product-card-price { margin: 0; font-size: 0.95rem; color: var(--text, #222); }
 	.dc-unavailable { color: var(--text-muted, #888); font-style: italic; }
+	.dc-product-card-badge[hidden] { display: none; }
 	.dc-product-card-badge {
 		display: inline-block;
 		margin-top: 0.5rem;

@@ -49,6 +49,7 @@ const productCards = products.map((p) => {
     image:   img ?? null,
     isOut:   p.data.stock_status === "outofstock",
     isFeat:  Boolean(p.data.featured),
+    stockId: String(p.data.id ?? p.id),
     label:   typeLabels[(p.data.type as string) ?? ""] ?? (p.data.type as string) ?? "product",
   };
 });
@@ -111,7 +112,7 @@ const tabs = ["all", ...availableTypes];
             <a href={c.href} class="pcard" aria-label={`${c.title}${c.price ? ` — ${c.price}` : ""}`}>
               <div class="pcard-img" style={`background: ${c.grad};`}>
                 {c.image && <Image image={c.image} alt={c.title} />}
-                {c.isOut  && <span class="pcard-badge pcard-badge-out">Sold out</span>}
+                <span class="pcard-badge pcard-badge-out" data-dc-stock-for={c.stockId} hidden={!c.isOut}>Sold out</span>
                 {c.isFeat && <span class="pcard-badge pcard-badge-feat">Featured</span>}
                 <div class="pcard-view">View →</div>
               </div>
