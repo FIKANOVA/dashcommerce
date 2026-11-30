@@ -235,6 +235,8 @@ export function CounterSalePage() {
 	const api = usePluginAPI();
 	const [setup, setSetup] = useState<Setup | null>(null);
 	const [setupError, setSetupError] = useState<string | null>(null);
+	/** Counter sales are turned off in Settings. */
+	const [counterOff, setCounterOff] = useState(false);
 
 	const [query, setQuery] = useState("");
 	const [results, setResults] = useState<ProductRow[]>([]);
@@ -267,7 +269,11 @@ export function CounterSalePage() {
 				if (s.methods[0]) setMethod(s.methods[0]);
 				if (s.terminals[0]) setTerminalId(s.terminals[0].id);
 			})
-			.catch((err) => setSetupError(errorText(err)));
+			.catch((err) => {
+				// The counter routes answer 404 while counter sales are off.
+				if (errorStatus(err) === 404) setCounterOff(true);
+				else setSetupError(errorText(err));
+			});
 	}, [api]);
 
 	// Debounced product search.
@@ -451,6 +457,16 @@ export function CounterSalePage() {
 		setSaleError(null);
 	}
 
+	if (counterOff) {
+		return (
+			<Card title="Counter sale">
+				<Alert type="info" title="Counter sales are off">
+					Sell in person from here once counter sales are on: an admin turns them on in{" "}
+					<a href="./settings">Settings</a>.
+				</Alert>
+			</Card>
+		);
+	}
 	if (setupError) {
 		return (
 			<Card title="Counter sale">
