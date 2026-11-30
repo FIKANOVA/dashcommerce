@@ -418,4 +418,23 @@ describe("the hosted checkout form", () => {
 		expect(form).toContain("return formatMinor(m, navigator.language);");
 		expect(form).not.toContain("m.amount / 100");
 	});
+
+	it("lays each shipping option out as one row, even though the browser builds it", () => {
+		// Scoped styles miss elements built in the browser; these must be :global under the list.
+		expect(form).toContain(".hc-method-list :global(.hc-method-option) {");
+		expect(form).toContain(".hc-method-list :global(.hc-method-name) {");
+		expect(form).toContain(".hc-method-list :global(.hc-method-price) {");
+		expect(form).not.toMatch(/^\s*\.hc-method-option \{/m);
+		expect(form).toContain('role="radiogroup" aria-labelledby="hc-method-title"');
+		expect(form).toContain("label.append(radio, name, price);");
+	});
+
+	it("reads a zero price as Free", () => {
+		expect(form).toContain('price.textContent = opt.amount.amount === 0 ? "Free" : formatMoney(opt.amount);');
+	});
+
+	it("shows pickup details under the chosen pickup option", () => {
+		expect(form).toContain('chosen?.closest(".hc-method-option")?.after(pickupBox);');
+		expect(form).toContain("if (pickupBox && methList.contains(pickupBox)) methList.after(pickupBox);");
+	});
 });
