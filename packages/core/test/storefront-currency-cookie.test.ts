@@ -4,8 +4,14 @@
  * currency as the cart. The session cookie still comes back alongside it.
  */
 
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "bun:test";
-import { STOREFRONT_CURRENCY_COOKIE, storefrontCurrency } from "../src/astro/currency";
+import {
+	STOREFRONT_CURRENCY_COOKIE,
+	shopperCurrency,
+	storefrontCurrency,
+} from "../src/astro/currency";
 import { cartRoutes } from "../src/routes/cart";
 
 function stubCtx(settings: Record<string, unknown> = {}) {
@@ -87,5 +93,63 @@ describe("storefrontCurrency", () => {
 		expect(storefrontCurrency(jar())).toBeUndefined();
 		expect(storefrontCurrency(jar("<script>"))).toBeUndefined();
 		expect(storefrontCurrency(jar("KESX"))).toBeUndefined();
+	});
+});
+
+describe("shopperCurrency", () => {
+	const jar = (value?: string) => ({
+		get: (name: string) =>
+			name === STOREFRONT_CURRENCY_COOKIE && value !== undefined ? { value } : undefined,
+	});
+	const settings =
+		(values: Record<string, unknown>) =>
+		async (key: string): Promise<unknown> =>
+			values[key];
+
+	it("follows the cart's currency when the shopper has one", async () => {
+		expect(await shopperCurrency(jar("EUR"), settings({ defaultCurrency: "KES" }))).toBe("EUR");
+	});
+
+	it("uses the shop's default currency before the shopper has a cart", async () => {
+		expect(await shopperCurrency(jar(), settings({ defaultCurrency: "kes" }))).toBe("KES");
+	});
+
+	it("returns nothing when neither is known, so prices fall back to the product's first", async () => {
+		expect(await shopperCurrency(jar(), settings({}))).toBeUndefined();
+		expect(await shopperCurrency(jar(), settings({ defaultCurrency: "<b>" }))).toBeUndefined();
+	});
+});
+
+describe("product listings show the shopper's currency", () => {
+	const source = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+
+	it("every starter listing reads it with the shop-default fallback", () => {
+		for (const page of [
+			"index.astro",
+			"shop/index.astro",
+			"shop/[slug].astro",
+			"category/[slug].astro",
+			"tag/[slug].astro",
+		]) {
+			const text = source(`../../starter/src/pages/${page}`);
+			expect(text, page).toContain("const currency = await shopperCurrency(Astro.cookies);");
+			expect(text, page).not.toContain("storefrontCurrency(");
+		}
+	});
+
+	it("core's grids, blocks and product details fall back to it without a currency prop", () => {
+		for (const component of [
+			"ProductGrid.astro",
+			"ProductGridBlock.astro",
+			"ProductEmbedBlock.astro",
+			"ProductDetails.astro",
+		]) {
+			expect(source(`../src/astro/components/${component}`), component).toContain(
+				"Astro.props.currency ?? (await shopperCurrency(Astro.cookies))",
+			);
+		}
+		expect(source("../src/astro/components/ProductCard.astro")).toContain(
+			"currency ?? storefrontCurrency(Astro.cookies) ??",
+		);
 	});
 });
