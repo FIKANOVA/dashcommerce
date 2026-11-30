@@ -26,12 +26,14 @@
  *   save doesn't change the live row, so it never resets stock.
  *
  * Records are created lazily on first read, so existing shops need no
- * migration. `locationId` is reserved for multi-location stock.
+ * migration: a first record counts ledger rows written since the live
+ * number was set (see `firstBaselineAt`). `locationId` is reserved for multi-location stock.
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
 import type { InventoryLedgerReason, ProductFields, ProductVariant } from "../types";
-import { putLedgerEntry, sumLedgerSince } from "./ledger";
+import { getVariant } from "../products/variants";
+import { latestLedgerEntry, putLedgerEntry, sumLedgerSince } from "./ledger";
 
 export interface StockRecord {
 	productId: string;
@@ -91,15 +93,75 @@ export function stockTarget(
 	return { productId, merchantQuantity: fields ? productMerchantQuantity(fields) : null };
 }
 
-function freshRecord(target: StockTarget, quantity: number, at: string): StockRecord {
+function freshRecord(
+	target: StockTarget,
+	quantity: number,
+	at: string,
+	baselineAt: string = at,
+): StockRecord {
 	return {
 		productId: target.productId,
 		...(target.variantId ? { variantId: target.variantId } : {}),
 		onHand: quantity,
 		baseline: quantity,
-		baselineAt: at,
+		baselineAt,
 		updatedAt: at,
 	};
+}
+
+/** An ISO time, or null when `value` isn't a usable date at or before `now`. */
+function pastIso(value: unknown, now: Date): string | null {
+	if (typeof value !== "string" || value === "") return null;
+	const ms = Date.parse(value);
+	if (Number.isNaN(ms) || ms > now.getTime()) return null;
+	return new Date(ms).toISOString();
+}
+
+/**
+ * When the merchant's number was last set: the live product row's
+ * `updatedAt` (a staged draft doesn't change it; a publish does), or the
+ * variant's `updatedAt`. Null when it can't be read.
+ */
+async function merchantSetAt(
+	ctx: PluginContext,
+	target: StockTarget,
+	now: Date,
+): Promise<string | null> {
+	if (target.variantId) {
+		const variant = await getVariant(ctx, target.variantId);
+		return pastIso(variant?.updatedAt, now);
+	}
+	const item = ctx.content ? await ctx.content.get("products", target.productId) : null;
+	return pastIso(item?.updatedAt, now);
+}
+
+/**
+ * `baselineAt` for a record created for the first time.
+ *
+ * Shops upgrading from a version that wrote stock to the product: on
+ * EmDash 1.6 those writes became drafts, so ledger rows written after the
+ * live number was set never reached it. Starting the baseline at that time
+ * counts them, and live stock comes out right with no hand correction.
+ *
+ * Guard against counting twice: where the old writes did land (a collection
+ * without revisions, or a variant in plugin storage), the latest ledger row's
+ * `newStockLevel` equals the live number, because each row recorded the level
+ * it wrote. Then the ledger is already in the number and the baseline starts
+ * now. In the draft case it never matches: a row always records the live
+ * number plus or minus a non-zero quantity. With no usable time, now.
+ */
+async function firstBaselineAt(ctx: PluginContext, target: StockTarget, now: Date): Promise<string> {
+	const nowIso = now.toISOString();
+	const setAt = await merchantSetAt(ctx, target, now);
+	if (!setAt) return nowIso;
+	const latest = await latestLedgerEntry(ctx, target.productId, target.variantId);
+	if (!latest || latest.createdAt < setAt) return nowIso;
+	if (latest.newStockLevel === target.merchantQuantity) {
+		// Start after that row even if it was written this millisecond.
+		const afterLatest = Date.parse(latest.createdAt) + 1;
+		return new Date(Math.max(now.getTime(), afterLatest)).toISOString();
+	}
+	return setAt;
 }
 
 /**
@@ -116,7 +178,10 @@ async function currentRecord(
 	const key = stockKey(target.productId, target.variantId);
 	const existing = await store(ctx).get(key);
 	if (existing && existing.baseline === target.merchantQuantity) return existing;
-	const fresh = freshRecord(target, target.merchantQuantity, now.toISOString());
+	// A changed merchant number resets from now; a first record may start
+	// earlier (see firstBaselineAt).
+	const baselineAt = existing ? now.toISOString() : await firstBaselineAt(ctx, target, now);
+	const fresh = freshRecord(target, target.merchantQuantity, now.toISOString(), baselineAt);
 	await store(ctx).put(key, fresh);
 	return fresh;
 }
@@ -223,7 +288,9 @@ export async function resetFromLiveProduct(
 	const key = stockKey(productId);
 	const existing = await store(ctx).get(key);
 	if (existing && existing.baseline === quantity) return "unchanged";
-	await store(ctx).put(key, freshRecord({ productId, merchantQuantity: quantity }, quantity, now.toISOString()));
+	const target = { productId, merchantQuantity: quantity };
+	const baselineAt = existing ? now.toISOString() : await firstBaselineAt(ctx, target, now);
+	await store(ctx).put(key, freshRecord(target, quantity, now.toISOString(), baselineAt));
 	return existing ? "reset" : "created";
 }
 

@@ -106,6 +106,32 @@ export async function sumLedgerSince(
 	}
 }
 
+/** The newest ledger row for a product (or one variant), or null. */
+export async function latestLedgerEntry(
+	ctx: PluginContext,
+	productId: string,
+	variantId: string | undefined,
+): Promise<InventoryLedgerEntry | null> {
+	let latest: InventoryLedgerEntry | null = null;
+	let cursor: string | undefined;
+	for (;;) {
+		const page = await store(ctx).query({
+			where: { productId },
+			orderBy: { createdAt: "desc" },
+			limit: 100,
+			cursor,
+		});
+		for (const row of page.items) {
+			const entry = row.data as InventoryLedgerEntry;
+			if ((entry.variantId ?? undefined) !== variantId) continue;
+			if (!latest || entry.createdAt > latest.createdAt) latest = entry;
+		}
+		// Sorted newest first: the first page with a match holds the newest.
+		if (latest || !page.hasMore || !page.cursor) return latest;
+		cursor = page.cursor;
+	}
+}
+
 export async function listLedgerForOrder(
 	ctx: PluginContext,
 	orderId: string,

@@ -192,3 +192,43 @@ describe("live stock on the real store", () => {
 		expect(drafts.map((d) => d.kind)).toEqual(["mixed"]);
 	});
 });
+
+describe("upgrading a shop whose stock writes became drafts", () => {
+	type Ledger = { put(id: string, data: Record<string, unknown>): Promise<void> };
+	const ledger = () => (shop.ctx.storage as unknown as { inventory_ledger: Ledger }).inventory_ledger;
+	const row = (id: string, createdAt: string, delta: number, newStockLevel: number) =>
+		ledger().put(id, {
+			id,
+			productId: shop.id,
+			delta,
+			newStockLevel,
+			reason: "order_paid",
+			orderId: `order_${id}`,
+			createdAt,
+		});
+
+	it("counts ledger rows written after the live number was set, not older ones", async () => {
+		const setAt = String((await shop.live()).updatedAt);
+		const before = new Date(Date.parse(setAt) - 86_400_000).toISOString();
+		await row("old", before, -3, 22);
+		await new Promise((r) => setTimeout(r, 5));
+		// The old code: each sale read live 25, staged a draft of 24, logged 24.
+		for (const id of ["s1", "s2"]) {
+			await shop.ctx.content?.update?.("products", shop.id, { stock_quantity: 24 });
+			await row(id, new Date().toISOString(), -1, 24);
+		}
+		// Staging those drafts didn't move the live row's time.
+		expect(String((await shop.live()).updatedAt)).toBe(setAt);
+		expect(await shop.stock()).toBe(23);
+		// A new sale counts on top.
+		await decrementForOrderItem(shop.ctx, shop.item("o_new"));
+		expect(await shop.stock()).toBe(22);
+	});
+
+	it("doesn't count twice when the old writes did reach the live number", async () => {
+		await new Promise((r) => setTimeout(r, 5));
+		// The latest row recorded the level the live number now shows.
+		await row("landed", new Date().toISOString(), -2, 25);
+		expect(await shop.stock()).toBe(25);
+	});
+});
