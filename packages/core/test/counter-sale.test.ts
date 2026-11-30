@@ -135,6 +135,8 @@ describe("counter sale: phone", () => {
 				type: "charge.succeeded",
 				orderDraftId: sale.orderDraftId,
 				paymentReference: `mock_counter_${sale.orderDraftId}`,
+				// Paystack sends one reference as both.
+				checkoutReference: `mock_counter_${sale.orderDraftId}`,
 				amount: 160_000,
 				currency: "KES",
 				email: EDITOR_USER.email,
@@ -304,6 +306,8 @@ describe("counter sale: late payments and races", () => {
 					type: "charge.succeeded",
 					orderDraftId: sale.orderDraftId,
 					paymentReference: `mock_counter_${sale.orderDraftId}`,
+					// Paystack sends one reference as both.
+					checkoutReference: `mock_counter_${sale.orderDraftId}`,
 					amount: 160_000,
 					currency: "KES",
 					email: EDITOR_USER.email,
@@ -491,6 +495,8 @@ describe("counter sale: the customer", () => {
 				type: "charge.succeeded",
 				orderDraftId: sale.orderDraftId,
 				paymentReference: `mock_counter_${sale.orderDraftId}`,
+				// Paystack sends one reference as both.
+				checkoutReference: `mock_counter_${sale.orderDraftId}`,
 				amount: 160_000,
 				currency: "KES",
 				email: EDITOR_USER.email,

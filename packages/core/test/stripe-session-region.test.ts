@@ -70,7 +70,13 @@ async function payWithStripe(cartRegion: string, state: string, billingState = s
 	const key = `draft:${draftId}`;
 	const draft = kvStore.get(key) as CheckoutDraftSnapshot;
 	const shipTo = { ...draft.cart.shippingAddress, country: "KE", region: cartRegion };
-	kvStore.set(key, { ...draft, cart: { ...draft.cart, shippingAddress: shipTo } });
+	// The draft came from the mock provider; the payment arrives as Stripe's.
+	kvStore.set(key, {
+		...draft,
+		providerId: "stripe",
+		checkoutReference: "cs_region",
+		cart: { ...draft.cart, shippingAddress: shipTo },
+	});
 
 	const address = (s: string) => ({ line1: "Moi Avenue", city: "Nairobi", state: s, country: "KE" });
 	const payload = JSON.stringify({
