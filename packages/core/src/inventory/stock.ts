@@ -196,6 +196,19 @@ async function firstRecord(ctx: PluginContext, target: StockTarget, now: Date): 
 	return recordFor(target, quantity, anchor + moved, after, nowIso);
 }
 
+/**
+ * Conditional-write calls EmDash 1.6's plugin storage offers. Older EmDash
+ * versions don't have them, so they're optional and checked at run time.
+ */
+interface VersionedStore {
+	getVersioned?(key: string): Promise<{ value: StockRecord; revision: string } | null>;
+	compareAndSet?(
+		key: string,
+		expected: string | null,
+		data: StockRecord,
+	): Promise<{ applied: boolean }>;
+}
+
 interface Versioned {
 	record: StockRecord;
 	/** Storage revision for a conditional write, or null when the store has none. */
@@ -203,7 +216,7 @@ interface Versioned {
 }
 
 async function getRecord(ctx: PluginContext, key: string): Promise<Versioned | null> {
-	const s = store(ctx) as Partial<StockStore> & StockStore;
+	const s = store(ctx) as StockStore & VersionedStore;
 	if (typeof s.getVersioned === "function") {
 		const v = await s.getVersioned(key);
 		return v ? { record: v.value, revision: v.revision } : null;
@@ -223,7 +236,7 @@ async function writeIf(
 	expected: string | null,
 	data: StockRecord,
 ): Promise<boolean> {
-	const s = store(ctx) as Partial<StockStore> & StockStore;
+	const s = store(ctx) as StockStore & VersionedStore;
 	if (typeof s.compareAndSet !== "function") {
 		if (expected !== null) return false;
 		await s.put(key, data);

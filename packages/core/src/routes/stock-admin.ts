@@ -11,7 +11,23 @@
  * Live stock is DashCommerce's own (`inventory/stock.ts`).
  */
 
-import type { PluginContentItem, PluginContext, RouteContext } from "emdash";
+import type { PluginContext, RouteContext } from "emdash";
+
+/** A product as `ctx.content.list` returns it (the shape every supported EmDash version shares). */
+interface PluginContentItem {
+	id: string;
+	data: Record<string, unknown>;
+	draftRevisionId?: string | null;
+}
+
+/** EmDash 1.6's revision read, missing on older versions (checked at run time). */
+type RevisionReader = {
+	getRevision?(
+		collection: string,
+		id: string,
+		revisionId: string,
+	): Promise<{ data: Record<string, unknown> } | null>;
+};
 import {
 	buyableQuantity,
 	readStock,
@@ -59,7 +75,7 @@ function isAdmin(routeCtx: RouteContext): boolean {
 
 async function listProducts(ctx: PluginContext): Promise<PluginContentItem[]> {
 	if (!ctx.content?.list) return [];
-	return (await ctx.content.list("products", { limit: PRODUCT_SCAN_LIMIT })).items;
+	return (await ctx.content.list("products", { limit: PRODUCT_SCAN_LIMIT })).items as unknown as PluginContentItem[];
 }
 
 export interface StockRow {
@@ -150,7 +166,8 @@ export function changedFields(
  */
 export async function findStockDrafts(ctx: PluginContext): Promise<StockDraft[]> {
 	const out: StockDraft[] = [];
-	const getRevision = ctx.content?.getRevision?.bind(ctx.content);
+	const content = ctx.content as (typeof ctx.content & RevisionReader) | undefined;
+	const getRevision = content?.getRevision?.bind(content);
 	for (const item of await listProducts(ctx)) {
 		const draftId = (item as { draftRevisionId?: string | null }).draftRevisionId;
 		if (!draftId) continue;
@@ -267,7 +284,7 @@ export const stockRoutes = {
 			return json({
 				drafts,
 				count: drafts.length,
-				canCheckDrafts: typeof ctx.content?.getRevision === "function",
+				canCheckDrafts: typeof (ctx.content as RevisionReader | undefined)?.getRevision === "function",
 			});
 		},
 	},
