@@ -39,6 +39,7 @@ import {
 } from "emdash";
 
 import { productBeforeSave } from "./hooks/content";
+import { productAfterPublish, productAfterSave } from "./hooks/stock";
 import { cronHandler } from "./hooks/cron";
 import { onActivate, onInstall } from "./hooks/install";
 import { adminApiRoutes } from "./routes/admin-api";
@@ -46,6 +47,7 @@ import { cartRoutes } from "./routes/cart";
 import { checkoutRoutes } from "./routes/checkout";
 import { configCheckRoutes } from "./routes/config-check";
 import { counterRoutes } from "./routes/counter";
+import { stockRoutes } from "./routes/stock-admin";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
 import { ordersPublicRoutes } from "./routes/orders-public";
@@ -80,6 +82,9 @@ type CommerceRouteEntry = {
 
 const HOOKS = {
 	"content:beforeSave": { handler: productBeforeSave },
+	// Publishing a new stock_quantity resets live stock (draft saves never do).
+	"content:afterSave": { handler: productAfterSave },
+	"content:afterPublish": { handler: productAfterPublish },
 	cron: { handler: cronHandler },
 	"plugin:install": { handler: onInstall },
 	"plugin:activate": { handler: onActivate },
@@ -97,6 +102,7 @@ export const ROUTES = {
 	...webhookRoutes,
 	...adminApiRoutes,
 	...counterRoutes,
+	...stockRoutes,
 } as unknown as Record<string, CommerceRouteEntry>;
 
 /**
@@ -163,6 +169,7 @@ const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/orders", label: "Orders", icon: "shopping-bag" },
 	{ path: "/counter", label: "Counter sale", icon: "credit-card" },
 	{ path: "/customers", label: "Customers", icon: "users" },
+	{ path: "/stock", label: "Stock", icon: "package" },
 	{ path: "/coupons", label: "Coupons", icon: "tag" },
 	{ path: "/shipping", label: "Shipping", icon: "truck" },
 	{ path: "/tax", label: "Tax", icon: "percent" },

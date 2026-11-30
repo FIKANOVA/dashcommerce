@@ -6,7 +6,6 @@ interface Row {
 	title: string;
 	stockQuantity: number | null;
 	lowStockThreshold: number | null;
-	belowThresholdAt: string | null;
 }
 
 export function LowStockAlerts() {

@@ -11,6 +11,7 @@
  * sends a new value when the operator actually types one.
  */
 
+import { StockDraftsCard } from "./StockDraftsCard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	Alert,
@@ -428,6 +429,8 @@ export function SettingsPage() {
 					/>
 				</Card>
 			))}
+
+			{saved._canManagePayments !== false && <StockDraftsCard />}
 
 			<StickyBar
 				isDirty={isDirty}
