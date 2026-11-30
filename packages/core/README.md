@@ -147,6 +147,8 @@ GET    /reviews/list?productId={id}       Paginated reviews
 POST   /reviews/item                      Submit a review (moderation queue)
 
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
+
+GET    /stock?ids={a,b}                   Live stock: { items: { id: { inStock, available, variants? } } } (up to 50 ids)
 ```
 
 Regions are ISO 3166-2 subdivision parts (`30` for Nairobi City). `cart/shipping-location`, `cart/shipping-address` and `cart/contact` take `KE-30` as `30` and a county or state name the shop knows ("Nairobi") as its code. In a country where a shipping zone names regions, a region the zones don't name is kept only if it is a real region (Mombasa stays `28`, priced as elsewhere); anything else is stored as no region, which gets the country-wide rate. Table tax rates match regions the same way, so a rate saved as "Nairobi" still applies to `30`. After a hosted Stripe payment the order keeps the cart's region rather than Stripe's free-text state.
@@ -193,23 +195,27 @@ GET    /admin/reports/top-products        Best sellers by qty or revenue
 GET    /admin/reports/top-customers       Lifetime-value leaderboard
 GET    /admin/reports/mrr                 Active subscription MRR by currency
 POST   /admin/shipping/check          "Check an address": zone, reason and rates per currency (read-only)
+GET    /admin/stock                       Live stock for tracked products and variants
+POST   /admin/stock/set                   Set live stock { productId, variantId?, quantity } (admin only)
+GET    /admin/stock/drafts                Stock-only drafts dry run (admin only, reads only)
 … plus coupons, vendors, shipping zones/methods, tax rates, subscriptions, reviews moderation, menu, customer-portal-session
 ```
 
 ### Hooks
 
 - `content:beforeSave` on the `products` collection — field validation (price map, variants, stock, shipping class)
+- `content:afterPublish` (and `content:afterSave`) on `products` — a newly published `stock_quantity` resets live stock (see [Live stock](#live-stock))
 - `cron` — stock-lock sweep (5 min), abandoned-cart reminders (hourly), subscription renewals dry-check
 - `plugin:install` — seed default settings (`taxMode=flat`, currencies, download TTLs, etc.)
 - `plugin:activate` — assert Stripe keys present; emit config warnings if not
 
 ### Plugin storage collections
 
-19 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
+20 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
 
 ```
 orders · order_items · order_refunds · customers · customer_addresses
-product_variants · inventory_ledger · stock_locks
+product_variants · inventory_ledger · stock_levels · stock_locks
 coupons · coupon_usages · shipping_zones · shipping_methods · shipping_classes
 tax_rates · reviews · subscriptions · vendors · vendor_payouts · download_grants
 ```
@@ -237,6 +243,7 @@ email-throttle:{category}:* per-customer email de-duplication keys
 React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 
 - Orders (list, detail, refund, status transitions, online or counter filter)
+- Stock (live stock per product and variant; set a count)
 - Counter sale (sell in person: phone prompt, Pay on their phone, or card terminal; off until an admin turns it on)
 - Customers (list, detail, order history)
 - Coupons (CRUD + usage reports)
@@ -261,6 +268,33 @@ Refunds and payment settings are for EmDash Admins only. EmDash already sends ev
 - Vendor payout changes: `POST`/`PATCH /admin/vendors/item`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve` — 403 "Only an admin can manage vendor payouts." Listing vendors stays open.
 
 A call with no signed-in user is refused. The order detail and settings responses carry `canRefund` and `_canManagePayments`, so the admin shows non-admins a short note instead of the refund form and greys out the payment cards.
+
+### Live stock
+
+DashCommerce keeps live stock itself, in the `stock_levels` storage collection, one record per product (and per variant). It never writes stock to the product.
+
+Why: on EmDash 1.6, a plugin's `ctx.content.update` on a collection with revisions (products have drafts and revisions) saves a draft revision and leaves the live row alone. Earlier versions wrote each sale's stock that way, so live stock never went down and each sale left a stock draft on the product.
+
+How it counts:
+
+- **Starting stock.** The product's Stock quantity field (`stock_quantity`), or a variant's `stockQuantity`, is the merchant's number. The first time DashCommerce reads a product it creates the stock record from the live (published) value. No migration is needed.
+- **Movements.** Every paid order, counter sale, refund or cancellation restock, failed-refund reversal and admin Set adds one row to `inventory_ledger`. Rows are only ever added.
+- **Live stock** = starting stock + the sum of ledger rows since the starting stock was set. Two orders paid at the same moment each add their own row, so neither is lost. If both pass the stock check for the last unit, live stock shows -1 rather than hiding a sale, and the second order is logged as oversold.
+- **The baseline rule.** Publishing a product with a different Stock quantity makes that number the new starting stock, from that moment; older ledger rows stop counting. Saving a draft changes nothing. Publishing the same number again doesn't reset stock, so to restock to the old number use Stock → Set. Changing a variant's `stockQuantity` works the same way.
+- **Who reads it.** Checkout stock checks and holds, the oversell guard, cart quantity limits, the counter product list, the Low Stock widget, Admin → Stock, and the storefront (the `stock` route: sold-out badges on product cards and the add-to-cart button's limit). The product's Stock status ("Out of stock") still stops sales on its own.
+
+Multi-location stock isn't supported yet; the record keeps room for a location key.
+
+#### Clean-up for existing shops
+
+Upgrading needs no data change, but check two things:
+
+1. **Live stock starts from the product's live number.** On EmDash 1.6, sales before this release never lowered it, so for a product that has sold since, the live number (and so live stock) is too high. Open Admin → Stock and use Set to correct each count. The ledger rows from before the upgrade are not counted.
+2. **Stock-only drafts.** Each earlier sale left a draft with the new stock number on the product. Publishing one would set Stock quantity to that old number and reset live stock to it. In Settings → Stock-only drafts (admins only), "Check for stock-only drafts" lists the products with such a draft. It only reads. EmDash's plugin API can't discard a draft, so for each product:
+   - **Only stock changed**: open the product and choose Discard changes.
+   - **Also has your edits** ("mixed"): set Stock quantity back to the live number in the draft, then publish.
+
+   On EmDash 1.6 and later DashCommerce asks for the `content:revisions:read` capability so it can read drafts and tell these apart. On older versions it lists every product with a draft.
 
 ### Counter sales
 
