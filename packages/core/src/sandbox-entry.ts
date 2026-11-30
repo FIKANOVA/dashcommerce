@@ -235,23 +235,40 @@ export function createPlugin(options: CreatePluginOptions = {}) {
 	// Validate EmDash version compatibility before initializing the plugin
 	// The version is detected at build time in the descriptor and passed here
 	validateEmDashCompatibility(options.emdashVersion);
-	
-	return definePlugin({
-		id: options.id ?? "dashcommerce",
-		version: options.version ?? "0.0.0",
-		capabilities: options.capabilities ?? DEFAULT_CAPABILITIES,
-		allowedHosts: options.allowedHosts ?? DEFAULT_ALLOWED_HOSTS,
-		storage: toStorageConfig(DASHCOMMERCE_STORAGE),
-		hooks: HOOKS,
-		routes: toNativeRoutes(ROUTES),
-		admin: {
-			pages: ADMIN_PAGES,
-			widgets: ADMIN_WIDGETS,
-			fieldWidgets: FIELD_WIDGETS,
-			portableTextBlocks: PORTABLE_TEXT_BLOCKS,
-		},
-	});
+
+	const build = (capabilities: PluginCapability[]) =>
+		definePlugin({
+			id: options.id ?? "dashcommerce",
+			version: options.version ?? "0.0.0",
+			capabilities,
+			allowedHosts: options.allowedHosts ?? DEFAULT_ALLOWED_HOSTS,
+			storage: toStorageConfig(DASHCOMMERCE_STORAGE),
+			hooks: HOOKS,
+			routes: toNativeRoutes(ROUTES),
+			admin: {
+				pages: ADMIN_PAGES,
+				widgets: ADMIN_WIDGETS,
+				fieldWidgets: FIELD_WIDGETS,
+				portableTextBlocks: PORTABLE_TEXT_BLOCKS,
+			},
+		});
+
+	const capabilities = options.capabilities ?? DEFAULT_CAPABILITIES;
+	try {
+		return build(capabilities);
+	} catch (err) {
+		// An EmDash older than the version the descriptor claimed doesn't know
+		// `content:revisions:read`. Run without it: only the stock-only drafts
+		// check needs it, and that check then lists drafts unchecked.
+		if (!capabilities.includes(REVISIONS_READ)) throw err;
+		console.warn(
+			`[DashCommerce] This EmDash doesn't offer "${REVISIONS_READ}"; the stock-only drafts check will list drafts without comparing them.`,
+		);
+		return build(capabilities.filter((c) => c !== REVISIONS_READ));
+	}
 }
+
+const REVISIONS_READ = "content:revisions:read" as PluginCapability;
 
 /**
  * Default export kept for direct-import consumers + tests that read the raw

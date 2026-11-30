@@ -11,14 +11,29 @@
  * Live stock is DashCommerce's own (`inventory/stock.ts`).
  */
 
-import type { PluginContentItem, PluginContext, RouteContext } from "emdash";
+import type { PluginContext, RouteContext } from "emdash";
+
+/** A product as `ctx.content.list` returns it (the shape every supported EmDash version shares). */
+interface PluginContentItem {
+	id: string;
+	data: Record<string, unknown>;
+	draftRevisionId?: string | null;
+}
+
+/** EmDash 1.6's revision read, missing on older versions (checked at run time). */
+type RevisionReader = {
+	getRevision?(
+		collection: string,
+		id: string,
+		revisionId: string,
+	): Promise<{ data: Record<string, unknown> } | null>;
+};
 import {
 	buyableQuantity,
 	readStock,
+	readStockDetail,
 	setStock,
-	stockKey,
 	stockTarget,
-	type StockRecord,
 } from "../inventory/stock";
 import { normalizeProductFields } from "../products/normalize";
 import { getVariant, listVariantsForProduct } from "../products/variants";
@@ -29,7 +44,7 @@ const EMDASH_ADMIN_ROLE = 50;
 /** Most products one listing scans, like the low-stock widget always has. */
 const PRODUCT_SCAN_LIMIT = 200;
 /** Most ids one public stock read accepts. */
-const PUBLIC_IDS_LIMIT = 50;
+const PUBLIC_IDS_LIMIT = 24;
 /** Highest stock number accepted from the admin. */
 const MAX_STOCK = 1_000_000_000;
 /**
@@ -60,7 +75,7 @@ function isAdmin(routeCtx: RouteContext): boolean {
 
 async function listProducts(ctx: PluginContext): Promise<PluginContentItem[]> {
 	if (!ctx.content?.list) return [];
-	return (await ctx.content.list("products", { limit: PRODUCT_SCAN_LIMIT })).items;
+	return (await ctx.content.list("products", { limit: PRODUCT_SCAN_LIMIT })).items as unknown as PluginContentItem[];
 }
 
 export interface StockRow {
@@ -71,6 +86,7 @@ export interface StockRow {
 	onHand: number;
 	/** The merchant's number: the product's stock_quantity, or the variant's. */
 	merchantQuantity: number;
+	/** When the merchant's number was last taken as the count. */
 	baselineAt: string | null;
 	lowStockThreshold: number | null;
 }
@@ -78,9 +94,6 @@ export interface StockRow {
 /** Live stock for every tracked product and variant (first 200 products). */
 export async function listStockRows(ctx: PluginContext): Promise<StockRow[]> {
 	const rows: StockRow[] = [];
-	const store = (ctx.storage as unknown as {
-		stock_levels: { get(id: string): Promise<StockRecord | null> };
-	}).stock_levels;
 	for (const item of await listProducts(ctx)) {
 		const fields = normalizeProductFields(item.data as Record<string, unknown>);
 		const variants = (await listVariantsForProduct(ctx, item.id)).items;
@@ -89,9 +102,8 @@ export async function listStockRows(ctx: PluginContext): Promise<StockRow[]> {
 			...variants.map((v) => stockTarget(item.id, fields, v)),
 		];
 		for (const target of targets) {
-			const onHand = await readStock(ctx, target);
-			if (onHand === null || target.merchantQuantity === null) continue;
-			const record = await store.get(stockKey(target.productId, target.variantId));
+			const reading = await readStockDetail(ctx, target);
+			if (reading === null || target.merchantQuantity === null) continue;
 			const variant = variants.find((v) => v.id === target.variantId);
 			rows.push({
 				productId: item.id,
@@ -99,9 +111,9 @@ export async function listStockRows(ctx: PluginContext): Promise<StockRow[]> {
 				title: variant
 					? `${fields.title} (${Object.values(variant.attributes).join(", ") || variant.sku})`
 					: fields.title,
-				onHand,
+				onHand: reading.onHand,
 				merchantQuantity: target.merchantQuantity,
-				baselineAt: record?.baselineAt ?? null,
+				baselineAt: reading.record.resetAt ?? reading.record.baselineAt,
 				lowStockThreshold: variant ? null : fields.lowStockThreshold,
 			});
 		}
@@ -109,10 +121,13 @@ export async function listStockRows(ctx: PluginContext): Promise<StockRow[]> {
 	return rows;
 }
 
-/** Products whose live stock is below their low-stock threshold. */
+/**
+ * Products below their low-stock threshold, and any product or variant
+ * below zero (oversold: two orders for the last unit paid at once).
+ */
 export async function lowStockRows(ctx: PluginContext): Promise<StockRow[]> {
 	return (await listStockRows(ctx)).filter(
-		(r) => r.lowStockThreshold !== null && r.onHand < r.lowStockThreshold,
+		(r) => r.onHand < 0 || (r.lowStockThreshold !== null && r.onHand < r.lowStockThreshold),
 	);
 }
 
@@ -151,7 +166,8 @@ export function changedFields(
  */
 export async function findStockDrafts(ctx: PluginContext): Promise<StockDraft[]> {
 	const out: StockDraft[] = [];
-	const getRevision = ctx.content?.getRevision?.bind(ctx.content);
+	const content = ctx.content as (typeof ctx.content & RevisionReader) | undefined;
+	const getRevision = content?.getRevision?.bind(content);
 	for (const item of await listProducts(ctx)) {
 		const draftId = (item as { draftRevisionId?: string | null }).draftRevisionId;
 		if (!draftId) continue;
@@ -240,12 +256,18 @@ async function publicStock(routeCtx: RouteContext, ctx: PluginContext): Promise<
 			...(Object.keys(variants).length > 0 ? { variants } : {}),
 		};
 	}
-	return json({ items });
+	// Shoppers' browsers and caches may reuse this briefly; checkout and the
+	// cart check stock again on the server.
+	return new Response(JSON.stringify({ items }), {
+		status: 200,
+		headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=15" },
+	});
 }
 
 export const stockRoutes = {
 	"admin/stock": {
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return fail("Only an admin can view stock.", 403);
 			return json({ items: await listStockRows(getCtx(routeCtx, _c)) });
 		},
 	},
@@ -262,7 +284,7 @@ export const stockRoutes = {
 			return json({
 				drafts,
 				count: drafts.length,
-				canCheckDrafts: typeof ctx.content?.getRevision === "function",
+				canCheckDrafts: typeof (ctx.content as RevisionReader | undefined)?.getRevision === "function",
 			});
 		},
 	},

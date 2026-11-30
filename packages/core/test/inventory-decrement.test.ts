@@ -88,7 +88,7 @@ function makeCtx(opts: { product?: ProductFields; variantStock?: number | null }
 						await tick();
 						const items = [...c.entries()]
 							.map(([id, data]) => ({ id, data }))
-							.filter((r) => Object.entries(q.where ?? {}).every(([k, v]) => r.data[k] === v));
+							.filter((r) => Object.entries(q.where ?? {}).every(([k, v]) => (r.data[k] ?? null) === v));
 						return { items, hasMore: false };
 					},
 				};

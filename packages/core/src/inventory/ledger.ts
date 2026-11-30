@@ -72,64 +72,70 @@ export async function listLedgerForProduct(
 }
 
 /**
- * Sum of ledger deltas for a product (or one variant) created at or after
- * `since`. Rows for a product's variants don't count towards the product,
- * and the other way round. Reads newest first and stops at `since`.
+ * Rows for exactly one product (no variant) or one variant, newest first.
+ * Product-level rows have no `variantId`, which EmDash's storage matches
+ * with `variantId: null` (IS NULL).
  */
-export async function sumLedgerSince(
+export async function* ledgerNewestFirst(
 	ctx: PluginContext,
 	productId: string,
 	variantId: string | undefined,
-	since: string,
-): Promise<number> {
-	let total = 0;
+): AsyncGenerator<InventoryLedgerEntry> {
 	let cursor: string | undefined;
 	for (;;) {
 		const page = await store(ctx).query({
-			where: { productId },
+			where: { productId, variantId: variantId ?? null },
 			orderBy: { createdAt: "desc" },
 			limit: 100,
 			cursor,
 		});
-		let reachedOlder = false;
-		for (const row of page.items) {
-			const entry = row.data as InventoryLedgerEntry;
-			if (entry.createdAt < since) {
-				reachedOlder = true;
-				continue;
-			}
-			if ((entry.variantId ?? undefined) !== variantId) continue;
-			total += entry.delta;
-		}
-		if (reachedOlder || !page.hasMore || !page.cursor) return total;
+		// Stand-ins and older stores may not sort: sort each page.
+		const rows = page.items
+			.map((r) => r.data as InventoryLedgerEntry)
+			.filter((e) => (e.variantId ?? undefined) === variantId)
+			.sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0));
+		for (const row of rows) yield row;
+		if (!page.hasMore || !page.cursor) return;
 		cursor = page.cursor;
 	}
 }
 
-/** The newest ledger row for a product (or one variant), or null. */
-export async function latestLedgerEntry(
+export interface LedgerScan {
+	/** Sum of deltas of rows created at or after `since`. */
+	sum: number;
+	/** How many rows that was. */
+	count: number;
+	/** The part of `sum` from rows created before `settledBefore`. */
+	settledSum: number;
+	/** Newest `createdAt` among those settled rows, or null if none. */
+	newestSettledAt: string | null;
+}
+
+/**
+ * Sum the rows for one product or variant created at or after `since`.
+ * Rows created before `settledBefore` are also summed apart, so the caller
+ * can roll them into the stock record's baseline.
+ */
+export async function scanLedgerSince(
 	ctx: PluginContext,
 	productId: string,
 	variantId: string | undefined,
-): Promise<InventoryLedgerEntry | null> {
-	let latest: InventoryLedgerEntry | null = null;
-	let cursor: string | undefined;
-	for (;;) {
-		const page = await store(ctx).query({
-			where: { productId },
-			orderBy: { createdAt: "desc" },
-			limit: 100,
-			cursor,
-		});
-		for (const row of page.items) {
-			const entry = row.data as InventoryLedgerEntry;
-			if ((entry.variantId ?? undefined) !== variantId) continue;
-			if (!latest || entry.createdAt > latest.createdAt) latest = entry;
+	since: string,
+	settledBefore: string,
+): Promise<LedgerScan> {
+	const scan: LedgerScan = { sum: 0, count: 0, settledSum: 0, newestSettledAt: null };
+	for await (const entry of ledgerNewestFirst(ctx, productId, variantId)) {
+		if (entry.createdAt < since) break;
+		scan.sum += entry.delta;
+		scan.count += 1;
+		if (entry.createdAt < settledBefore) {
+			scan.settledSum += entry.delta;
+			if (!scan.newestSettledAt || entry.createdAt > scan.newestSettledAt) {
+				scan.newestSettledAt = entry.createdAt;
+			}
 		}
-		// Sorted newest first: the first page with a match holds the newest.
-		if (latest || !page.hasMore || !page.cursor) return latest;
-		cursor = page.cursor;
 	}
+	return scan;
 }
 
 export async function listLedgerForOrder(

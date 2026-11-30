@@ -111,7 +111,9 @@ export function StockPage() {
 								key: "onHand",
 								header: "Live stock",
 								render: (r) =>
-									r.lowStockThreshold !== null && r.onHand < r.lowStockThreshold ? (
+									r.onHand < 0 ? (
+										<strong>{r.onHand} (oversold by {-r.onHand})</strong>
+									) : r.lowStockThreshold !== null && r.onHand < r.lowStockThreshold ? (
 										<strong>{r.onHand} (low)</strong>
 									) : (
 										String(r.onHand)

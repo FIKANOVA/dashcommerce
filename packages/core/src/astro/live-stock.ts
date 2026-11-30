@@ -10,7 +10,7 @@
  */
 
 export const STOCK_ROUTE = "/_emdash/api/plugins/dashcommerce/stock";
-const MAX_IDS = 50;
+const MAX_IDS = 24;
 
 export interface LiveStockEntry {
 	inStock: boolean;
@@ -19,7 +19,7 @@ export interface LiveStockEntry {
 	variants?: Record<string, { inStock: boolean; available: number | null }>;
 }
 
-/** Live stock for up to 50 products, keyed by product id. Empty on any error. */
+/** Live stock for up to 24 products, keyed by product id. Empty on any error. */
 export async function fetchLiveStock(ids: string[]): Promise<Record<string, LiveStockEntry>> {
 	const unique = [...new Set(ids.filter(Boolean))].slice(0, MAX_IDS);
 	if (unique.length === 0) return {};
