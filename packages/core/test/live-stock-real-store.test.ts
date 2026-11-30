@@ -28,7 +28,7 @@ import { createDialect } from "emdash/db/sqlite";
 import { productAfterPublish, productAfterSave } from "../src/hooks/stock";
 import { decrementForOrderItem } from "../src/inventory/decrement";
 import { restoreForOrderItem } from "../src/inventory/restore";
-import { readStock, stockTarget } from "../src/inventory/stock";
+import { ROLLUP_SETTLE_MS, readStock, readStockDetail, stockTarget } from "../src/inventory/stock";
 import { money } from "../src/money";
 import { normalizeProductFields } from "../src/products/normalize";
 import { findStockDrafts } from "../src/routes/stock-admin";
@@ -196,39 +196,118 @@ describe("live stock on the real store", () => {
 describe("upgrading a shop whose stock writes became drafts", () => {
 	type Ledger = { put(id: string, data: Record<string, unknown>): Promise<void> };
 	const ledger = () => (shop.ctx.storage as unknown as { inventory_ledger: Ledger }).inventory_ledger;
-	const row = (id: string, createdAt: string, delta: number, newStockLevel: number) =>
-		ledger().put(id, {
+	let clock = Date.now() - 3_600_000;
+	/** A ledger row as the old code wrote it, a second after the previous one. */
+	const row = (id: string, delta: number, newStockLevel: number) => {
+		clock += 1000;
+		return ledger().put(id, {
 			id,
 			productId: shop.id,
 			delta,
 			newStockLevel,
 			reason: "order_paid",
 			orderId: `order_${id}`,
-			createdAt,
+			createdAt: new Date(clock).toISOString(),
 		});
+	};
+	/** The old code's sale: read live 25, stage a draft of 24, log 24. */
+	const oldSale = async (id: string) => {
+		await shop.ctx.content?.update?.("products", shop.id, { stock_quantity: 24 });
+		await row(id, -1, 24);
+	};
+	const publishTitle = async (title: string) => {
+		await shop.ctx.content?.update?.("products", shop.id, { title });
+		const published = await handleContentPublish(shop.db, "products", shop.id);
+		if (!published.success) throw new Error("publish failed");
+		await productAfterPublish({ content: { ...published.data.item }, collection: "products" }, shop.ctx);
+	};
 
-	it("counts ledger rows written after the live number was set, not older ones", async () => {
-		const setAt = String((await shop.live()).updatedAt);
-		const before = new Date(Date.parse(setAt) - 86_400_000).toISOString();
-		await row("old", before, -3, 22);
-		await new Promise((r) => setTimeout(r, 5));
-		// The old code: each sale read live 25, staged a draft of 24, logged 24.
-		for (const id of ["s1", "s2"]) {
-			await shop.ctx.content?.update?.("products", shop.id, { stock_quantity: 24 });
-			await row(id, new Date().toISOString(), -1, 24);
-		}
-		// Staging those drafts didn't move the live row's time.
-		expect(String((await shop.live()).updatedAt)).toBe(setAt);
+	it("counts the rows written against today's number, not older ones", async () => {
+		await row("old", -1, 9); // written while the merchant's number was 10
+		await oldSale("s1");
+		await oldSale("s2");
 		expect(await shop.stock()).toBe(23);
-		// A new sale counts on top.
 		await decrementForOrderItem(shop.ctx, shop.item("o_new"));
 		expect(await shop.stock()).toBe(22);
 	});
 
+	it("an unrelated publish that creates the record still counts the draft-era sales", async () => {
+		await row("s1", -1, 24);
+		await row("s2", -1, 24);
+		await publishTitle("Big enamel mug");
+		expect((await shop.live()).data.stock_quantity).toBe(25);
+		expect(await shop.stock()).toBe(23);
+	});
+
+	it("a publish that pushed a stale stock draft live still counts the draft-era sales", async () => {
+		await oldSale("s1");
+		await oldSale("s2");
+		await oldSale("s3");
+		await publishTitle("Big enamel mug");
+		expect((await shop.live()).data.stock_quantity).toBe(24);
+		expect(await shop.stock()).toBe(22);
+	});
+
 	it("doesn't count twice when the old writes did reach the live number", async () => {
-		await new Promise((r) => setTimeout(r, 5));
-		// The latest row recorded the level the live number now shows.
-		await row("landed", new Date().toISOString(), -2, 25);
+		// Rows chain: each read the level the one before wrote, ending at 25.
+		await row("l1", -2, 26);
+		await row("l2", -1, 25);
 		expect(await shop.stock()).toBe(25);
+	});
+});
+
+describe("roll-up", () => {
+	const target = async () => {
+		const fields = normalizeProductFields((await shop.live()).data as Record<string, unknown>);
+		return stockTarget(shop.id, fields);
+	};
+	const later = () => new Date(Date.now() + 2 * ROLLUP_SETTLE_MS);
+
+	async function manySales(n: number) {
+		await shop.stock(); // create the record
+		await new Promise((r) => setTimeout(r, 100));
+		// All rows after the record was created and before anything below.
+		const base = Date.now() - 90;
+		type Ledger = { put(id: string, data: Record<string, unknown>): Promise<void> };
+		const store = (shop.ctx.storage as unknown as { inventory_ledger: Ledger }).inventory_ledger;
+		for (let i = 0; i < n; i++) {
+			await store.put(`r${i}`, {
+				id: `r${i}`,
+				productId: shop.id,
+				delta: i % 5 === 0 ? 2 : -1,
+				newStockLevel: 0,
+				reason: "order_paid",
+				createdAt: new Date(base + i).toISOString(),
+			});
+		}
+	}
+
+	it("folds old rows into the baseline and keeps the same count", async () => {
+		await manySales(60); // 12 × +2, 48 × -1 → -24
+		const t = await target();
+		const first = await readStockDetail(shop.ctx, t, later());
+		expect(first?.onHand).toBe(1);
+		const rolled = await readStockDetail(shop.ctx, t, later());
+		expect(rolled?.record.baseline).toBe(1);
+		expect(rolled?.onHand).toBe(1);
+		await decrementForOrderItem(shop.ctx, shop.item("o_after"));
+		expect(await shop.stock()).toBe(0);
+	});
+
+	it("readers rolling up at once don't count twice", async () => {
+		await manySales(60);
+		const t = await target();
+		const results = await Promise.all([1, 2, 3, 4].map(() => readStockDetail(shop.ctx, t, later())));
+		expect(results.map((r) => r?.onHand)).toEqual([1, 1, 1, 1]);
+		expect((await readStockDetail(shop.ctx, t, later()))?.onHand).toBe(1);
+		expect(await shop.stock()).toBe(1);
+	});
+
+	it("rows newer than the settle time aren't rolled up", async () => {
+		await manySales(60);
+		const t = await target();
+		await readStockDetail(shop.ctx, t); // now: every row is too recent
+		expect((await readStockDetail(shop.ctx, t))?.record.baseline).toBe(25);
+		expect(await shop.stock()).toBe(1);
 	});
 });

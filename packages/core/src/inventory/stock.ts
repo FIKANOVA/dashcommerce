@@ -26,28 +26,47 @@
  *   save doesn't change the live row, so it never resets stock.
  *
  * Records are created lazily on first read, so existing shops need no
- * migration: a first record counts ledger rows written since the live
- * number was set (see `firstBaselineAt`). `locationId` is reserved for multi-location stock.
+ * migration: a first record counts the ledger rows that never reached the
+ * live number (see `firstRecord`). Reads that sum many rows roll the old
+ * ones into the baseline, so a read stays short. `locationId` is reserved for multi-location stock.
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
 import type { InventoryLedgerReason, ProductFields, ProductVariant } from "../types";
-import { getVariant } from "../products/variants";
-import { latestLedgerEntry, putLedgerEntry, sumLedgerSince } from "./ledger";
+import { ledgerNewestFirst, putLedgerEntry, scanLedgerSince } from "./ledger";
 
 export interface StockRecord {
 	productId: string;
 	variantId?: string;
 	/** Reserved for multi-location stock. Absent means the shop's only location. */
 	locationId?: string;
-	/** Cached live count: baseline + ledger deltas since `baselineAt`. */
+	/** Live count when the record was last written (not kept up to date). */
 	onHand: number;
-	/** The merchant's number at the last reset. */
+	/**
+	 * The count at `baselineAt`. Starts as the merchant's number; a roll-up
+	 * folds old ledger rows into it.
+	 */
 	baseline: number;
-	/** Ledger rows created at or after this time count towards `onHand`. */
+	/** Ledger rows created at or after this time count on top of `baseline`. */
 	baselineAt: string;
+	/**
+	 * The merchant's number this record follows. When the live number
+	 * differs, the merchant changed it and stock resets. Absent on records
+	 * written before roll-ups, where it equals `baseline`.
+	 */
+	merchantQuantity?: number;
+	/** When the merchant's number was last taken as the count. */
+	resetAt?: string;
 	updatedAt: string;
 }
+
+/** Rows a read sums before it rolls the older ones into the baseline. */
+export const ROLLUP_ROWS = 50;
+/**
+ * Only rows at least this old are rolled up, so a row still being written
+ * (its time is set before it is stored) is never folded in and lost.
+ */
+export const ROLLUP_SETTLE_MS = 60_000;
 
 /** What to read: a product (or one of its variants) and the merchant's number for it. */
 export interface StockTarget {
@@ -93,120 +112,207 @@ export function stockTarget(
 	return { productId, merchantQuantity: fields ? productMerchantQuantity(fields) : null };
 }
 
-function freshRecord(
+function recordFor(
 	target: StockTarget,
 	quantity: number,
-	at: string,
-	baselineAt: string = at,
+	baseline: number,
+	baselineAt: string,
+	now: string,
 ): StockRecord {
 	return {
 		productId: target.productId,
 		...(target.variantId ? { variantId: target.variantId } : {}),
-		onHand: quantity,
-		baseline: quantity,
+		onHand: baseline,
+		baseline,
 		baselineAt,
-		updatedAt: at,
+		merchantQuantity: quantity,
+		resetAt: now,
+		updatedAt: now,
 	};
 }
 
-/** An ISO time, or null when `value` isn't a usable date at or before `now`. */
-function pastIso(value: unknown, now: Date): string | null {
-	if (typeof value !== "string" || value === "") return null;
-	const ms = Date.parse(value);
-	if (Number.isNaN(ms) || ms > now.getTime()) return null;
-	return new Date(ms).toISOString();
+function followedNumber(record: StockRecord): number {
+	return record.merchantQuantity ?? record.baseline;
+}
+
+/** One millisecond after `iso`, as ISO. */
+function justAfter(iso: string): string {
+	return new Date(Date.parse(iso) + 1).toISOString();
 }
 
 /**
- * When the merchant's number was last set: the live product row's
- * `updatedAt` (a staged draft doesn't change it; a publish does), or the
- * variant's `updatedAt`. Null when it can't be read.
- */
-async function merchantSetAt(
-	ctx: PluginContext,
-	target: StockTarget,
-	now: Date,
-): Promise<string | null> {
-	if (target.variantId) {
-		const variant = await getVariant(ctx, target.variantId);
-		return pastIso(variant?.updatedAt, now);
-	}
-	const item = ctx.content ? await ctx.content.get("products", target.productId) : null;
-	return pastIso(item?.updatedAt, now);
-}
-
-/**
- * `baselineAt` for a record created for the first time.
+ * A record for a product or variant that has none yet.
  *
  * Shops upgrading from a version that wrote stock to the product: on
- * EmDash 1.6 those writes became drafts, so ledger rows written after the
- * live number was set never reached it. Starting the baseline at that time
- * counts them, and live stock comes out right with no hand correction.
+ * EmDash 1.6 those writes became drafts, so ledger rows never reached the
+ * live number. Each row recorded `newStockLevel` = the number it read +
+ * `delta`, so `newStockLevel - delta` is the live number when it was
+ * written. Reading the ledger newest first, the rows written against the
+ * same number are counted; the first row written against another number
+ * marks where the merchant set it, and older rows don't count. Only the
+ * ledger is used, so a later unrelated publish doesn't hide those sales.
  *
- * Guard against counting twice: where the old writes did land (a collection
- * without revisions, or a variant in plugin storage), the latest ledger row's
- * `newStockLevel` equals the live number, because each row recorded the level
- * it wrote. Then the ledger is already in the number and the baseline starts
- * now. In the draft case it never matches: a row always records the live
- * number plus or minus a non-zero quantity. With no usable time, now.
+ * - Usually that number is today's live number.
+ * - Guard against counting twice: where the old writes did reach the live
+ *   number (a collection without revisions, or a variant in plugin
+ *   storage), rows chain (each read the level the one before wrote) and
+ *   the newest wrote today's live number. Nothing is added then.
+ * - A publish that pushed a stale stock draft live also leaves the newest
+ *   row's level as the live number, but the rows don't chain: they all
+ *   read the earlier number. Those rows are counted from that number.
+ *
+ * The rows counted are folded into `baseline`, with `baselineAt` just after
+ * the newest row, so later reads start there.
  */
-async function firstBaselineAt(ctx: PluginContext, target: StockTarget, now: Date): Promise<string> {
+async function firstRecord(ctx: PluginContext, target: StockTarget, now: Date): Promise<StockRecord> {
+	const quantity = target.merchantQuantity as number;
 	const nowIso = now.toISOString();
-	const setAt = await merchantSetAt(ctx, target, now);
-	if (!setAt) return nowIso;
-	const latest = await latestLedgerEntry(ctx, target.productId, target.variantId);
-	if (!latest || latest.createdAt < setAt) return nowIso;
-	if (latest.newStockLevel === target.merchantQuantity) {
-		// Start after that row even if it was written this millisecond.
-		const afterLatest = Date.parse(latest.createdAt) + 1;
-		return new Date(Math.max(now.getTime(), afterLatest)).toISOString();
+	const rows = ledgerNewestFirst(ctx, target.productId, target.variantId);
+	const first = await rows.next();
+	if (first.done) return recordFor(target, quantity, quantity, nowIso, nowIso);
+	const newest = first.value;
+	const after = justAfter(newest.createdAt);
+	const second = await rows.next();
+	const readOf = (r: { newStockLevel: number; delta: number }) => r.newStockLevel - r.delta;
+
+	let anchor = quantity;
+	if (newest.newStockLevel === quantity) {
+		const chained = second.done || second.value.newStockLevel === readOf(newest);
+		if (chained) {
+			await rows.return(undefined);
+			return recordFor(target, quantity, quantity, after, nowIso);
+		}
+		anchor = readOf(newest);
 	}
-	return setAt;
+	let moved = 0;
+	let row: IteratorResult<{ newStockLevel: number; delta: number }> = first;
+	let next: IteratorResult<{ newStockLevel: number; delta: number }> = second;
+	while (!row.done && readOf(row.value) === anchor) {
+		moved += row.value.delta;
+		row = next;
+		next = row.done ? row : await rows.next();
+	}
+	await rows.return(undefined);
+	return recordFor(target, quantity, anchor + moved, after, nowIso);
+}
+
+interface Versioned {
+	record: StockRecord;
+	/** Storage revision for a conditional write, or null when the store has none. */
+	revision: string | null;
+}
+
+async function getRecord(ctx: PluginContext, key: string): Promise<Versioned | null> {
+	const s = store(ctx) as Partial<StockStore> & StockStore;
+	if (typeof s.getVersioned === "function") {
+		const v = await s.getVersioned(key);
+		return v ? { record: v.value, revision: v.revision } : null;
+	}
+	const record = await s.get(key);
+	return record ? { record, revision: null } : null;
 }
 
 /**
- * The stock record for a target, created from the merchant's number on
- * first use, and reset when that number no longer matches the baseline.
- * Returns null when stock isn't tracked.
+ * Write only if the record is still at `expected` (null: still absent).
+ * Returns false when someone else wrote first, or when the store can't do
+ * conditional writes (the write is then skipped, never forced).
+ */
+async function writeIf(
+	ctx: PluginContext,
+	key: string,
+	expected: string | null,
+	data: StockRecord,
+): Promise<boolean> {
+	const s = store(ctx) as Partial<StockStore> & StockStore;
+	if (typeof s.compareAndSet !== "function") {
+		if (expected !== null) return false;
+		await s.put(key, data);
+		return true;
+	}
+	return (await s.compareAndSet(key, expected, data)).applied;
+}
+
+/**
+ * The stock record for a target: created on first use (see `firstRecord`),
+ * and reset to the merchant's number when that number changed. Returns
+ * null when stock isn't tracked. `revision` is null after a reset.
  */
 async function currentRecord(
 	ctx: PluginContext,
 	target: StockTarget,
 	now: Date,
-): Promise<StockRecord | null> {
+): Promise<Versioned | null> {
 	if (target.merchantQuantity === null) return null;
 	const key = stockKey(target.productId, target.variantId);
-	const existing = await store(ctx).get(key);
-	if (existing && existing.baseline === target.merchantQuantity) return existing;
-	// A changed merchant number resets from now; a first record may start
-	// earlier (see firstBaselineAt).
-	const baselineAt = existing ? now.toISOString() : await firstBaselineAt(ctx, target, now);
-	const fresh = freshRecord(target, target.merchantQuantity, now.toISOString(), baselineAt);
-	await store(ctx).put(key, fresh);
-	return fresh;
+	const got = await getRecord(ctx, key);
+	if (got && followedNumber(got.record) === target.merchantQuantity) return got;
+	if (got) {
+		// The merchant changed the number: it is the count from now.
+		const nowIso = now.toISOString();
+		const reset = recordFor(target, target.merchantQuantity, target.merchantQuantity, nowIso, nowIso);
+		await store(ctx).put(key, reset);
+		return { record: reset, revision: null };
+	}
+	const fresh = await firstRecord(ctx, target, now);
+	if (await writeIf(ctx, key, null, fresh)) return getRecord(ctx, key);
+	// Another reader created it at the same moment: use theirs.
+	return getRecord(ctx, key);
+}
+
+/** Live stock and the record it was counted from. */
+export interface StockReading {
+	onHand: number;
+	record: StockRecord;
+}
+
+/**
+ * Live stock for a target with its record, or null when untracked.
+ *
+ * When more than `ROLLUP_ROWS` rows were summed, rows older than
+ * `ROLLUP_SETTLE_MS` are folded into the baseline with a conditional write:
+ * the count stays the same, later reads scan fewer rows, and of two readers
+ * rolling up at once only one write lands.
+ */
+export async function readStockDetail(
+	ctx: PluginContext,
+	target: StockTarget,
+	now: Date = new Date(),
+): Promise<StockReading | null> {
+	const got = await currentRecord(ctx, target, now);
+	if (!got) return null;
+	const { record, revision } = got;
+	const settledBefore = new Date(now.getTime() - ROLLUP_SETTLE_MS).toISOString();
+	const scan = await scanLedgerSince(
+		ctx,
+		target.productId,
+		target.variantId,
+		record.baselineAt,
+		settledBefore,
+	);
+	const onHand = record.baseline + scan.sum;
+	if (scan.count > ROLLUP_ROWS && scan.newestSettledAt && revision !== null) {
+		const rolled: StockRecord = {
+			...record,
+			onHand,
+			baseline: record.baseline + scan.settledSum,
+			baselineAt: justAfter(scan.newestSettledAt),
+			updatedAt: now.toISOString(),
+		};
+		await writeIf(ctx, stockKey(target.productId, target.variantId), revision, rolled);
+	}
+	return { onHand, record };
 }
 
 /**
  * Live stock for a target: baseline + ledger deltas since the baseline.
- * `null` when stock isn't tracked. Refreshes the cached `onHand`.
+ * `null` when stock isn't tracked.
  */
 export async function readStock(
 	ctx: PluginContext,
 	target: StockTarget,
 	now: Date = new Date(),
 ): Promise<number | null> {
-	const record = await currentRecord(ctx, target, now);
-	if (!record) return null;
-	const moved = await sumLedgerSince(ctx, target.productId, target.variantId, record.baselineAt);
-	const onHand = record.baseline + moved;
-	if (onHand !== record.onHand) {
-		await store(ctx).put(stockKey(target.productId, target.variantId), {
-			...record,
-			onHand,
-			updatedAt: now.toISOString(),
-		});
-	}
-	return onHand;
+	return (await readStockDetail(ctx, target, now))?.onHand ?? null;
 }
 
 export interface MoveInput {
@@ -220,8 +326,8 @@ export interface MoveInput {
 
 /**
  * Record a stock movement: one ledger row, appended. `before` is the live
- * count the caller read; it only fills the row's `newStockLevel` and the
- * cached `onHand`, so a concurrent movement can't be lost.
+ * count the caller read; it only fills the row's `newStockLevel`. The
+ * record isn't rewritten, so a concurrent movement can't be lost.
  */
 export async function moveStock(
 	ctx: PluginContext,
@@ -241,11 +347,6 @@ export async function moveStock(
 		...(move.userId ? { userId: move.userId } : {}),
 		...(move.note ? { note: move.note } : {}),
 	});
-	const key = stockKey(target.productId, target.variantId);
-	const record = await store(ctx).get(key);
-	if (record) {
-		await store(ctx).put(key, { ...record, onHand: after, updatedAt: new Date().toISOString() });
-	}
 	return after;
 }
 
@@ -273,8 +374,9 @@ export async function setStock(
 
 /**
  * A product was published (or saved straight to live). If its live
- * `stock_quantity` differs from the record's baseline, that number becomes
- * the new baseline now; earlier ledger rows stop counting. `fields` must
+ * `stock_quantity` differs from the number the record follows, that number
+ * becomes the count now; earlier ledger rows stop counting. With no record
+ * yet, one is created from the ledger (see `firstRecord`), never "now". `fields` must
  * come from the product's live row, never a draft.
  */
 export async function resetFromLiveProduct(
@@ -285,12 +387,9 @@ export async function resetFromLiveProduct(
 ): Promise<"created" | "reset" | "unchanged" | "untracked"> {
 	const quantity = productMerchantQuantity(fields);
 	if (quantity === null) return "untracked";
-	const key = stockKey(productId);
-	const existing = await store(ctx).get(key);
-	if (existing && existing.baseline === quantity) return "unchanged";
-	const target = { productId, merchantQuantity: quantity };
-	const baselineAt = existing ? now.toISOString() : await firstBaselineAt(ctx, target, now);
-	await store(ctx).put(key, freshRecord(target, quantity, now.toISOString(), baselineAt));
+	const existing = await getRecord(ctx, stockKey(productId));
+	if (existing && followedNumber(existing.record) === quantity) return "unchanged";
+	await currentRecord(ctx, { productId, merchantQuantity: quantity }, now);
 	return existing ? "reset" : "created";
 }
 

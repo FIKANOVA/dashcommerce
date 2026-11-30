@@ -63,7 +63,10 @@ export function makeRouteContext(
 						const all = Array.from(col.entries()).map(([id, data]) => ({ id, data }));
 						const where = opts?.where;
 						const items = where
-							? all.filter((item) => Object.entries(where).every(([k, v]) => item.data[k] === v))
+							? all.filter((item) =>
+									// null matches a missing field, like EmDash's IS NULL.
+									Object.entries(where).every(([k, v]) => (item.data[k] ?? null) === v),
+								)
 							: all;
 						return { items, hasMore: false };
 					},
