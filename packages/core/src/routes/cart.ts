@@ -61,6 +61,7 @@ import type {
 import { resolvePrice } from "../products/pricing";
 import { normalizeProductFields } from "../products/normalize";
 import { getVariant } from "../products/variants";
+import { buyableQuantity, readStock, shortfallMessage, stockTarget } from "../inventory/stock";
 import { isVariantOfProduct } from "../products/variant-guard";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
@@ -93,6 +94,23 @@ function withSessionCookie(
 			"Set-Cookie": setCookie,
 		},
 	};
+}
+
+/** Why a cart line can't have `qty` units, from live stock; null when it can. */
+async function lineShortfall(
+	ctx: PluginContext,
+	line: CartLineItem,
+	qty: number,
+): Promise<{ message: string; available: number | null } | null> {
+	if (qty <= line.quantity) return null;
+	const record = ctx.content ? await ctx.content.get("products", line.productId) : null;
+	if (!record) return null;
+	const fields = normalizeProductFields(record.data as Record<string, unknown>);
+	const variant = line.variantId ? await getVariant(ctx, line.variantId) : null;
+	const onHand = await readStock(ctx, stockTarget(line.productId, fields, variant));
+	const available = buyableQuantity(fields, onHand);
+	const message = shortfallMessage(available, qty);
+	return message ? { message, available } : null;
 }
 
 function errorResponse(message: string, status = 400, setCookie?: string): Response {
@@ -339,6 +357,19 @@ export const cartRoutes = {
 			const existing = cart.items.find(
 				(i) => i.productId === productId && i.variantId === body.variantId,
 			);
+
+			// Quantity limit from live stock (checkout checks again, with holds).
+			const onHand = await readStock(ctx, stockTarget(productId, fields, variant));
+			const short = shortfallMessage(
+				buyableQuantity(fields, onHand),
+				(existing?.quantity ?? 0) + qty,
+			);
+			if (short) {
+				return jsonResponse(
+					{ error: short, code: "out_of_stock", available: buyableQuantity(fields, onHand) },
+					withSessionCookie(setCookie, { status: 409 }),
+				);
+			}
 			let items: CartLineItem[];
 			if (existing) {
 				items = cart.items.map((i) =>
@@ -558,6 +589,14 @@ export const cartRoutes = {
 				if (qty === 0) {
 					items = cart.items.filter((i) => i.lineId !== lineId);
 				} else {
+					const line = cart.items.find((i) => i.lineId === lineId);
+					const short = line ? await lineShortfall(ctx, line, qty) : null;
+					if (short) {
+						return jsonResponse(
+							{ error: short.message, code: "out_of_stock", available: short.available },
+							withSessionCookie(setCookie, { status: 409 }),
+						);
+					}
 					items = cart.items.map((i) =>
 						i.lineId === lineId
 							? {

@@ -38,6 +38,7 @@ import {
 	type StartInPersonPaymentInput,
 } from "../payment-provider";
 import { normalizeProductFields } from "../products/normalize";
+import { readStock, stockTarget } from "../inventory/stock";
 import { resolvePrice } from "../products/pricing";
 import { DEFAULT_COUNTER_IDLE_MINUTES } from "../settings/schema";
 import type { Address, CartLineItem, CartState } from "../types";
@@ -859,7 +860,7 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 			productId: row.id,
 			title: fields.title,
 			price: price.unit,
-			stockQuantity: fields.manageStock ? fields.stockQuantity : null,
+			stockQuantity: await readStock(ctx, stockTarget(row.id, fields)),
 			...(fields.vendorId ? { vendor: true } : {}),
 		});
 		if (items.length >= 50) break;

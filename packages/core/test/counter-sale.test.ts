@@ -17,7 +17,7 @@ import {
 import { adminApiRoutes } from "../src/routes/admin-api";
 import sandbox from "../src/sandbox-entry";
 import type { Order, StockLock } from "../src/types";
-import { ADMIN_USER, EDITOR_USER, deliverWebhook, makeRouteContext } from "./helpers/route-harness";
+import { ADMIN_USER, EDITOR_USER, deliverWebhook, liveStock, makeRouteContext } from "./helpers/route-harness";
 
 afterEach(() => resetPaymentProviders());
 
@@ -87,8 +87,8 @@ function status(ctx: PluginContext, draft: string, user: Caller) {
 	return call(ctx, "admin/counter/status", user, { method: "GET", query: `?draft=${draft}` });
 }
 
-function stock(products: Map<string, { data: Record<string, unknown> }>) {
-	return products.get("prod_mug")?.data.stock_quantity;
+function stock(ctx: PluginContext) {
+	return liveStock(ctx, "prod_mug");
 }
 
 describe("counter sale: phone", () => {
@@ -112,7 +112,7 @@ describe("counter sale: phone", () => {
 	});
 
 	it("reports pending, then paid with the order number once the webhook arrives", async () => {
-		const { ctx, kvStore, getCol, products, setLive } = shop();
+		const { ctx, kvStore, getCol, setLive } = shop();
 		const sale = await startPhoneSale(ctx);
 
 		expect((await status(ctx, sale.orderDraftId, EDITOR_USER)).body.status).toBe("pending");
@@ -140,19 +140,19 @@ describe("counter sale: phone", () => {
 		expect(order.channel).toBe("in_person");
 		expect(order.soldBy).toBe(EDITOR_USER.id);
 		expect(order.total.amount).toBe(160_000);
-		expect(stock(products)).toBe(3);
+		expect(await stock(ctx)).toBe(3);
 		expect(kvStore.has(`lock:${sale.orderDraftId}`)).toBe(false);
 	});
 
 	it("creates the order from the status check when the provider confirms first", async () => {
-		const { ctx, getCol, products, setLive } = shop();
+		const { ctx, getCol, setLive } = shop();
 		const sale = await startPhoneSale(ctx);
 		setLive({ status: "succeeded", amount: 160_000, currency: "KES" });
 
 		const paid = await status(ctx, sale.orderDraftId, EDITOR_USER);
 		expect(paid.body.status).toBe("paid");
 		expect(getCol("orders").size).toBe(1);
-		expect(stock(products)).toBe(3);
+		expect(await stock(ctx)).toBe(3);
 
 		// Asking again, or a late webhook, creates nothing more.
 		await status(ctx, sale.orderDraftId, EDITOR_USER);
@@ -245,7 +245,7 @@ describe("counter sale: late payments and races", () => {
 	}
 
 	it("a terminal tap after the time-out still becomes the order", async () => {
-		const { ctx, kvStore, getCol, products, setLive } = shop();
+		const { ctx, kvStore, getCol, setLive } = shop();
 		const draft = await terminalSale(ctx);
 		backdate(kvStore, draft);
 		expect((await status(ctx, draft, EDITOR_USER)).body).toMatchObject({
@@ -259,7 +259,7 @@ describe("counter sale: late payments and races", () => {
 		const order = Array.from(getCol("orders").values())[0] as Order;
 		expect(late.body).toMatchObject({ status: "paid", orderNumber: order.orderNumber });
 		expect(order.channel).toBe("in_person");
-		expect(stock(products)).toBe(4);
+		expect(await stock(ctx)).toBe(4);
 	});
 
 	it("Retry refuses to charge again when the earlier attempt was paid late", async () => {
@@ -283,7 +283,7 @@ describe("counter sale: late payments and races", () => {
 	});
 
 	it("the webhook and the status check confirming at once create one order", async () => {
-		const { ctx, kvStore, getCol, products, setLive } = shop();
+		const { ctx, kvStore, getCol, setLive } = shop();
 		const sale = await startPhoneSale(ctx);
 		setLive({ status: "succeeded", amount: 160_000, currency: "KES" });
 
@@ -312,7 +312,7 @@ describe("counter sale: late payments and races", () => {
 		const customers = Array.from(getCol("customers").values()) as Array<{ ordersCount: number }>;
 		expect(customers.map((c) => c.ordersCount)).toEqual([1]);
 		expect(kvStore.get("state:orderNumberCounter")).toBe(1001);
-		expect(stock(products)).toBe(3);
+		expect(await stock(ctx)).toBe(3);
 	});
 });
 
