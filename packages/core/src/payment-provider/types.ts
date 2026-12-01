@@ -280,6 +280,12 @@ export type NormalizedPaymentEvent =
 			 * both, and matches later events that carry only this one.
 			 */
 			providerSubscriptionRef?: string;
+			/**
+			 * A token the provider needs, with the ref, to change the
+			 * subscription later (Paystack: `email_token`). Core keeps it on
+			 * the local row and passes it back to the subscription methods.
+			 */
+			providerSubscriptionToken?: string;
 			status: ProviderSubscriptionInfo["status"];
 			currentPeriodStart?: string;
 			currentPeriodEnd?: string;
@@ -402,6 +408,14 @@ export interface PaymentProviderCapabilities {
 	 * the merchant to use the provider's dashboard.
 	 */
 	splitRefunds?: boolean;
+	/**
+	 * When `cancelSubscription` ends a subscription. `period_end`: the
+	 * customer keeps what they paid for and the subscription ends when the
+	 * period does (Paystack's disable), so the admin offers "Cancel at
+	 * period end" only. Missing means `immediate` (the admin offers "Cancel
+	 * now" only). Stripe offers both.
+	 */
+	subscriptionCancel?: "immediate" | "period_end";
 }
 
 /** How the admin settings form shows and validates one credential. */
@@ -447,6 +461,20 @@ export interface ProviderSubscriptionInfo {
 	currency?: string;
 	interval?: "day" | "week" | "month" | "year";
 	intervalCount?: number;
+	/** The provider's own subscription id and token, when it reports them (see `Subscription`). */
+	providerSubscriptionRef?: string;
+	providerSubscriptionToken?: string;
+}
+
+/**
+ * Which subscription a lifecycle method acts on. Core passes the ref and
+ * token it has stored for the subscription, when it has them, so a provider
+ * that needs them need not look them up again.
+ */
+export interface ProviderSubscriptionActionInput {
+	providerSubscriptionId: string;
+	providerSubscriptionRef?: string;
+	providerSubscriptionToken?: string;
 }
 
 export interface PaymentStatusResult {
@@ -679,13 +707,13 @@ export interface PaymentProvider {
 
 	cancelSubscription?(
 		ctx: PaymentProviderRuntimeContext,
-		input: { providerSubscriptionId: string; atPeriodEnd?: boolean },
+		input: ProviderSubscriptionActionInput & { atPeriodEnd?: boolean },
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
 	resumeSubscription?(
 		ctx: PaymentProviderRuntimeContext,
-		input: { providerSubscriptionId: string },
+		input: ProviderSubscriptionActionInput,
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
@@ -695,7 +723,7 @@ export interface PaymentProvider {
 	 */
 	keepSubscription?(
 		ctx: PaymentProviderRuntimeContext,
-		input: { providerSubscriptionId: string },
+		input: ProviderSubscriptionActionInput,
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 

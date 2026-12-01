@@ -1734,6 +1734,150 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		expect(ending()).toBe(true);
 	});
 
+	async function adminAction(ctx: import("emdash").PluginContext, id: string, name: string) {
+		return (await sandbox.routes["admin/subscriptions/action"].handler(
+			{
+				request: new Request(`http://test/admin/subscriptions/action?id=${id}&action=${name}`, {
+					method: "POST",
+				}),
+				input: {},
+				user: ADMIN_USER,
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+	}
+
+	it("keeps a subscription.create that arrives before the first payment and stores its code and token", async () => {
+		// As in the hand test: Paystack sent subscription.create in the same
+		// second as charge.success, and it landed first.
+		const started = await startSubscription("sess_sub_early_create");
+		const { paystack, ctx, getCol } = started;
+		const { orderDraftId } = (await started.res.json()) as { orderDraftId: string };
+		const reference = String(paystack.getLastInit()?.reference);
+		const planCode = String(paystack.getLastInit()?.plan);
+		const paystackSub = paystack.subscriptions[0];
+		if (!paystackSub) throw new Error("Paystack has no subscription");
+
+		const created = await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: paystackSub.subscription_code,
+				email_token: paystackSub.email_token,
+				status: "active",
+				next_payment_date: "2026-12-27T09:00:00.000Z",
+				plan: { plan_code: planCode, interval: "monthly" },
+			},
+		});
+		expect(await created.json()).toMatchObject({ orphan: true, held: true });
+		expect(getCol("subscriptions").size).toBe(0);
+
+		const tx = paystack.transactions.get(reference);
+		if (!tx) throw new Error("initialize did not register a transaction");
+		const charge = JSON.parse(chargeSuccess(reference, orderDraftId, tx.id)) as {
+			data: Record<string, unknown>;
+		};
+		charge.data.plan = { plan_code: planCode, interval: "monthly", currency: "KES" };
+		expect((await deliverSigned(ctx, charge)).status).toBe(200);
+
+		expect(getCol("subscriptions").size).toBe(1);
+		const sub = Array.from(getCol("subscriptions").values())[0];
+		expect(sub).toMatchObject({
+			providerSubscriptionId: planCode,
+			providerSubscriptionRef: paystackSub.subscription_code,
+			providerSubscriptionToken: paystackSub.email_token,
+			status: "active",
+		});
+		// Applied once, then forgotten.
+		expect(await ctx.kv.get(`subscription:pending:paystack:${planCode}`)).toBeFalsy();
+	});
+
+	it("stores the code and token from a subscription.create that follows the first payment", async () => {
+		const { paystack, ctx, getCol, planCode } = await subscribed("sess_sub_late_create");
+		const paystackSub = paystack.subscriptions[0];
+		if (!paystackSub) throw new Error("Paystack has no subscription");
+		const res = await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: paystackSub.subscription_code,
+				email_token: paystackSub.email_token,
+				status: "active",
+				plan: { plan_code: planCode, interval: "monthly" },
+			},
+		});
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+		expect(await res.json()).toMatchObject({ subscriptionId: sub.id });
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
+			providerSubscriptionRef: paystackSub.subscription_code,
+			providerSubscriptionToken: paystackSub.email_token,
+		});
+	});
+
+	it("lists Paystack rows with the provider's label, end-of-period cancel and keep, and no token", async () => {
+		const { paystack, ctx, planCode } = await subscribed("sess_sub_listing");
+		const paystackSub = paystack.subscriptions[0];
+		await deliverSigned(ctx, {
+			event: "subscription.create",
+			data: {
+				subscription_code: paystackSub?.subscription_code,
+				email_token: paystackSub?.email_token,
+				status: "active",
+				plan: { plan_code: planCode, interval: "monthly" },
+			},
+		});
+		const res = (await sandbox.routes["admin/subscriptions"].handler(
+			{
+				request: new Request("http://test/admin/subscriptions"),
+				input: {},
+				user: ADMIN_USER,
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		expect(res.status).toBe(200);
+		const { items } = (await res.json()) as { items: Array<Record<string, unknown>> };
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({
+			providerId: "paystack",
+			providerLabel: "Paystack",
+			cancelOptions: ["at_period_end"],
+			canKeep: true,
+			providerSubscriptionRef: paystackSub?.subscription_code,
+		});
+		expect(items[0]).not.toHaveProperty("providerSubscriptionToken");
+	});
+
+	it("keeps a subscription cancelled at period end with Paystack's enable and the stored code and token", async () => {
+		const { paystack, ctx, getCol } = await subscribed("sess_sub_keep");
+		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
+		const paystackSub = paystack.subscriptions[0];
+		if (!paystackSub) throw new Error("Paystack has no subscription");
+
+		// No subscription.create reached the shop: cancel looks the
+		// subscription up on the plan, and core stores its code and token.
+		expect((await adminAction(ctx, sub.id, "cancel")).status).toBe(200);
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
+			status: "active",
+			cancelAtPeriodEnd: true,
+			providerSubscriptionRef: paystackSub.subscription_code,
+			providerSubscriptionToken: paystackSub.email_token,
+		});
+
+		const before = paystack.getRequests();
+		const kept = await adminAction(ctx, sub.id, "keep");
+		expect(kept.status).toBe(200);
+		// One call: enable with what core stored, no lookup.
+		expect(paystack.getRequests() - before).toBe(1);
+		expect(paystack.subscriptionCalls.at(-1)).toEqual({
+			action: "enable",
+			code: paystackSub.subscription_code,
+			token: paystackSub.email_token,
+		});
+		expect(paystackSub.status).toBe("active");
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
+			status: "active",
+			cancelAtPeriodEnd: false,
+		});
+	});
+
 	it("refuses an interval Paystack can't bill before calling Paystack", async () => {
 		const { paystack, res } = await startSubscription("sess_sub_fortnight", {
 			interval: "week",

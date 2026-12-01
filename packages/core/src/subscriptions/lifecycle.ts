@@ -11,6 +11,7 @@
 
 import type { PluginContext } from "emdash";
 import {
+	type ProviderSubscriptionActionInput,
 	type ProviderSubscriptionInfo,
 	SubscriptionActionRefusedError,
 	loadPaymentProviderCredentials,
@@ -238,10 +239,7 @@ async function providerCancel(
 	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
 	return provider.cancelSubscription(
 		ctx,
-		{
-			providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId,
-			atPeriodEnd: mode === "at_period_end",
-		},
+		{ ...providerActionInput(local), atPeriodEnd: mode === "at_period_end" },
 		creds,
 	);
 }
@@ -258,11 +256,7 @@ async function providerResume(
 	}
 	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
 	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
-	return provider.resumeSubscription(
-		ctx,
-		{ providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId },
-		creds,
-	);
+	return provider.resumeSubscription(ctx, providerActionInput(local), creds);
 }
 
 async function providerKeep(
@@ -277,11 +271,20 @@ async function providerKeep(
 	}
 	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
 	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
-	return provider.keepSubscription(
-		ctx,
-		{ providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId },
-		creds,
-	);
+	return provider.keepSubscription(ctx, providerActionInput(local), creds);
+}
+
+/** The provider's ids for a local subscription, with the ref and token core has stored. */
+function providerActionInput(local: Subscription): ProviderSubscriptionActionInput {
+	return {
+		providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId,
+		...(local.providerSubscriptionRef
+			? { providerSubscriptionRef: local.providerSubscriptionRef }
+			: {}),
+		...(local.providerSubscriptionToken
+			? { providerSubscriptionToken: local.providerSubscriptionToken }
+			: {}),
+	};
 }
 
 async function saveProviderState(
@@ -298,6 +301,12 @@ async function saveProviderState(
 		...(info.currentPeriodEnd ? { currentPeriodEnd: info.currentPeriodEnd } : {}),
 		cancelAtPeriodEnd: extra.cancelAtPeriodEnd ?? local.cancelAtPeriodEnd,
 		...(extra.canceledAt ? { canceledAt: extra.canceledAt } : {}),
+		...(info.providerSubscriptionRef
+			? { providerSubscriptionRef: info.providerSubscriptionRef }
+			: {}),
+		...(info.providerSubscriptionToken
+			? { providerSubscriptionToken: info.providerSubscriptionToken }
+			: {}),
 		updatedAt: now,
 	});
 }

@@ -21,6 +21,7 @@ import type {
 	PaymentProviderCredentials,
 	PaymentProviderRuntimeContext,
 	PaymentStatusResult,
+	ProviderSubscriptionActionInput,
 	ProviderSubscriptionInfo,
 	PaymentProviderTerminal,
 	RefundResult,
@@ -785,14 +786,24 @@ async function subscriptionForPlan(
  * won't do (already inactive, unknown code) with a 4xx: that is a refusal,
  * not a fault, so core shows the admin Paystack's reason instead of a 500.
  * Bad keys (401/403) and Paystack outages still throw as they are.
+ *
+ * Uses the code and email token core stored from Paystack's webhooks when
+ * `known` has both; otherwise looks the subscription up on the plan.
  */
 async function subscriptionAction(
 	ctx: PaymentProviderRuntimeContext,
 	client: PaystackClientOptions,
 	planCode: string,
 	action: "disable" | "enable",
+	known?: ProviderSubscriptionActionInput,
 ): Promise<PaystackSubscriptionRow & { subscription_code: string; email_token: string }> {
-	const row = await subscriptionForPlan(ctx, client, planCode);
+	const row =
+		known?.providerSubscriptionRef && known.providerSubscriptionToken
+			? {
+					subscription_code: known.providerSubscriptionRef,
+					email_token: known.providerSubscriptionToken,
+				}
+			: await subscriptionForPlan(ctx, client, planCode);
 	try {
 		await call(ctx, {
 			client,
@@ -827,6 +838,8 @@ function subscriptionInfo(
 	return {
 		providerSubscriptionId: planCode,
 		...subscriptionStatusOf(row.status),
+		...(row.subscription_code ? { providerSubscriptionRef: row.subscription_code } : {}),
+		...(row.email_token ? { providerSubscriptionToken: row.email_token } : {}),
 		...(nextPayment ? { currentPeriodEnd: nextPayment } : {}),
 		...(typeof row.amount === "number" ? { amount: row.amount } : {}),
 		...(plan?.currency ? { currency: plan.currency.toUpperCase() } : {}),
@@ -865,9 +878,10 @@ const SUBSCRIPTION_EVENT_STATUS: Record<
 
 interface PaystackSubscriptionWebhookData {
 	subscription_code?: string;
+	email_token?: string;
 	invoice_code?: string;
 	plan?: unknown;
-	subscription?: { subscription_code?: string; plan?: unknown };
+	subscription?: { subscription_code?: string; email_token?: string; plan?: unknown };
 }
 
 /**
@@ -919,6 +933,8 @@ function subscriptionEvent(
 	}
 	const invoice =
 		typeof data?.invoice_code === "string" && data.invoice_code ? `:${data.invoice_code}` : "";
+	// Needed with the code to disable or enable the subscription later.
+	const emailToken = data?.email_token ?? data?.subscription?.email_token;
 	return {
 		type: "subscription.updated",
 		providerId: "paystack",
@@ -927,6 +943,9 @@ function subscriptionEvent(
 		providerEventId: `${eventName}:${subscriptionCode}${invoice}:${dataFingerprint(data)}`,
 		...(planCode ? { providerSubscriptionId: planCode } : {}),
 		providerSubscriptionRef: subscriptionCode,
+		...(typeof emailToken === "string" && emailToken !== ""
+			? { providerSubscriptionToken: emailToken }
+			: {}),
 		status: mapped.status,
 		...(mapped.cancelAtPeriodEnd !== undefined
 			? { cancelAtPeriodEnd: mapped.cancelAtPeriodEnd }
@@ -1208,6 +1227,8 @@ export const paystackPaymentProvider: PaymentProvider = {
 		connect: false,
 		subscriptions: true,
 		splits: true,
+		// Disabling stops renewals; the paid period stays (see cancelSubscription).
+		subscriptionCancel: "period_end",
 	},
 
 	logo: PAYSTACK_LOGO,
@@ -1595,11 +1616,36 @@ export const paystackPaymentProvider: PaymentProvider = {
 
 	async resumeSubscription(
 		ctx: PaymentProviderRuntimeContext,
-		input: { providerSubscriptionId: string },
+		input: ProviderSubscriptionActionInput,
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo> {
 		const client = toPaystackClient(credentials);
 		const row = await subscriptionAction(ctx, client, input.providerSubscriptionId, "enable");
+		return {
+			...subscriptionInfo(input.providerSubscriptionId, row),
+			status: "active",
+			cancelAtPeriodEnd: false,
+		};
+	},
+
+	/**
+	 * Undo a cancellation before the paid period ends: Paystack's enable
+	 * turns a non-renewing subscription back to active, with the code and
+	 * email token core stored (looked up on the plan if it has none).
+	 */
+	async keepSubscription(
+		ctx: PaymentProviderRuntimeContext,
+		input: ProviderSubscriptionActionInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo> {
+		const client = toPaystackClient(credentials);
+		const row = await subscriptionAction(
+			ctx,
+			client,
+			input.providerSubscriptionId,
+			"enable",
+			input,
+		);
 		return {
 			...subscriptionInfo(input.providerSubscriptionId, row),
 			status: "active",

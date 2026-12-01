@@ -64,11 +64,12 @@ import {
 import { handleInvoicePaymentFailed } from "../subscriptions/dunning";
 import {
 	addSubscriptionInterval,
+	applyPendingProviderSubscriptionEvents,
+	applyProviderSubscriptionEvent,
 	findProviderSubscription,
-	findProviderSubscriptionByRef,
-	providerSubsStore,
+	findSubscriptionForEvent,
+	holdProviderSubscriptionEvent,
 	recordProviderSubscriptionInvoice,
-	rememberProviderSubscriptionRef,
 	upsertProviderSubscription,
 } from "../subscriptions/provider";
 import type { CartState, StripeEventRecord } from "../types";
@@ -1188,6 +1189,8 @@ export async function handleNormalizedChargeSucceeded(
 					cancelAtPeriodEnd: subscription.cancelAtPeriodEnd ?? false,
 					...(subscription.canceledAt ? { canceledAt: subscription.canceledAt } : {}),
 				});
+				// Subscription events that came before this first payment.
+				await applyPendingProviderSubscriptionEvents(ctx, local);
 				const subscriptionIds = [...new Set([...(order.subscriptionIds ?? []), local.id])];
 				await ordersStore(ctx).put(order.id, {
 					...order,
@@ -1225,25 +1228,6 @@ async function handleNormalizedChargeFailed(
 		status: 200,
 		headers: { "Content-Type": "application/json" },
 	});
-}
-
-/**
- * The local subscription a `subscription.updated` event is about: by the id
- * core stores, else by the provider's own id learnt from an earlier event
- * (a failed Paystack renewal names only the `SUB_…` code, not the plan).
- */
-async function findSubscriptionForEvent(
-	ctx: PluginContext,
-	providerId: string,
-	event: Extract<NormalizedPaymentEvent, { type: "subscription.updated" }>,
-): Promise<Subscription | null> {
-	const { providerSubscriptionId: id, providerSubscriptionRef: ref } = event;
-	if (id && ref) await rememberProviderSubscriptionRef(ctx, providerId, ref, id);
-	if (id) {
-		const sub = await findProviderSubscription(ctx, providerId, id);
-		if (sub) return sub;
-	}
-	return ref ? findProviderSubscriptionByRef(ctx, providerId, ref) : null;
 }
 
 async function handleDisputeEvent(
@@ -1396,28 +1380,17 @@ export const webhookRoutes = {
 								{ status: 400, headers: { "Content-Type": "application/json" } },
 							);
 						}
-						const sub = await findSubscriptionForEvent(ctx, provider.id, normalized);
+						const sub = await findSubscriptionForEvent(ctx, normalized);
 						if (!sub) {
-							return new Response(JSON.stringify({ received: true, orphan: true }), {
-								status: 200,
-								headers: { "Content-Type": "application/json" },
-							});
+							// Kept for when the first payment creates it; still 200,
+							// as the subscription may be another app's.
+							const held = await holdProviderSubscriptionEvent(ctx, normalized);
+							return new Response(
+								JSON.stringify({ received: true, orphan: true, ...(held ? { held } : {}) }),
+								{ status: 200, headers: { "Content-Type": "application/json" } },
+							);
 						}
-						await providerSubsStore(ctx).put(sub.id, {
-							...sub,
-							status: normalized.status,
-							...(normalized.currentPeriodStart
-								? { currentPeriodStart: normalized.currentPeriodStart }
-								: {}),
-							...(normalized.currentPeriodEnd
-								? { currentPeriodEnd: normalized.currentPeriodEnd }
-								: {}),
-							...(normalized.cancelAtPeriodEnd !== undefined
-								? { cancelAtPeriodEnd: normalized.cancelAtPeriodEnd }
-								: {}),
-							...(normalized.canceledAt ? { canceledAt: normalized.canceledAt } : {}),
-							updatedAt: new Date().toISOString(),
-						});
+						await applyProviderSubscriptionEvent(ctx, sub, normalized);
 						return new Response(JSON.stringify({ received: true, subscriptionId: sub.id }), {
 							status: 200,
 							headers: { "Content-Type": "application/json" },
