@@ -25,7 +25,8 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		indexes: ["orderId", "productId", "variantId"],
 	},
 	refunds: {
-		indexes: ["orderId", "createdAt"],
+		// refundRequestId: a retried refund is found by its request id.
+		indexes: ["orderId", "createdAt", "refundRequestId"],
 		uniqueIndexes: ["stripeRefundId"],
 	},
 	customers: {

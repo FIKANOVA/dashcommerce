@@ -29,9 +29,21 @@ export function makeRouteContext(
 		}
 		return col;
 	};
-	const uniqueIndexes = (name: string): string[] =>
-		(DASHCOMMERCE_STORAGE as Record<string, { uniqueIndexes?: string[] }>)[name]?.uniqueIndexes ??
-		[];
+	type Declared = { indexes?: Array<string | string[]>; uniqueIndexes?: string[] };
+	const declared = (name: string): Declared | undefined =>
+		(DASHCOMMERCE_STORAGE as Record<string, Declared>)[name];
+	const uniqueIndexes = (name: string): string[] => declared(name)?.uniqueIndexes ?? [];
+	/** EmDash refuses a `where` on a field the collection doesn't index. */
+	const assertIndexed = (name: string, where: Row): void => {
+		const decl = declared(name);
+		if (!decl) return;
+		const indexed = new Set([...(decl.indexes ?? []).flat(), ...(decl.uniqueIndexes ?? [])]);
+		for (const field of Object.keys(where)) {
+			if (!indexed.has(field)) {
+				throw new Error(`Cannot query on non-indexed field '${field}'.`);
+			}
+		}
+	};
 
 	const storage = new Proxy(
 		{},
@@ -62,6 +74,7 @@ export function makeRouteContext(
 					async query(opts?: { where?: Row; limit?: number }) {
 						const all = Array.from(col.entries()).map(([id, data]) => ({ id, data }));
 						const where = opts?.where;
+						if (where) assertIndexed(prop, where);
 						const items = where
 							? all.filter((item) =>
 									// null matches a missing field, like EmDash's IS NULL.
