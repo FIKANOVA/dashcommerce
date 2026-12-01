@@ -97,7 +97,30 @@ export function toCreateCheckoutSessionInput(input: InitCheckoutInput): CreateCh
 	if (input.shippingAddressCollection) {
 		mapped.shippingAddressCollection = input.shippingAddressCollection;
 	}
-	if (input.shippingOptions && input.shippingOptions.length > 0) {
+	if (input.shippingOptions && input.shippingOptions.length > 0 && isSubscription) {
+		// Stripe refuses `shipping_options` outside payment mode ("can only be
+		// used in payment mode"). A paid rate becomes a one-time line item,
+		// which Stripe bills on the first invoice next to the recurring price,
+		// so the first charge still matches the cart total. A free rate (such
+		// as local pickup) is simply left out. Shipping address collection is
+		// allowed in subscription mode and is kept above. The shopper can't
+		// pick between rates here, so only the first (the method already
+		// chosen in the cart) is charged.
+		// Limitation: under Stripe Tax this line is taxed with the account's
+		// default product tax code, not Stripe's shipping tax code, so tax on
+		// shipping can differ from what a payment-mode session would charge.
+		const chosen = input.shippingOptions[0];
+		if (chosen && chosen.amount > 0) {
+			mapped.lineItems.push({
+				amount: chosen.amount,
+				currency: chosen.currency.toLowerCase(),
+				name: `Shipping · ${chosen.label}`,
+				quantity: 1,
+				metadata: { kind: "shipping", ...chosen.metadata },
+				...(input.automaticTax ? { taxBehavior: "exclusive" as const } : {}),
+			});
+		}
+	} else if (input.shippingOptions && input.shippingOptions.length > 0) {
 		mapped.shippingOptions = input.shippingOptions.map((s) => ({
 			displayName: s.label,
 			amount: s.amount,

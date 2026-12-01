@@ -829,7 +829,9 @@ export const checkoutRoutes = {
 
 			// Build Checkout Session line items from the re-priced cart.
 			// Product lines use unit prices (pre-discount). Shipping is passed
-			// as `shipping_options`. Flat/table tax is appended as its own
+			// as `shipping_options` (the Stripe provider turns it into a
+			// one-time line item in subscription mode, where Stripe refuses
+			// `shipping_options`). Flat/table tax is appended as its own
 			// line item (stripe_tax uses automatic_tax instead). Merchant
 			// coupon discounts are applied via a one-time Stripe Coupon so
 			// the hosted total matches cart.total.
