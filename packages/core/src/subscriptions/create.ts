@@ -41,6 +41,36 @@ function secsToIso(s?: number | null): IsoDateTime | undefined {
 	return new Date(s * 1000).toISOString();
 }
 
+/**
+ * The billing period, from the subscription item on current Stripe API
+ * versions or the subscription itself on older ones. With several items
+ * the period that ends first is the one the customer has paid up to.
+ */
+function billingPeriod(sub: StripeSubscription): { start?: number; end?: number } {
+	let period: { start?: number; end?: number } | undefined;
+	for (const item of sub.items?.data ?? []) {
+		if (!item.current_period_end) continue;
+		if (period?.end === undefined || item.current_period_end < period.end) {
+			period = { start: item.current_period_start, end: item.current_period_end };
+		}
+	}
+	return {
+		start: period?.start ?? sub.current_period_start,
+		end: period?.end ?? sub.current_period_end,
+	};
+}
+
+/**
+ * Stripe keeps a subscription "active" while its collection is paused, so
+ * a set `pause_collection` is what tells us it is paused.
+ */
+function localStatus(sub: StripeSubscription): SubscriptionStatus {
+	if (sub.pause_collection && (sub.status === "active" || sub.status === "trialing")) {
+		return "paused";
+	}
+	return sub.status as SubscriptionStatus;
+}
+
 export async function findSubscription(
 	ctx: PluginContext,
 	stripeSubscriptionId: string,
@@ -81,6 +111,7 @@ export async function upsertFromStripe(
 	const price = item.price;
 	const now = new Date().toISOString();
 	const currency = price.currency.toUpperCase();
+	const period = billingPeriod(sub);
 
 	// `||`, not `??`: a subscription event that beat `checkout.session.completed`
 	// stored "" for an unknown customer, and a later event must fill it in.
@@ -103,7 +134,7 @@ export async function upsertFromStripe(
 		customerId,
 		productId,
 		...(variantId ? { variantId } : {}),
-		status: sub.status as SubscriptionStatus,
+		status: localStatus(sub),
 		currency,
 		unitAmount: money(currency, price.unit_amount),
 		quantity: item.quantity,
@@ -116,9 +147,8 @@ export async function upsertFromStripe(
 		...(secsToIso(sub.trial_end)
 			? { trialEndsAt: secsToIso(sub.trial_end) as IsoDateTime }
 			: {}),
-		currentPeriodStart:
-			(secsToIso(sub.current_period_start) as IsoDateTime) ?? now,
-		currentPeriodEnd: (secsToIso(sub.current_period_end) as IsoDateTime) ?? now,
+		currentPeriodStart: secsToIso(period.start) ?? existing?.currentPeriodStart ?? now,
+		currentPeriodEnd: secsToIso(period.end) ?? existing?.currentPeriodEnd ?? now,
 		cancelAtPeriodEnd: sub.cancel_at_period_end,
 		...(secsToIso(sub.canceled_at)
 			? { canceledAt: secsToIso(sub.canceled_at) as IsoDateTime }

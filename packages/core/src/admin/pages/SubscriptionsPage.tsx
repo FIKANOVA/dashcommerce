@@ -1,11 +1,11 @@
 /**
  * Subscriptions admin — list with filters + pagination via
- * `useListControls`, plus cancel/pause/resume with confirm dialogs,
+ * `useListControls`, plus cancel/pause/resume/keep with confirm dialogs,
  * per-row pending states, and toast feedback.
  *
  * The payment provider is the source of truth for subscription state, so we
  * deliberately avoid optimistic updates: after every action we reload the
- * list so the row reflects whatever webhook response came back.
+ * list, which shows the provider's reply as the action route stored it.
  */
 
 import { useCallback, useMemo, useState } from "react";
@@ -28,7 +28,10 @@ import type { Subscription, SubscriptionStatus } from "../../types";
 import { useListControls } from "../hooks/useListControls";
 import { T } from "../theme";
 
-type Action = "cancel-eop" | "cancel-now" | "pause" | "resume";
+type Action = "cancel-eop" | "cancel-now" | "pause" | "resume" | "keep";
+
+/** A list row; `canKeep` says whether its provider can undo a scheduled cancellation. */
+type SubscriptionRow = Subscription & { canKeep?: boolean };
 
 interface SubscriptionsFilters {
 	status: SubscriptionStatus | "";
@@ -76,6 +79,11 @@ function isResumable(sub: Subscription): boolean {
 	return sub.status === "paused" || (isProviderManaged(sub) && sub.status === "canceled");
 }
 
+function isKeepable(sub: SubscriptionRow): boolean {
+	const ended: SubscriptionStatus[] = ["canceled", "incomplete_expired"];
+	return sub.cancelAtPeriodEnd && !ended.includes(sub.status) && sub.canKeep === true;
+}
+
 export function SubscriptionsPage() {
 	const api = usePluginAPI();
 	const [pending, setPending] = useState<{ id: string; action: Action } | null>(null);
@@ -92,7 +100,7 @@ export function SubscriptionsPage() {
 	);
 
 	const { filters, setFilter, resetFilters, items, loading, error, hasMore, loadMore, reload } =
-		useListControls<SubscriptionsFilters, Subscription>({
+		useListControls<SubscriptionsFilters, SubscriptionRow>({
 			api,
 			endpoint: "admin/subscriptions",
 			initialFilters: INITIAL,
@@ -101,7 +109,7 @@ export function SubscriptionsPage() {
 		});
 
 	const act = useCallback(
-		async (sub: Subscription, action: Action): Promise<void> => {
+		async (sub: SubscriptionRow, action: Action): Promise<void> => {
 			if (pending) return;
 			if (action === "cancel-now" || action === "cancel-eop") {
 				const immediate = action === "cancel-now";
@@ -143,6 +151,9 @@ export function SubscriptionsPage() {
 				} else if (action === "resume") {
 					await api.post(`${actionBase}&action=resume`, {});
 					toast.success("Subscription resumed");
+				} else if (action === "keep") {
+					await api.post(`${actionBase}&action=keep`, {});
+					toast.success("Subscription will renew");
 				}
 				await reload();
 			} catch (err) {
@@ -238,7 +249,7 @@ export function SubscriptionsPage() {
 				/>
 			) : (
 				<>
-					<Table<Subscription>
+					<Table<SubscriptionRow>
 						data={items}
 						getRowKey={(s) => s.id}
 						columns={[
@@ -332,7 +343,7 @@ function SubscriptionActions({
 	pending,
 	onAct,
 }: {
-	sub: Subscription;
+	sub: SubscriptionRow;
 	pending: { id: string; action: Action } | null;
 	onAct: (action: Action) => void;
 }) {
@@ -352,6 +363,16 @@ function SubscriptionActions({
 					onClick={() => onAct("resume")}
 				>
 					{label("resume", "Resume")}
+				</Button>
+			)}
+			{isKeepable(sub) && (
+				<Button
+					size="sm"
+					variant="primary"
+					disabled={isPendingHere}
+					onClick={() => onAct("keep")}
+				>
+					{label("keep", "Keep subscription")}
 				</Button>
 			)}
 			{isPausable(sub) && (

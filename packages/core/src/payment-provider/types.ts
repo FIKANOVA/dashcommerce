@@ -690,6 +690,16 @@ export interface PaymentProvider {
 	): Promise<ProviderSubscriptionInfo>;
 
 	/**
+	 * Undo a cancel-at-period-end before the period ends. Optional: the
+	 * admin only offers "Keep subscription" for providers that implement it.
+	 */
+	keepSubscription?(
+		ctx: PaymentProviderRuntimeContext,
+		input: { providerSubscriptionId: string },
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo>;
+
+	/**
 	 * Optional check behind the "Test connection" button in Settings: one
 	 * read-only call with the saved credentials. It must not create or change
 	 * anything at the provider. Return `ok: false` with a message the merchant

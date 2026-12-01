@@ -41,7 +41,7 @@ import { areaError, parseAreaList, tidyArea } from "../shipping/areas";
 import { calculateRates, checkedRegion, methodsForAddress } from "../shipping/calculate";
 import { recomputeSummary } from "../reviews/moderate";
 import { moderateReview } from "../reviews/moderate";
-import { cancel, pause, resume } from "../subscriptions/lifecycle";
+import { cancel, keep, pause, resume } from "../subscriptions/lifecycle";
 import type { StripeClientOptions } from "../stripe/client";
 import { call as stripeCall } from "../stripe/client";
 import { startOnboarding } from "../vendors/onboarding";
@@ -1343,6 +1343,16 @@ async function deleteShippingClass(
 	return json({ ok: true });
 }
 
+/**
+ * Whether the admin can undo this subscription's scheduled cancellation:
+ * Stripe always can; another provider only if it implements it.
+ */
+function canKeepSubscription(sub: Subscription): boolean {
+	const providerId = sub.providerId ?? "stripe";
+	if (providerId === "stripe") return true;
+	return typeof getPaymentProvider(providerId)?.keepSubscription === "function";
+}
+
 async function listSubscriptions(
 	ctx: PluginContext,
 	req: Request,
@@ -1376,10 +1386,10 @@ async function listSubscriptions(
 			limit,
 			...(cursor ? { cursor } : {}),
 		});
-		let items = result.items.map((r) => ({
-			...(r.data as Subscription),
-			id: r.id,
-		}));
+		let items = result.items.map((r) => {
+			const sub = { ...(r.data as Subscription), id: r.id };
+			return { ...sub, canKeep: canKeepSubscription(sub) };
+		});
 		// Sort by createdAt desc in JS
 		items.sort((a, b) => {
 			const dateA = new Date(a.createdAt).getTime();
@@ -1450,6 +1460,10 @@ async function postSubscriptionAction(
 		}
 		if (action === "resume") {
 			const updated = await resume(ctx, { subscriptionId, client });
+			return json({ stripeStatus: updated.status });
+		}
+		if (action === "keep") {
+			const updated = await keep(ctx, { subscriptionId, client });
 			return json({ stripeStatus: updated.status });
 		}
 		return json({ error: `Unknown action ${action}` }, 400);
