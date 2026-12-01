@@ -1,0 +1,6 @@
+---
+"@dashcommerce/core": patch
+"@dashcommerce/starter": patch
+---
+
+Tidy what counter sales, the cart, the thank-you page and the admin show. Receipt, refund and review emails for a counter sale open "Hello," instead of greeting the counter's stand-in name ("Hi Counter,"). A counter sale now stores the seller's name (or email) as `soldByName`, and the order detail shows "Counter sale by <name>", or "by a staff member" for older sales, instead of a raw user id. The order detail hides "Ship to" when the order has no street or town, and both the order detail and the thank-you page show the stored breakdown: subtotal, discount, shipping (with the option's name), tax by rate ("VAT 16%") and total. The public `orders/by-draft` poll returns those amounts (no coupon codes) and the shipping option's name. The Counter sale page's product search says "Type to find a product." until something is typed. The `/cart` page names the chosen shipping option ("Shipping · Standard delivery") as checkout does. The storefront currency picker says "Empty your cart to change currency." while the cart has items. A refund with Restock items records `restocked: true` only when at least one unit actually went back, so a full refund after a cancel no longer claims a restock. The starter's demo copy no longer promises free shipping over $75 or names Stripe.
