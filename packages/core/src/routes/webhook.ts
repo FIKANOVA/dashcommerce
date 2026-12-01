@@ -38,7 +38,7 @@ import {
 	findOrderByPaymentIntent,
 	loadOrderItems,
 } from "../orders/create";
-import { type DisputeEvent, applyDisputeUpdate } from "../orders/dispute";
+import { type DisputeEvent, applyDisputeUpdate, applyPendingDisputes } from "../orders/dispute";
 import { applyProviderRefundUpdate, recordRefundFromWebhook } from "../orders/refund";
 import {
 	type NormalizedPaymentEvent,
@@ -265,6 +265,7 @@ async function handlePaymentIntentSucceeded(
 		cartSnapshot: cart,
 		orderDraftId,
 	});
+	await applyPendingDisputes(ctx, order);
 
 	if (!duplicate) {
 		await ctx.kv.delete(draftKey(orderDraftId));
@@ -633,6 +634,7 @@ async function handleCheckoutSessionCompleted(
 		}
 		throw err;
 	}
+	await applyPendingDisputes(ctx, order);
 
 	if (!duplicate) {
 		await ctx.kv.delete(draftKey(orderDraftId));
@@ -974,6 +976,7 @@ export async function handleNormalizedChargeSucceeded(
 		});
 	}
 	const { order, duplicate } = created;
+	await applyPendingDisputes(ctx, order);
 
 	if (!duplicate) {
 		await ctx.kv.delete(draftKey(event.orderDraftId));
