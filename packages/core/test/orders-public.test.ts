@@ -100,6 +100,11 @@ describe("GET /orders/by-draft (issue #68)", () => {
 			status: "processing",
 			customerEmail: "j***@example.com",
 			currency: "USD",
+			subtotal: { currency: "USD", amount: 2000 },
+			discountTotal: { currency: "USD", amount: 0 },
+			shippingTotal: { currency: "USD", amount: 0 },
+			taxTotal: { currency: "USD", amount: 0 },
+			taxLines: [],
 			total: { currency: "USD", amount: 2000 },
 		});
 		expect(body.items).toEqual([

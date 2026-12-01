@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { type TaxLineLike, taxRows } from "../tax-rows";
+import { shippingTotalRow } from "../totals-rows";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
 interface Money {
@@ -37,6 +38,8 @@ interface CartState {
 	taxLines?: TaxLineLike[];
 	total: Money;
 	currency: string;
+	/** The chosen shipping option, once one is chosen at checkout. */
+	shippingMethod?: { label: string };
 }
 
 function formatMoney(m: Money | null | undefined, locale = "en-US") {
@@ -57,6 +60,52 @@ export interface CartPageIslandProps {
 	checkoutHref?: string;
 	shopHref?: string;
 	locale?: string;
+}
+
+/** The cart's totals; shipping names the chosen option, as checkout does. */
+export function CartTotals({
+	cart,
+	locale = "en-US",
+}: {
+	cart: Pick<
+		CartState,
+		"subtotal" | "discountTotal" | "shippingTotal" | "shippingMethod" | "taxLines" | "taxTotal" | "total"
+	>;
+	locale?: string;
+}) {
+	const shipping = shippingTotalRow(false, cart.shippingMethod, cart.shippingTotal, (m) =>
+		formatMoney(m, locale),
+	);
+	return (
+		<section className="dc-totals">
+			<div className="dc-total-row">
+				<span>Subtotal</span>
+				<span>{formatMoney(cart.subtotal, locale)}</span>
+			</div>
+			{cart.discountTotal.amount > 0 && (
+				<div className="dc-total-row">
+					<span>Discount</span>
+					<span>−{formatMoney(cart.discountTotal, locale)}</span>
+				</div>
+			)}
+			{shipping && (
+				<div className="dc-total-row">
+					<span>{shipping.label}</span>
+					<span>{shipping.value}</span>
+				</div>
+			)}
+			{taxRows(cart.taxLines, cart.taxTotal).map((row, i) => (
+				<div className="dc-total-row" key={`${i}-${row.label}`}>
+					<span>{row.label}</span>
+					<span>{formatMoney(row.amount, locale)}</span>
+				</div>
+			))}
+			<div className="dc-total-row dc-total-row-grand">
+				<strong>Total</strong>
+				<strong>{formatMoney(cart.total, locale)}</strong>
+			</div>
+		</section>
+	);
 }
 
 export default function CartPageIsland({
@@ -269,34 +318,7 @@ export default function CartPageIsland({
 				locale={locale}
 			/>
 
-			<section className="dc-totals">
-				<div className="dc-total-row">
-					<span>Subtotal</span>
-					<span>{formatMoney(cart.subtotal, locale)}</span>
-				</div>
-				{cart.discountTotal.amount > 0 && (
-					<div className="dc-total-row">
-						<span>Discount</span>
-						<span>−{formatMoney(cart.discountTotal, locale)}</span>
-					</div>
-				)}
-				{cart.shippingTotal.amount > 0 && (
-					<div className="dc-total-row">
-						<span>Shipping</span>
-						<span>{formatMoney(cart.shippingTotal, locale)}</span>
-					</div>
-				)}
-				{taxRows(cart.taxLines, cart.taxTotal).map((row, i) => (
-					<div className="dc-total-row" key={`${i}-${row.label}`}>
-						<span>{row.label}</span>
-						<span>{formatMoney(row.amount, locale)}</span>
-					</div>
-				))}
-				<div className="dc-total-row dc-total-row-grand">
-					<strong>Total</strong>
-					<strong>{formatMoney(cart.total, locale)}</strong>
-				</div>
-			</section>
+			<CartTotals cart={cart} locale={locale} />
 
 			<div className="dc-cart-actions">
 				<a href={shopHref}>← Continue shopping</a>

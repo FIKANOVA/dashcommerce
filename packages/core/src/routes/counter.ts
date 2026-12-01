@@ -13,7 +13,7 @@
  * The order is created through the same path as an online order (stock,
  * coupons, receipt email), from the signed webhook or from the status check,
  * whichever confirms first, marked `channel: "in_person"` with the staff
- * member in `soldBy`.
+ * member in `soldBy` (and their name or email in `soldByName`).
  *
  * Counter sales are off until an admin turns them on in Settings; until then
  * every route here answers 404. Editors and Admins may sell. Refunds stay
@@ -25,6 +25,7 @@ import { recalculate } from "../cart/calculate";
 import { holdStock, linkAttempts, releaseLock } from "../cart/lock";
 import { newCart } from "../cart/store";
 import { sendCounterPaymentLink } from "../emails/counter-link";
+import { COUNTER_STAND_IN_NAME } from "../emails/format";
 import { WALK_IN_CUSTOMER_EMAIL, findOrderByPaymentIntent } from "../orders/create";
 import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
@@ -136,11 +137,22 @@ function getCtx(routeCtx: RouteContext, ctx?: PluginContext): PluginContext {
 }
 
 /** The signed-in Editor or Admin, or null for anyone else (or no user). */
-function seller(routeCtx: RouteContext): { id: string; email?: string } | null {
+function seller(routeCtx: RouteContext): Seller | null {
 	const user = routeCtx.user;
 	if (!user || typeof user.role !== "number" || user.role < EMDASH_EDITOR_ROLE) return null;
 	if (typeof user.id !== "string" || user.id === "") return null;
-	return { id: user.id, ...(typeof user.email === "string" ? { email: user.email } : {}) };
+	return {
+		id: user.id,
+		...(typeof user.email === "string" ? { email: user.email } : {}),
+		...(typeof user.name === "string" && user.name.trim() !== "" ? { name: user.name.trim() } : {}),
+	};
+}
+
+type Seller = { id: string; email?: string; name?: string };
+
+/** How the order names the seller: their name, else their email. */
+function sellerLabel(staff: Seller): string | undefined {
+	return staff.name ?? (staff.email || undefined);
 }
 
 /** Counter sales stay off until an admin turns them on in Settings. */
@@ -345,8 +357,7 @@ function parseSaleInput(raw: unknown): SaleInput | string {
 /** Order rows need an address; a counter sale has none, only the shop's country. */
 function counterAddress(country: string, phone?: string): Address {
 	return {
-		firstName: "Counter",
-		lastName: "sale",
+		...COUNTER_STAND_IN_NAME,
 		line1: "",
 		city: "",
 		region: "",
@@ -359,7 +370,7 @@ function counterAddress(country: string, phone?: string): Address {
 async function startSale(
 	ctx: PluginContext,
 	routeCtx: RouteContext,
-	staff: { id: string; email?: string },
+	staff: Seller,
 ): Promise<Response> {
 	if (routeCtx.request.method !== "POST") return fail("Method not allowed", 405);
 	const input = parseSaleInput(routeCtx.input);
@@ -501,6 +512,7 @@ async function startSale(
 		providerId: provider.id,
 		channel: "in_person",
 		soldBy: staff.id,
+		...(sellerLabel(staff) ? { soldByName: sellerLabel(staff) } : {}),
 	};
 	await ctx.kv.set(draftKey(orderDraftId), snapshot);
 

@@ -24,6 +24,20 @@ export function formatAddress(a: Address): string {
 	return lines.join("\n");
 }
 
+/**
+ * The name a counter sale writes on its order in place of the customer's
+ * (see routes/counter.ts): order rows need an address, a counter sale has
+ * none.
+ */
+export const COUNTER_STAND_IN_NAME = { firstName: "Counter", lastName: "sale" } as const;
+
 export function greet(firstName?: string): string {
-	return firstName ? `Hi ${firstName},` : "Hi,";
+	return firstName ? `Hi ${firstName},` : "Hello,";
+}
+
+/** The greeting for an order's billing name; neutral for a counter sale's stand-in. */
+export function greetAddress(a: Pick<Address, "firstName" | "lastName">): string {
+	const standIn =
+		a.firstName === COUNTER_STAND_IN_NAME.firstName && a.lastName === COUNTER_STAND_IN_NAME.lastName;
+	return greet(standIn ? undefined : a.firstName?.trim());
 }
