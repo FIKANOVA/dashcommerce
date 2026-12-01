@@ -114,6 +114,11 @@ function failureText(sale: SaleState): string {
 	return sale.reason ? `${where}: ${sale.reason}` : `${where}.`;
 }
 
+/** What the product list says when it lists nothing: a prompt until staff type. */
+export function noResultsMessage(query: string, currency: string): string {
+	return query.trim() === "" ? "Type to find a product." : `No products priced in ${currency} match.`;
+}
+
 /** The notice staff see on every counter screen. */
 export function PaidOnlyHere() {
 	return (
@@ -614,7 +619,7 @@ export function CounterSalePage() {
 					{searching && results.length === 0 ? (
 						<Loading label="Searching…" />
 					) : results.length === 0 ? (
-						<p style={{ color: T.textMuted }}>No products priced in {currency} match.</p>
+						<p style={{ color: T.textMuted }}>{noResultsMessage(query, currency)}</p>
 					) : (
 						<Table<ProductRow>
 							data={results}

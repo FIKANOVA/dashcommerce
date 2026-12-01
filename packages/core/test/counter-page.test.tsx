@@ -7,7 +7,12 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { shareMessage } from "../src/admin/counter-share";
-import { PaidOnlyHere, PaymentQr, ShareLink } from "../src/admin/pages/CounterSalePage";
+import {
+	PaidOnlyHere,
+	PaymentQr,
+	ShareLink,
+	noResultsMessage,
+} from "../src/admin/pages/CounterSalePage";
 import { encodeQr, qrPath } from "../src/admin/qr";
 
 const URL_ = "https://checkout.paystack.com/0peioxfhpn";
@@ -71,5 +76,16 @@ describe("Counter sale: Pay on their phone screen", () => {
 			<ShareLink sale={{ ...sale, linkEmailed: false }} share={share} email="fan@example.com" />,
 		);
 		expect(failed).toContain("The link couldn&#x27;t be emailed");
+	});
+});
+
+describe("Counter sale: product search", () => {
+	it("prompts to type before anything is typed", () => {
+		expect(noResultsMessage("", "KES")).toBe("Type to find a product.");
+		expect(noResultsMessage("  ", "KES")).toBe("Type to find a product.");
+	});
+
+	it("says nothing matches for a real search", () => {
+		expect(noResultsMessage("mug", "KES")).toBe("No products priced in KES match.");
 	});
 });
