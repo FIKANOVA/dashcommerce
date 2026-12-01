@@ -54,6 +54,29 @@ function readJson<T>(v: unknown): T | undefined {
 	return v as T;
 }
 
+/**
+ * The subscription settings, accepting snake_case keys (`interval_count`,
+ * `trial_days`, `stripe_price_id`) as well as camelCase. The demo catalogue
+ * and hand-written JSON use snake_case, while checkout reads camelCase; a
+ * dropped count made Paystack refuse the plan ("every undefined months").
+ */
+function readSubscriptionConfig(v: unknown): ProductFields["subscriptionConfig"] | undefined {
+	const raw = readJson<Record<string, unknown>>(v);
+	if (!raw || typeof raw !== "object") return undefined;
+	const pick = (camel: string, snake: string): unknown => raw[camel] ?? raw[snake];
+	const config: Record<string, unknown> = { ...raw };
+	delete config.interval_count;
+	delete config.trial_days;
+	delete config.stripe_price_id;
+	const intervalCount = pick("intervalCount", "interval_count");
+	if (intervalCount !== undefined) config.intervalCount = Number(intervalCount);
+	const trialDays = pick("trialDays", "trial_days");
+	if (trialDays !== undefined) config.trialDays = Number(trialDays);
+	const stripePriceId = pick("stripePriceId", "stripe_price_id");
+	if (stripePriceId !== undefined) config.stripePriceId = stripePriceId;
+	return config as unknown as ProductFields["subscriptionConfig"];
+}
+
 export function normalizeProductFields(raw: RawFields): ProductFields {
 	const fields: ProductFields = {
 		title: readStr(raw.title) ?? "",
@@ -83,9 +106,7 @@ export function normalizeProductFields(raw: RawFields): ProductFields {
 	const vendorId = readStr(raw.vendor_id);
 	if (vendorId) fields.vendorId = vendorId;
 
-	const subscriptionConfig = readJson<ProductFields["subscriptionConfig"]>(
-		raw.subscription_config,
-	);
+	const subscriptionConfig = readSubscriptionConfig(raw.subscription_config);
 	if (subscriptionConfig) fields.subscriptionConfig = subscriptionConfig;
 
 	const childProductIds = readJson<string[]>(raw.child_product_ids);
