@@ -30,8 +30,16 @@ import { T } from "../theme";
 
 type Action = "cancel-eop" | "cancel-now" | "pause" | "resume" | "keep";
 
-/** A list row; `canKeep` says whether its provider can undo a scheduled cancellation. */
-type SubscriptionRow = Subscription & { canKeep?: boolean };
+/**
+ * A list row. The admin API adds the provider's label, how the provider can
+ * cancel (`at_period_end`, `immediate` or both), and whether it can undo a
+ * scheduled cancellation.
+ */
+type SubscriptionRow = Subscription & {
+	providerLabel?: string;
+	cancelOptions?: Array<"at_period_end" | "immediate">;
+	canKeep?: boolean;
+};
 
 interface SubscriptionsFilters {
 	status: SubscriptionStatus | "";
@@ -69,6 +77,12 @@ function isCancellable(sub: Subscription): boolean {
 
 function isProviderManaged(sub: Subscription): boolean {
 	return Boolean(sub.providerId && sub.providerId !== "stripe");
+}
+
+/** The cancel buttons to offer. Rows from an older API: Stripe both, others now only. */
+function cancelOptions(sub: SubscriptionRow): Array<"at_period_end" | "immediate"> {
+	if (sub.cancelOptions) return sub.cancelOptions;
+	return isProviderManaged(sub) ? ["immediate"] : ["at_period_end", "immediate"];
 }
 
 function isPausable(sub: Subscription): boolean {
@@ -117,7 +131,7 @@ export function SubscriptionsPage() {
 					title: immediate ? "Cancel subscription now?" : "Cancel at period end?",
 					description: immediate
 						? "The customer loses access immediately. Any remaining time in the current period is not refunded automatically."
-						: `Access continues until ${new Date(sub.currentPeriodEnd).toLocaleDateString()}, then the payment provider will cancel the subscription.`,
+						: `The customer isn't charged again. Access continues until ${new Date(sub.currentPeriodEnd).toLocaleDateString()}, then ${sub.providerLabel ?? "the payment provider"} ends the subscription.`,
 					confirmLabel: immediate ? "Cancel now" : "Cancel at period end",
 					destructive: true,
 				});
@@ -256,12 +270,9 @@ export function SubscriptionsPage() {
 							{
 								key: "provider",
 								header: "Provider",
-								render: (s) => {
-									const provider = s.providerId ?? "stripe";
-									if (provider === "stripe") return "Stripe";
-									if (provider === "flutterwave") return "Flutterwave";
-									return provider;
-								},
+								render: (s) =>
+									s.providerLabel ??
+									(s.providerId && s.providerId !== "stripe" ? s.providerId : "Stripe"),
 							},
 							{
 								key: "status",
@@ -385,27 +396,25 @@ function SubscriptionActions({
 					{label("pause", "Pause")}
 				</Button>
 			)}
-			{isCancellable(sub) && (
-				<>
-					{!isProviderManaged(sub) && (
-						<Button
-							size="sm"
-							variant="secondary"
-							disabled={isPendingHere}
-							onClick={() => onAct("cancel-eop")}
-						>
-							{label("cancel-eop", "Cancel at period end")}
-						</Button>
-					)}
-					<Button
-						size="sm"
-						variant="danger"
-						disabled={isPendingHere}
-						onClick={() => onAct("cancel-now")}
-					>
-						{label("cancel-now", "Cancel now")}
-					</Button>
-				</>
+			{isCancellable(sub) && cancelOptions(sub).includes("at_period_end") && (
+				<Button
+					size="sm"
+					variant="secondary"
+					disabled={isPendingHere}
+					onClick={() => onAct("cancel-eop")}
+				>
+					{label("cancel-eop", "Cancel at period end")}
+				</Button>
+			)}
+			{isCancellable(sub) && cancelOptions(sub).includes("immediate") && (
+				<Button
+					size="sm"
+					variant="danger"
+					disabled={isPendingHere}
+					onClick={() => onAct("cancel-now")}
+				>
+					{label("cancel-now", "Cancel now")}
+				</Button>
 			)}
 		</div>
 	);
