@@ -66,9 +66,10 @@ function acme(): PaymentProvider {
 	};
 }
 
-async function paidOrder() {
+/** A shop with acme registered, one checkout started and nothing paid yet. */
+async function shopWithCheckout() {
 	registerPaymentProvider(acme());
-	const { ctx, getCol, logs } = makeRouteContext(settings);
+	const { ctx, getCol, kvStore, logs } = makeRouteContext(settings);
 	const sent: Array<{ to: string; subject: string; text: string }> = [];
 	Object.assign(ctx, {
 		email: { send: async (m: { to: string; subject: string; text: string }) => sent.push(m) },
@@ -83,22 +84,27 @@ async function paidOrder() {
 	});
 	const draftId = await startCheckout(ctx, `sess_${Math.random()}`);
 	const reference = `pay_${draftId}`;
-	const paid = await deliverWebhook(
-		ctx,
-		JSON.stringify({
-			id: `evt_${draftId}`,
-			type: "charge.succeeded",
-			orderDraftId: draftId,
-			paymentReference: reference,
-			amount: 150000,
-			currency: "KES",
-		}),
-		headers,
-	);
+	return { ctx: ctx as PluginContext, getCol, kvStore, logs, sent, draftId, reference };
+}
+
+function chargeSucceeded(draftId: string, reference: string): string {
+	return JSON.stringify({
+		id: `evt_${draftId}`,
+		type: "charge.succeeded",
+		orderDraftId: draftId,
+		paymentReference: reference,
+		amount: 150000,
+		currency: "KES",
+	});
+}
+
+async function paidOrder() {
+	const shop = await shopWithCheckout();
+	const paid = await deliverWebhook(shop.ctx, chargeSucceeded(shop.draftId, shop.reference), headers);
 	expect(paid.status).toBe(200);
-	const order = Array.from(getCol("orders").values())[0] as unknown as Order;
-	sent.length = 0; // drop the customer's order receipt
-	return { ctx: ctx as PluginContext, getCol, logs, sent, order, reference };
+	const order = Array.from(shop.getCol("orders").values())[0] as unknown as Order;
+	shop.sent.length = 0; // drop the customer's order receipt
+	return { ...shop, order };
 }
 
 function dispute(
@@ -235,10 +241,14 @@ describe("dispute.updated", () => {
 	});
 
 	it("marks a dispute for an unknown payment as an orphan", async () => {
-		const { ctx, sent } = await paidOrder();
+		const { ctx, getCol, kvStore, sent, order } = await paidOrder();
 		const res = await deliverWebhook(ctx, dispute("pay_unknown", "evt_d1", "open"), headers);
+		expect(res.status).toBe(200);
 		expect(((await res.json()) as { orphan?: boolean }).orphan).toBe(true);
 		expect(sent).toHaveLength(0);
+		// Kept in case its order turns up, but applied to nothing.
+		expect(kvStore.has("dispute:pending:acme:pay_unknown")).toBe(true);
+		expect(orderRow(getCol, order.id).disputes).toBeUndefined();
 	});
 });
 
@@ -373,6 +383,83 @@ describe("dispute.updated follow-ups", () => {
 		expect(getCol("refunds").size).toBe(0);
 		expect(orderRow(getCol, order.id).refundedTotal.amount).toBe(0);
 		expect(sent).toHaveLength(1);
+	});
+});
+
+describe("dispute.updated before its order exists", () => {
+	const pendingKey = (reference: string) => `dispute:pending:acme:${reference}`;
+
+	it("applies a dispute that arrived before its order once the order is created", async () => {
+		const { ctx, getCol, kvStore, sent, draftId, reference } = await shopWithCheckout();
+		const early = await deliverWebhook(ctx, dispute(reference, "evt_d1", "open"), headers);
+		expect(early.status).toBe(200);
+		expect(getCol("orders").size).toBe(0);
+		expect(kvStore.has(pendingKey(reference))).toBe(true);
+
+		const paid = await deliverWebhook(ctx, chargeSucceeded(draftId, reference), headers);
+		expect(paid.status).toBe(200);
+		const order = Array.from(getCol("orders").values())[0] as unknown as Order;
+		expect(order.disputes).toHaveLength(1);
+		expect(order.disputes?.[0]).toMatchObject({
+			providerId: "acme",
+			providerDisputeId: "dp_1",
+			status: "open",
+			amount: { amount: 150000, currency: "KES" },
+		});
+		const alerts = sent.filter((m) => m.to === "owner@example.com");
+		expect(alerts).toHaveLength(1);
+		expect(alerts[0]?.subject).toContain(order.orderNumber);
+		expect(kvStore.has(pendingKey(reference))).toBe(false);
+
+		// A redelivery of the payment event applies nothing twice.
+		await deliverWebhook(ctx, chargeSucceeded(draftId, reference), headers);
+		expect(sent.filter((m) => m.to === "owner@example.com")).toHaveLength(1);
+	});
+
+	it("counts an early dispute that was opened then lost once, after the order is created", async () => {
+		const { ctx, getCol, kvStore, sent, draftId, reference } = await shopWithCheckout();
+		await deliverWebhook(ctx, dispute(reference, "evt_d1", "open"), headers);
+		await deliverWebhook(ctx, dispute(reference, "evt_d2", "lost"), headers);
+		await deliverWebhook(ctx, chargeSucceeded(draftId, reference), headers);
+
+		const order = Array.from(getCol("orders").values())[0] as unknown as Order;
+		expect(order.disputes).toHaveLength(1);
+		expect(order.disputes?.[0]?.status).toBe("lost");
+		expect(order.refundedTotal.amount).toBe(150000);
+		expect(order.paymentStatus).toBe("refunded");
+		const refunds = Array.from(getCol("refunds").values()) as unknown as Refund[];
+		expect(refunds).toHaveLength(1);
+		expect(refunds[0]?.reason).toBe("Dispute lost");
+		expect(sent.filter((m) => m.to === "owner@example.com")).toHaveLength(1);
+		expect(kvStore.has(pendingKey(reference))).toBe(false);
+
+		// A late redelivery of the loss does not count it again.
+		await deliverWebhook(ctx, dispute(reference, "evt_d3", "lost"), headers);
+		expect(getCol("refunds").size).toBe(1);
+	});
+
+	it("keeps an early dispute when applying it fails, without failing the order", async () => {
+		const { ctx, getCol, kvStore, logs, draftId, reference } = await shopWithCheckout();
+		await deliverWebhook(ctx, dispute(reference, "evt_d1", "open"), headers);
+		const kv = ctx.kv as { get: (key: string) => Promise<unknown> };
+		const get = kv.get;
+		kv.get = async (key) => {
+			if (key.startsWith("dispute:pending:")) throw new Error("KV unavailable");
+			return get(key);
+		};
+		const paid = await deliverWebhook(ctx, chargeSucceeded(draftId, reference), headers);
+		kv.get = get;
+		expect(paid.status).toBe(200);
+		expect(getCol("orders").size).toBe(1);
+		expect(kvStore.has(pendingKey(reference))).toBe(true);
+		expect(logs.some((l) => l.msg.includes("arrived before its order"))).toBe(true);
+
+		// The next event for the dispute finishes the job.
+		await deliverWebhook(ctx, dispute(reference, "evt_d2", "open"), headers);
+		const order = Array.from(getCol("orders").values())[0] as unknown as Order;
+		expect(order.disputes).toHaveLength(1);
+		expect(order.disputes?.[0]?.status).toBe("open");
+		expect(kvStore.has(pendingKey(reference))).toBe(false);
 	});
 });
 

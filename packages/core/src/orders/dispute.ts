@@ -5,6 +5,12 @@
  * like a refund. A lost dispute that later turns won stops counting.
  * Evidence is answered in the provider's dashboard; core never submits it.
  *
+ * A dispute can arrive before its order exists: Stripe sends
+ * `charge.dispute.created` alongside `charge.succeeded`, seconds before
+ * `checkout.session.completed` creates the order. Such a dispute is kept in
+ * KV and applied, in arrival order, once the order is created (see
+ * `applyPendingDisputes`). One whose payment never becomes an order expires.
+ *
  * A dispute on a subscription renewal has no order (renewals are stored as
  * subscription invoices). It is recorded on that invoice and alerted, but not
  * counted against any order: the order holds only the first payment.
@@ -41,16 +47,24 @@ export async function applyDisputeUpdate(
 	ctx: PluginContext,
 	event: DisputeEvent,
 ): Promise<DisputeUpdateOutcome> {
+	const outcome = await applyDispute(ctx, event);
+	if (outcome !== "unknown") {
+		// Earlier disputes for this payment may still be kept from before
+		// its order existed (if applying them then failed): finish the job.
+		await applyPendingFor(ctx, event.providerId, event.paymentReference);
+	}
+	return outcome;
+}
+
+async function applyDispute(
+	ctx: PluginContext,
+	event: DisputeEvent,
+): Promise<DisputeUpdateOutcome> {
 	const order = await findOrderByPaymentIntent(ctx, event.paymentReference);
 	if (!order) {
 		const invoice = await findRenewalInvoice(ctx, event.providerId, event.paymentReference);
 		if (invoice) return applyRenewalDispute(ctx, event, invoice);
-		ctx.log.warn("Dispute for a payment with no order", {
-			providerId: event.providerId,
-			providerDisputeId: event.providerDisputeId,
-			paymentReference: event.paymentReference,
-		});
-		return "unknown";
+		return holdUntilOrderExists(ctx, event);
 	}
 	if ((order.providerId ?? "stripe") !== event.providerId) {
 		ctx.log.warn("Dispute from a provider that did not take the payment", {
@@ -251,4 +265,103 @@ function nextDispute(event: DisputeEvent, previous: OrderDispute | undefined): O
 		openedAt: previous?.openedAt ?? now,
 		updatedAt: now,
 	};
+}
+
+/** Disputes that arrived before their order, keyed by provider and payment. */
+const PENDING_PREFIX = "dispute:pending:";
+/** Long enough for any checkout to finish; then the payment isn't ours. */
+const PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface PendingDisputes {
+	events: DisputeEvent[];
+	createdAt: string;
+	expiresAt: string;
+}
+
+function pendingKey(providerId: string, paymentReference: string): string {
+	return `${PENDING_PREFIX}${providerId}:${paymentReference}`;
+}
+
+/**
+ * Keep a dispute whose payment has no order yet, so it can be applied when
+ * the order is created. The webhook still answers 200: the payment may be
+ * another app's on a shared provider account, which must not be retried.
+ */
+async function holdUntilOrderExists(
+	ctx: PluginContext,
+	event: DisputeEvent,
+): Promise<DisputeUpdateOutcome> {
+	const key = pendingKey(event.providerId, event.paymentReference);
+	const now = Date.now();
+	const held = await ctx.kv.get<PendingDisputes>(key);
+	const live = held && Date.parse(held.expiresAt) > now ? held : null;
+	const events = live?.events ?? [];
+	if (!events.some((e) => e.providerEventId === event.providerEventId)) {
+		// The provider's raw payload isn't needed to apply the dispute.
+		events.push({ ...event, raw: null });
+	}
+	await ctx.kv.set(key, {
+		events,
+		createdAt: live?.createdAt ?? new Date(now).toISOString(),
+		expiresAt: new Date(now + PENDING_TTL_MS).toISOString(),
+	} satisfies PendingDisputes);
+	ctx.log.warn("Dispute for a payment with no order yet; kept until its order is created", {
+		providerId: event.providerId,
+		providerDisputeId: event.providerDisputeId,
+		paymentReference: event.paymentReference,
+	});
+
+	// The order may have been created while this was being kept, after its
+	// creation looked for pending disputes. Look once more so none is missed.
+	const late = await findOrderByPaymentIntent(ctx, event.paymentReference);
+	if (late) await applyPendingDisputes(ctx, late);
+	return "unknown";
+}
+
+/**
+ * Apply the disputes that arrived before this order, exactly as if each had
+ * arrived after it (record, alert, count a loss), then forget them. Never
+ * throws: a failure is logged and the disputes are kept for a later attempt
+ * (the next dispute event for the payment, or a repeat of its order event).
+ * Re-applying is safe, as disputes are matched by their provider id.
+ */
+export async function applyPendingDisputes(ctx: PluginContext, order: Order): Promise<void> {
+	const reference = order.paymentReference ?? order.stripePaymentIntentId;
+	if (!reference) return;
+	await applyPendingFor(ctx, order.providerId ?? "stripe", reference);
+}
+
+async function applyPendingFor(
+	ctx: PluginContext,
+	providerId: string,
+	paymentReference: string,
+): Promise<void> {
+	const key = pendingKey(providerId, paymentReference);
+	try {
+		const held = await ctx.kv.get<PendingDisputes>(key);
+		if (!held) return;
+		if (Date.parse(held.expiresAt) > Date.now()) {
+			for (const event of held.events) await applyDispute(ctx, event);
+		}
+		await ctx.kv.delete(key);
+	} catch (err) {
+		ctx.log.error("Could not apply a dispute that arrived before its order", {
+			providerId,
+			paymentReference,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+}
+
+/** Forget kept disputes whose payment never became an order. */
+export async function sweepExpiredPendingDisputes(ctx: PluginContext): Promise<number> {
+	const now = Date.now();
+	let swept = 0;
+	for (const row of await ctx.kv.list(PENDING_PREFIX)) {
+		const held = row.value as PendingDisputes | null;
+		if (held && Date.parse(held.expiresAt) > now) continue;
+		await ctx.kv.delete(row.key);
+		swept += 1;
+	}
+	return swept;
 }
