@@ -1,9 +1,10 @@
 /**
  * Subscription lifecycle — merchant + customer self-service actions.
  *
- * Stripe subscriptions call Stripe first (with Idempotency-Key) and wait for
- * the resulting `customer.subscription.updated` webhook to refresh the local
- * row. Provider-managed subscriptions (Flutterwave Payment Plans) call the
+ * Stripe subscriptions call Stripe first (with Idempotency-Key). Pause,
+ * resume and keep then mirror Stripe's reply onto the local row so the admin
+ * sees the change at once; the `customer.subscription.updated` webhook
+ * remains the source of truth. Provider-managed subscriptions (Flutterwave Payment Plans) call the
  * provider and update the local row immediately, because their cancellation
  * is not delivered as a subscription webhook.
  */
@@ -22,7 +23,7 @@ import {
 	type StripeSubscription,
 } from "../stripe/subscriptions";
 import type { Subscription } from "../types";
-import { findSubscription, subsStore } from "./create";
+import { findSubscription, subsStore, upsertFromStripe } from "./create";
 
 export type CancelMode = "immediate" | "at_period_end";
 
@@ -78,7 +79,7 @@ export async function pause(ctx: PluginContext, input: PauseInput): Promise<Stri
 	}
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-pause:${local.stripeSubscriptionId}:${input.resumesAt ?? "open"}`;
-	return stripeUpdate(
+	const updated = await stripeUpdate(
 		ctx,
 		local.stripeSubscriptionId,
 		{
@@ -90,6 +91,8 @@ export async function pause(ctx: PluginContext, input: PauseInput): Promise<Stri
 		client,
 		idemKey,
 	);
+	await mirrorStripe(ctx, updated);
+	return updated;
 }
 
 export interface ResumeInput {
@@ -113,7 +116,47 @@ export async function resume(
 
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-resume:${local.stripeSubscriptionId}`;
-	return stripeUpdate(ctx, local.stripeSubscriptionId, { pauseCollection: null }, client, idemKey);
+	const updated = await stripeUpdate(
+		ctx,
+		local.stripeSubscriptionId,
+		{ pauseCollection: null },
+		client,
+		idemKey,
+	);
+	await mirrorStripe(ctx, updated);
+	return updated;
+}
+
+export interface KeepInput {
+	subscriptionId: string;
+	client?: StripeClientOptions;
+}
+
+/** Undo a cancel-at-period-end before the period ends. */
+export async function keep(
+	ctx: PluginContext,
+	input: KeepInput,
+): Promise<StripeSubscription | ProviderSubscriptionInfo> {
+	const local = await loadLocal(ctx, input.subscriptionId);
+	if (isProviderManaged(local)) {
+		const info = await providerKeep(ctx, local);
+		await saveProviderState(ctx, local, info, { cancelAtPeriodEnd: false });
+		return info;
+	}
+
+	const client = requireStripeClient(input.client);
+	// Keyed on the row's last change: a merchant may cancel and keep more
+	// than once, and a reused key would replay Stripe's first reply.
+	const idemKey = `sub-keep:${local.stripeSubscriptionId}:${local.updatedAt}`;
+	const updated = await stripeUpdate(
+		ctx,
+		local.stripeSubscriptionId,
+		{ cancelAtPeriodEnd: false },
+		client,
+		idemKey,
+	);
+	await mirrorStripe(ctx, updated);
+	return updated;
 }
 
 export interface ChangePlanInput {
@@ -160,6 +203,21 @@ function isProviderManaged(sub: Subscription): boolean {
 	return Boolean(sub.providerId && sub.providerId !== "stripe");
 }
 
+/**
+ * Store Stripe's reply on the local row. Stripe has already made the change,
+ * so a failure here is logged, not thrown: the webhook will catch the row up.
+ */
+async function mirrorStripe(ctx: PluginContext, sub: StripeSubscription): Promise<void> {
+	try {
+		await upsertFromStripe(ctx, sub);
+	} catch (err) {
+		ctx.log.warn("Could not mirror Stripe subscription after admin action", {
+			stripeSubscriptionId: sub.id,
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+}
+
 function requireStripeClient(client: StripeClientOptions | undefined): StripeClientOptions {
 	if (!client) throw new Error("Stripe not configured");
 	return client;
@@ -201,6 +259,25 @@ async function providerResume(
 	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
 	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
 	return provider.resumeSubscription(
+		ctx,
+		{ providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId },
+		creds,
+	);
+}
+
+async function providerKeep(
+	ctx: PluginContext,
+	local: Subscription,
+): Promise<ProviderSubscriptionInfo> {
+	const provider = requirePaymentProvider(local.providerId ?? "");
+	if (!provider.keepSubscription) {
+		throw new SubscriptionActionRefusedError(
+			`${provider.label} cannot undo a scheduled cancellation`,
+		);
+	}
+	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
+	return provider.keepSubscription(
 		ctx,
 		{ providerSubscriptionId: local.providerSubscriptionId ?? local.stripeSubscriptionId },
 		creds,
