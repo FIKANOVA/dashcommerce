@@ -280,6 +280,8 @@ export interface CreateOrderInput {
 	channel?: "in_person";
 	/** EmDash user id of the staff member who made a counter sale. */
 	soldBy?: string;
+	/** That staff member's name, or email when they have no name. */
+	soldByName?: string;
 }
 
 /**
@@ -502,6 +504,7 @@ async function createClaimedOrder(
 		stripePaymentIntentId: pi.id,
 		...(input.channel ? { channel: input.channel } : {}),
 		...(input.soldBy ? { soldBy: input.soldBy } : {}),
+		...(input.soldByName ? { soldByName: input.soldByName } : {}),
 		providerId: pi.metadata?.providerId ?? "stripe",
 		paymentReference: pi.id,
 		...(pi.metadata?.checkoutReference ? { checkoutReference: pi.metadata.checkoutReference } : {}),

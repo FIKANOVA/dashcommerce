@@ -962,6 +962,7 @@ export async function handleNormalizedChargeSucceeded(
 		orderDraftId: event.orderDraftId,
 		...(snapshot.channel ? { channel: snapshot.channel } : {}),
 		...(snapshot.soldBy ? { soldBy: snapshot.soldBy } : {}),
+		...(snapshot.soldByName ? { soldByName: snapshot.soldByName } : {}),
 		});
 	} catch (err) {
 		// The counter page's status check (or another delivery) is creating

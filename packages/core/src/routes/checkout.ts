@@ -1160,6 +1160,8 @@ export type CheckoutDraftSnapshot = {
 	/** Set by a counter sale (see routes/counter.ts). */
 	channel?: "in_person";
 	soldBy?: string;
+	/** The seller's name, or email when they have no name. */
+	soldByName?: string;
 };
 
 export function draftKey(orderDraftId: string): string {

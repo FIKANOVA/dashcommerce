@@ -150,9 +150,22 @@ describe("counter sale: phone", () => {
 		expect(paid.body).toMatchObject({ status: "paid", orderNumber: order.orderNumber });
 		expect(order.channel).toBe("in_person");
 		expect(order.soldBy).toBe(EDITOR_USER.id);
+		// The admin names the seller, not their user id.
+		expect(order.soldByName).toBe(EDITOR_USER.name);
 		expect(order.total.amount).toBe(160_000);
 		expect(await stock(ctx)).toBe(3);
 		expect(kvStore.has(`lock:${sale.orderDraftId}`)).toBe(false);
+	});
+
+	it("names a seller with no name by their email", async () => {
+		const { ctx, getCol, setLive } = shop();
+		const nameless = { ...EDITOR_USER, name: null } as unknown as Caller;
+		const res = await call(ctx, "admin/counter/sale", nameless, { input: PHONE_SALE });
+		expect(res.status).toBe(200);
+		setLive({ status: "succeeded", amount: 160_000, currency: "KES" });
+		await status(ctx, res.body.orderDraftId as string, nameless);
+		const order = Array.from(getCol("orders").values())[0] as Order;
+		expect(order.soldByName).toBe(EDITOR_USER.email);
 	});
 
 	it("creates the order from the status check when the provider confirms first", async () => {
@@ -440,9 +453,9 @@ describe("counter sale: the customer", () => {
 	/** Pay a counter sale through the status check, with sent emails recorded. */
 	async function paidSale(input: Record<string, unknown>) {
 		const h = shop();
-		const sent: Array<{ to: string }> = [];
+		const sent: Array<{ to: string; text?: string; html?: string }> = [];
 		(h.ctx as unknown as { email: unknown }).email = {
-			async send(msg: { to: string }) {
+			async send(msg: { to: string; text?: string; html?: string }) {
 				sent.push(msg);
 			},
 		};
@@ -469,6 +482,10 @@ describe("counter sale: the customer", () => {
 		expect(customers.map((c) => c.email)).toEqual(["fan@example.com"]);
 		expect(sent.map((m) => m.to)).toEqual(["fan@example.com"]);
 		expect(started[0]?.customer.email).toBe("fan@example.com");
+		// The order's name is the counter's stand-in, not the customer's.
+		expect(sent[0]?.text).toStartWith("Hello,");
+		expect(sent[0]?.text).not.toContain("Counter");
+		expect(sent[0]?.html).not.toContain("Hi Counter");
 	});
 
 	it("without an email, records a walk-in and leaves the seller's record and inbox alone", async () => {

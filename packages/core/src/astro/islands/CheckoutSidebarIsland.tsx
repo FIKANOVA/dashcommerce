@@ -20,6 +20,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { type TaxLineLike, taxRows } from "../tax-rows";
+import { shippingTotalRow } from "../totals-rows";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
 interface Money {
@@ -80,24 +81,7 @@ export function showsShippingOptions(
 	return shippingPicker && hasAddress && optionCount > 0;
 }
 
-/**
- * The summary's shipping row. With the picker off it names the chosen
- * option, and a zero-priced one reads "Free"; otherwise it's a plain
- * "Shipping" row, shown only when shipping costs something.
- */
-export function shippingTotalRow(
-	shippingPicker: boolean,
-	method: { label: string } | undefined,
-	total: Money,
-	format: (m: Money) => string,
-	pending = false,
-): { label: string; value: string } | null {
-	if (pending) return { label: "Shipping", value: "Choose an option" };
-	if (!shippingPicker && method) {
-		return { label: `Shipping · ${method.label}`, value: total.amount > 0 ? format(total) : "Free" };
-	}
-	return total.amount > 0 ? { label: "Shipping", value: format(total) } : null;
-}
+export { shippingTotalRow };
 
 /** Events that tell the summary new shipping rates are chosen. */
 export function choosesShipping(event: Event): boolean {

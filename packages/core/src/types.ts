@@ -284,6 +284,11 @@ export interface Order {
 	channel?: OrderChannel;
 	/** EmDash user id of the staff member who made a counter sale. */
 	soldBy?: string;
+	/**
+	 * That staff member's name (or email when they have none), as it was at
+	 * the time of the sale. Unset on counter sales made before it was stored.
+	 */
+	soldByName?: string;
 	stripePaymentIntentId: string; // unique — Stripe PaymentIntent id
 	/**
 	 * Gateway that captured this payment. Unset means Stripe, matching

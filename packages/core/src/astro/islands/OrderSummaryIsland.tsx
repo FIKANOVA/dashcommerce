@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { type OrderTotalsLike, orderTotalsRows } from "../totals-rows";
 
 interface Money {
 	currency: string;
@@ -10,7 +11,7 @@ interface Item {
 	quantity: number;
 	total: Money;
 }
-interface Order {
+interface Order extends OrderTotalsLike {
 	id: string;
 	orderNumber: string;
 	status: string;
@@ -40,6 +41,29 @@ function formatMoney(m: Money, locale = "en-US") {
 	} catch {
 		return `${m.currency} ${m.amount / 100}`;
 	}
+}
+
+/**
+ * The order's breakdown, from what the order stores. An order from before
+ * the breakdown was sent shows only its total.
+ */
+export function OrderTotals({ order }: { order: OrderTotalsLike }) {
+	return (
+		<dl className="dc-totals">
+			{orderTotalsRows(order).map((row) => (
+				<div key={row.label} className={row.grand ? "dc-total" : "dc-total-row"}>
+					<dt>{row.grand ? <strong>{row.label}</strong> : row.label}</dt>
+					<dd>
+						{row.grand ? (
+							<strong>{formatMoney(row.amount)}</strong>
+						) : (
+							`${row.minus ? "−" : ""}${formatMoney(row.amount)}`
+						)}
+					</dd>
+				</div>
+			))}
+		</dl>
+	);
 }
 
 export default function OrderSummaryIsland({
@@ -151,9 +175,7 @@ export default function OrderSummaryIsland({
 					</li>
 				))}
 			</ul>
-			<p className="dc-total">
-				<strong>Total:</strong> {formatMoney(order.total)}
-			</p>
+			<OrderTotals order={order} />
 			{order.pickup && (
 				<div className="dc-pickup">
 					<h3>Pickup{order.shippingMethodLabel ? ` · ${order.shippingMethodLabel}` : ""}</h3>
@@ -194,9 +216,22 @@ export default function OrderSummaryIsland({
           border-bottom: 1px solid var(--border-mid, rgba(76, 175, 120, 0.25));
           color: var(--text, #111);
         }
+        .dc-totals {
+          margin: 1rem 0 0;
+        }
+        .dc-totals > div {
+          display: flex;
+          justify-content: space-between;
+          gap: 1rem;
+          padding: 0.25rem 0;
+        }
+        .dc-totals dt,
+        .dc-totals dd {
+          margin: 0;
+        }
         .dc-total {
           font-size: 1.2em;
-          margin-top: 1rem;
+          margin-top: 0.5rem;
           color: var(--text, #111);
         }
         .dc-pickup {

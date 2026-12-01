@@ -35,6 +35,7 @@ import type {
 	Refund,
 } from "../../types";
 import { T } from "../theme";
+import { type OrderTotalsLike, orderTotalsRows } from "../../astro/totals-rows";
 
 /** Stable id for one refund attempt, so a retry after a timeout is idempotent. */
 function newRefundRequestId(): string {
@@ -236,6 +237,7 @@ function OrderHeader({
 		gap: 12,
 		alignItems: "center",
 	};
+	const shipTo = shipToLine(order.shippingAddress);
 
 	return (
 		<Card title={`Order ${order.orderNumber}`}>
@@ -253,8 +255,7 @@ function OrderHeader({
 					</span>
 					{order.channel === "in_person" && (
 						<span>
-							<strong>Counter sale</strong>
-							{order.soldBy ? ` by user ${order.soldBy}` : ""}
+							<strong>Counter sale</strong> by {soldByLabel(order)}
 						</span>
 					)}
 					<span>
@@ -275,11 +276,13 @@ function OrderHeader({
 						{order.pickup.hours && <div>Hours: {order.pickup.hours}</div>}
 					</div>
 				) : (
-					<div style={{ fontSize: 13, color: T.text }}>
-						<strong>Ship to:</strong>{" "}
-						{`${order.shippingAddress.line1}, ${order.shippingAddress.city}, ${order.shippingAddress.country}`}
-					</div>
+					shipTo && (
+						<div style={{ fontSize: 13, color: T.text }}>
+							<strong>Ship to:</strong> {shipTo}
+						</div>
+					)
 				)}
+				<OrderBreakdown order={order} />
 				{targets.length > 0 && (
 					<div style={{ ...rowStyle, marginTop: 4 }}>
 						<span style={{ fontSize: 13, color: T.text }}>Move to:</span>
@@ -298,6 +301,52 @@ function OrderHeader({
 				)}
 			</div>
 		</Card>
+	);
+}
+
+/** Who made a counter sale: their stored name or email, never a raw user id. */
+export function soldByLabel(order: Pick<Order, "soldByName">): string {
+	return order.soldByName?.trim() || "a staff member";
+}
+
+/**
+ * The "Ship to" line, or null when the order has no street or town (a
+ * counter sale stores only the shop's country).
+ */
+export function shipToLine(
+	address: Pick<Order["shippingAddress"], "line1" | "city" | "country"> | undefined,
+): string | null {
+	if (!address) return null;
+	const line1 = address.line1?.trim() ?? "";
+	const city = address.city?.trim() ?? "";
+	if (!line1 && !city) return null;
+	return [line1, city, address.country].filter((part) => part && part.trim() !== "").join(", ");
+}
+
+/** Subtotal, discount, shipping, tax lines and total, as the order stores them. */
+export function OrderBreakdown({ order }: { order: OrderTotalsLike }) {
+	return (
+		<table style={{ fontSize: 13, color: T.text, borderCollapse: "collapse", maxWidth: 360 }}>
+			<tbody>
+				{orderTotalsRows(order).map((row) => (
+					<tr key={row.label}>
+						<td style={{ padding: "2px 16px 2px 0" }}>
+							{row.grand ? <strong>{row.label}</strong> : row.label}
+						</td>
+						<td style={{ padding: "2px 0", textAlign: "right" }}>
+							{row.minus ? "−" : ""}
+							{row.grand ? (
+								<strong>
+									<MoneyDisplay value={row.amount} />
+								</strong>
+							) : (
+								<MoneyDisplay value={row.amount} />
+							)}
+						</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
 	);
 }
 

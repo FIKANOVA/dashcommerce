@@ -134,7 +134,12 @@ export async function refundOrder(ctx: PluginContext, input: RefundOrderInput): 
 		stripeRefundId: stripeRefund.id,
 		refundRequestId,
 		...(lineItemRefunds ? { lineItemRefunds } : {}),
-		restocked: Boolean(input.restock) && stripeRefund.status !== "failed",
+		// Only when a unit actually goes back: a cancel or an earlier refund
+		// may already have returned it all.
+		restocked:
+			Boolean(input.restock) &&
+			stripeRefund.status !== "failed" &&
+			(lineItemRefunds ?? []).some((li) => (li.restockedQuantity ?? 0) > 0),
 		orderStatusBefore: order.status,
 		createdAt: new Date().toISOString(),
 		...(input.createdByUserId ? { createdByUserId: input.createdByUserId } : {}),
