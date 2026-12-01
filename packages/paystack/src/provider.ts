@@ -462,9 +462,11 @@ function disputeEvent(
 	return {
 		type: "dispute.updated",
 		providerId: "paystack",
-		// No event id from Paystack: the event name plus dispute id stands in,
-		// as for refunds.
-		providerEventId: `${eventName}:${String(id)}`,
+		// No event id from Paystack: the event name, dispute id and outcome
+		// stand in, as for refunds. The outcome keeps a later resolve that
+		// reverses an earlier one (lost, then won) from being skipped as a
+		// repeat, while a true redelivery is still deduped.
+		providerEventId: `${eventName}:${String(id)}:${status}`,
 		providerDisputeId: String(id),
 		paymentReference: reference,
 		status,

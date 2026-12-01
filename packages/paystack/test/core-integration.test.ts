@@ -1370,6 +1370,34 @@ describe("@dashcommerce/paystack disputes through core", () => {
 		expect(after.paymentStatus).toBe("paid");
 	});
 
+	it("reverses a lost dispute that Paystack later resolves in the shop's favour", async () => {
+		const { ctx, getCol, order, reference, transactionId } = await paidOrder(
+			"sess_paystack_dispute_lost_then_won",
+		);
+		await deliver(ctx, disputeEvent("charge.dispute.create", reference, transactionId));
+		await deliver(
+			ctx,
+			disputeEvent("charge.dispute.resolve", reference, transactionId, {
+				status: "resolved",
+				resolution: "merchant-accepted",
+			}),
+		);
+		// A second resolve for the same dispute is a new outcome, not a repeat.
+		const won = await deliver(
+			ctx,
+			disputeEvent("charge.dispute.resolve", reference, transactionId, {
+				status: "resolved",
+				resolution: "declined",
+				refund_amount: 0,
+			}),
+		);
+		expect(((await won.json()) as { duplicate?: boolean }).duplicate).toBeUndefined();
+		const after = getCol("orders").get(order.id) as Order;
+		expect(after.disputes?.[0]?.status).toBe("won");
+		expect(after.refundedTotal.amount).toBe(0);
+		expect(after.paymentStatus).toBe("paid");
+	});
+
 	it("leaves a dispute without a transaction reference unhandled", () => {
 		const event = paystackPaymentProvider.parseWebhookEvent(
 			JSON.stringify({ event: "charge.dispute.create", data: { id: 1, currency: "KES" } }),
