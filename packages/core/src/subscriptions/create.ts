@@ -82,8 +82,10 @@ export async function upsertFromStripe(
 	const now = new Date().toISOString();
 	const currency = price.currency.toUpperCase();
 
+	// `||`, not `??`: a subscription event that beat `checkout.session.completed`
+	// stored "" for an unknown customer, and a later event must fill it in.
 	const customerId =
-		existing?.customerId ?? (await resolveCustomerId(ctx, sub.customer)) ?? "";
+		existing?.customerId || (await resolveCustomerId(ctx, sub.customer)) || "";
 	if (!customerId) {
 		ctx.log.warn("Subscription upsert: no customer row for Stripe customer id", {
 			stripeCustomerId: sub.customer,
