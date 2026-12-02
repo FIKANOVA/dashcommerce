@@ -1812,7 +1812,7 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		});
 	});
 
-	it("lists Paystack rows with the provider's label, end-of-period cancel and keep, and no token", async () => {
+	it("lists Paystack rows with the provider's label and end-of-period cancel, no keep and no token", async () => {
 		const { paystack, ctx, planCode } = await subscribed("sess_sub_listing");
 		const paystackSub = paystack.subscriptions[0];
 		await deliverSigned(ctx, {
@@ -1839,43 +1839,27 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 			providerId: "paystack",
 			providerLabel: "Paystack",
 			cancelOptions: ["at_period_end"],
-			canKeep: true,
+			// Paystack refuses to re-enable a non-renewing subscription.
+			canKeep: false,
 			providerSubscriptionRef: paystackSub?.subscription_code,
 		});
 		expect(items[0]).not.toHaveProperty("providerSubscriptionToken");
 	});
 
-	it("keeps a subscription cancelled at period end with Paystack's enable and the stored code and token", async () => {
+	it("refuses to keep a subscription cancelled at period end, without calling Paystack", async () => {
 		const { paystack, ctx, getCol } = await subscribed("sess_sub_keep");
 		const sub = Array.from(getCol("subscriptions").values())[0] as { id: string };
-		const paystackSub = paystack.subscriptions[0];
-		if (!paystackSub) throw new Error("Paystack has no subscription");
-
-		// No subscription.create reached the shop: cancel looks the
-		// subscription up on the plan, and core stores its code and token.
 		expect((await adminAction(ctx, sub.id, "cancel")).status).toBe(200);
-		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
-			status: "active",
-			cancelAtPeriodEnd: true,
-			providerSubscriptionRef: paystackSub.subscription_code,
-			providerSubscriptionToken: paystackSub.email_token,
-		});
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({ cancelAtPeriodEnd: true });
 
+		// Paystack answers "Subscription has been cancelled, and cannot be
+		// reactivated" to enable on a non-renewing subscription, so core
+		// refuses before asking.
 		const before = paystack.getRequests();
 		const kept = await adminAction(ctx, sub.id, "keep");
-		expect(kept.status).toBe(200);
-		// One call: enable with what core stored, no lookup.
-		expect(paystack.getRequests() - before).toBe(1);
-		expect(paystack.subscriptionCalls.at(-1)).toEqual({
-			action: "enable",
-			code: paystackSub.subscription_code,
-			token: paystackSub.email_token,
-		});
-		expect(paystackSub.status).toBe("active");
-		expect(getCol("subscriptions").get(sub.id)).toMatchObject({
-			status: "active",
-			cancelAtPeriodEnd: false,
-		});
+		expect(kept.status).toBe(409);
+		expect(paystack.getRequests() - before).toBe(0);
+		expect(getCol("subscriptions").get(sub.id)).toMatchObject({ cancelAtPeriodEnd: true });
 	});
 
 	it("refuses an interval Paystack can't bill before calling Paystack", async () => {
