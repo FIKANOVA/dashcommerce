@@ -424,6 +424,28 @@ describe("Pay on their phone: sharing", () => {
 		expect(whatsAppNumber("call me")).toBeUndefined();
 	});
 
+	it("addresses WhatsApp to a Kenyan number typed the local way when the shop is in Kenya", () => {
+		const message = encodeURIComponent(shareMessage(share));
+		expect(whatsAppLink({ ...share, customerPhone: "0712 345 678", country: "KE" })).toBe(
+			`https://wa.me/254712345678?text=${message}`,
+		);
+		expect(whatsAppNumber("0110 123 456", "KE")).toBe("254110123456");
+		expect(whatsAppNumber("+254712345678", "KE")).toBe("254712345678");
+		// Not a Kenyan mobile number, or a shop elsewhere: WhatsApp still asks.
+		expect(whatsAppNumber("0201234567", "KE")).toBeUndefined();
+		expect(whatsAppNumber("0712345678", "NG")).toBeUndefined();
+		// SMS dials the number as typed; the phone reads a local number itself.
+		expect(smsLink({ ...share, customerPhone: "0712 345 678", country: "KE" })).toBe(
+			`sms:0712345678?&body=${message}`,
+		);
+	});
+
+	it("setup tells the page the shop's country", async () => {
+		const h = shop({ methods: ["link"] });
+		const res = await call(h.ctx, "admin/counter/setup", EDITOR_USER, { method: "GET" });
+		expect(res.body.country).toBe("KE");
+	});
+
 	it("builds the SMS link with the same message", () => {
 		expect(smsLink({ ...share, customerPhone: "0712 345 678" })).toBe(
 			`sms:0712345678?&body=${encodeURIComponent(shareMessage(share))}`,

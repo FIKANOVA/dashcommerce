@@ -192,10 +192,14 @@ function isPaymentSetting(key: string): boolean {
 	return PAYMENT_SETTINGS_KEYS.has(key) || providerCredentialSetting(key) !== undefined;
 }
 
-/** Turning counter sales on, and how soon the counter closes: admin-only. */
+/**
+ * Turning counter sales on, how soon the counter closes and the email a
+ * walk-in sale gives the provider: admin-only.
+ */
 const COUNTER_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"counterSalesEnabled",
 	"counterIdleMinutes",
+	"storeEmail",
 ]);
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -396,7 +400,22 @@ async function getOrderDetail(
 			limit: 100,
 		})
 	).items.map((r) => ({ ...(r.data as Refund), id: r.id }));
-	return json({ order: { ...order, id: orderId }, items, refunds, canRefund });
+	// An order held as a second payment names the order that was paid first;
+	// the page links to it by its number.
+	const duplicateOfId = order.metadata?.duplicateOfOrderId;
+	const first =
+		typeof duplicateOfId === "string" && duplicateOfId !== ""
+			? await storeOf<Order>(ctx, "orders").get(duplicateOfId)
+			: null;
+	return json({
+		order: { ...order, id: orderId },
+		items,
+		refunds,
+		canRefund,
+		...(first && typeof duplicateOfId === "string"
+			? { duplicateOf: { id: duplicateOfId, orderNumber: first.orderNumber } }
+			: {}),
+	});
 }
 
 async function postOrderRefund(

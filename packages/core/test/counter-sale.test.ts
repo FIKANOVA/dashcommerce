@@ -559,7 +559,7 @@ describe("counter sale: the provider refuses the stand-in email", () => {
 		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, { input: PHONE_SALE });
 		expect(res.status).toBe(400);
 		expect((res.body.error as { message: string }).message).toBe(
-			"Enter the customer's email to take this payment.",
+			"Enter the customer's email to take this payment, or add a shop email for walk-in sales in Settings.",
 		);
 		// Nothing is left held.
 		expect([...kvStore.keys()].some((k) => k.startsWith("lock:"))).toBe(false);
@@ -588,5 +588,159 @@ describe("counter sale: the provider refuses the stand-in email", () => {
 		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, { input: PHONE_SALE });
 		expect(res.status).toBe(502);
 		expect((res.body.error as { message: string }).message).toContain("Insufficient balance");
+	});
+});
+
+describe("counter sale: the shop email stands in for a walk-in", () => {
+	it("gives the provider the shop email from Settings, not the seller's", async () => {
+		const { ctx, kvStore, started, getCol, setLive } = shop();
+		kvStore.set("settings:storeEmail", "shop@example.com");
+		const sale = await startPhoneSale(ctx);
+		expect(started[0]?.customer.email).toBe("shop@example.com");
+
+		// Still a walk-in: no receipt, and the order goes to the walk-in customer.
+		const sent: string[] = [];
+		(ctx as unknown as { email: unknown }).email = {
+			async send(msg: { to: string }) {
+				sent.push(msg.to);
+			},
+		};
+		setLive({ status: "succeeded", amount: 160_000, currency: "KES" });
+		expect((await status(ctx, sale.orderDraftId, EDITOR_USER)).body.status).toBe("paid");
+		const order = Array.from(getCol("orders").values())[0] as Order;
+		expect(order.customerEmail).toBe("walk-in@counter.invalid");
+		expect(sent).toEqual([]);
+	});
+
+	it("sells when the seller's own email is one the provider refuses", async () => {
+		const devSeller = { ...EDITOR_USER, email: "dev@emdash.local" };
+		const { ctx, kvStore, started } = shop({
+			onStart: (input) => {
+				if (input.customer.email.endsWith(".local")) throw new Error('"email" must be a valid email');
+			},
+		});
+		kvStore.set("settings:storeEmail", "shop@example.com");
+		const res = await call(ctx, "admin/counter/sale", devSeller, { input: PHONE_SALE });
+		expect(res.status).toBe(200);
+		expect(started[0]?.customer.email).toBe("shop@example.com");
+	});
+
+	it("the customer's own email still comes first", async () => {
+		const { ctx, kvStore, started } = shop();
+		kvStore.set("settings:storeEmail", "shop@example.com");
+		await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: { ...PHONE_SALE, customerEmail: "fan@example.com" },
+		});
+		expect(started[0]?.customer.email).toBe("fan@example.com");
+	});
+
+	it("only an admin can set the shop email, and it must be an email", async () => {
+		const { ctx, kvStore } = shop();
+		const post = async (user: Caller, input: unknown) => {
+			const routeCtx = {
+				...ctx,
+				request: new Request("http://test/admin/settings", { method: "POST" }),
+				input,
+				...(user ? { user } : {}),
+			} as unknown as RouteContext;
+			return (await adminApiRoutes["admin/settings"].handler(routeCtx, ctx)) as Response;
+		};
+		expect((await post(EDITOR_USER, { storeEmail: "shop@example.com" })).status).toBe(403);
+		expect((await post(ADMIN_USER, { storeEmail: "not an email" })).status).toBe(400);
+		expect((await post(ADMIN_USER, { storeEmail: " Shop@Example.com " })).status).toBe(200);
+		expect(kvStore.get("settings:storeEmail")).toBe("shop@example.com");
+	});
+});
+
+describe("counter sale: currency", () => {
+	/** A shop with USD turned on as well, and a mug priced in both. */
+	function twoCurrencyShop() {
+		const h = shop();
+		h.kvStore.set("settings:enabledCurrencies", ["KES", "USD", "EUR"]);
+		return h;
+	}
+
+	async function addUsdPrice(ctx: PluginContext) {
+		const mug = (await ctx.content?.get("products", "prod_mug")) as {
+			data: { prices: Record<string, { amount: number }> };
+		};
+		mug.data.prices.USD = { amount: 1200 };
+	}
+
+	it("setup lists the enabled currencies that have priced products, the default first", async () => {
+		const { ctx } = twoCurrencyShop();
+		// USD is turned on and taken by the provider, but nothing is priced in it.
+		const before = await call(ctx, "admin/counter/setup", EDITOR_USER, { method: "GET" });
+		expect(before.body).toMatchObject({ currency: "KES", currencies: ["KES"] });
+		await addUsdPrice(ctx);
+		const res = await call(ctx, "admin/counter/setup", EDITOR_USER, { method: "GET" });
+		// EUR is turned on but the provider doesn't take it.
+		expect(res.body).toMatchObject({ currency: "KES", currencies: ["KES", "USD"] });
+	});
+
+	it("offers the phone prompt only in a currency the provider declares for it", async () => {
+		const { ctx } = twoCurrencyShop();
+		await addUsdPrice(ctx);
+		// As Paystack declares it: M-PESA prompts in KES only.
+		registerPaymentProvider({
+			...createMockPaymentProvider({
+				inPerson: {
+					methods: ["phone", "terminal"],
+					terminals: [{ id: "TERM_front", name: "Front till" }],
+				},
+			}),
+			inPersonCurrencies: { phone: ["KES"] },
+		}, { override: true });
+		const kes = await call(ctx, "admin/counter/setup", EDITOR_USER, { method: "GET" });
+		expect(kes.body.methods).toEqual(["phone", "terminal"]);
+		const usd = await call(ctx, "admin/counter/setup", EDITOR_USER, {
+			method: "GET",
+			query: "?currency=USD",
+		});
+		expect(usd.body).toMatchObject({ currency: "USD", methods: ["terminal"] });
+
+		const refused = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: { ...PHONE_SALE, currency: "USD" },
+		});
+		expect(refused.status).toBe(400);
+	});
+
+	it("sells in USD when asked, at the USD price", async () => {
+		const { ctx, started } = twoCurrencyShop();
+		await addUsdPrice(ctx);
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: {
+				lines: [{ productId: "prod_mug", quantity: 2 }],
+				method: { type: "terminal", terminalId: "TERM_front" },
+				currency: "USD",
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(started[0]).toMatchObject({ amount: 2400, currency: "USD" });
+	});
+
+	it("refuses a currency that isn't turned on in Settings", async () => {
+		const { ctx, kvStore, started } = shop();
+		kvStore.set("settings:enabledCurrencies", ["KES"]);
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: { ...PHONE_SALE, currency: "USD" },
+		});
+		expect(res.status).toBe(400);
+		expect((res.body.error as { message: string }).message).toBe("USD isn't turned on in Settings.");
+		expect(started).toHaveLength(0);
+	});
+
+	it("with no currencies listed in Settings, sells in any the provider takes, as before", async () => {
+		const { ctx, started } = shop();
+		await addUsdPrice(ctx);
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: {
+				lines: [{ productId: "prod_mug", quantity: 1 }],
+				method: { type: "terminal", terminalId: "TERM_front" },
+				currency: "USD",
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(started[0]).toMatchObject({ amount: 1200, currency: "USD" });
 	});
 });
