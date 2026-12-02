@@ -1693,7 +1693,9 @@ export const paystackPaymentProvider: PaymentProvider = {
 		const rows = await call<PaystackTerminalRow[]>(ctx, {
 			client: toPaystackClient(credentials),
 			method: "GET",
-			path: "/terminal?per_page=100",
+			// Paystack's docs say `per_page`, but the live API refuses it
+			// ('"per_page" must be a string') and takes `perPage`.
+			path: "/terminal?perPage=100",
 		});
 		const terminals: PaymentProviderTerminal[] = [];
 		for (const row of Array.isArray(rows) ? rows : []) {

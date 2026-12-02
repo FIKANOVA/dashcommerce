@@ -218,6 +218,19 @@ function fakePaystack(options: FakePaystackOptions = {}) {
 			});
 		}
 		if (pathname === "/terminal" && init?.method === "GET") {
+			// Paystack's live API refuses the documented `per_page` with this
+			// message and takes `perPage`, as its other list endpoints do.
+			if (searchParams.has("per_page")) {
+				return json(
+					{
+						status: false,
+						message: '"per_page" must be a string',
+						type: "validation_error",
+						code: "invalid_params",
+					},
+					400,
+				);
+			}
 			return json({
 				status: true,
 				message: "Terminals retrieved",
