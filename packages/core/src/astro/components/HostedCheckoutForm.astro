@@ -327,6 +327,7 @@ const payHint = onPage
 <script>
   import type { OnPageCheckoutClient } from "../../payment-provider/types";
   import { format as formatMinor } from "../../money";
+  import { shippingOptionName } from "../shipping-option-name";
   type Money = { amount: number; currency: string };
   type CartState = {
     sessionId: string;
@@ -816,15 +817,18 @@ const payHint = onPage
       const name = document.createElement("span");
       name.className = "hc-method-name";
       name.textContent = opt.label;
-      if (opt.deliveryEstimate) {
+      const estimate = opt.deliveryEstimate ? fmtEstimate(opt.deliveryEstimate) : "";
+      if (estimate) {
         const delivery = document.createElement("span");
         delivery.className = "hc-method-delivery";
-        delivery.textContent = fmtEstimate(opt.deliveryEstimate);
+        delivery.textContent = estimate;
         name.append(delivery);
       }
       const price = document.createElement("span");
       price.className = "hc-method-price";
       price.textContent = opt.amount.amount === 0 ? "Free" : formatMoney(opt.amount);
+      // Named by the option and its price, not announced by the method's id.
+      radio.setAttribute("aria-label", shippingOptionName(opt.label, price.textContent, estimate));
       label.append(radio, name, price);
       methList.appendChild(label);
     });

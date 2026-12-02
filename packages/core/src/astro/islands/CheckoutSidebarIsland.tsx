@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { type TaxLineLike, taxRows } from "../tax-rows";
 import { shippingTotalRow } from "../totals-rows";
+import { shippingOptionName } from "../shipping-option-name";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
 interface Money {
@@ -217,28 +218,13 @@ export default function CheckoutSidebarIsland({
 			</ul>
 
 			{showsShippingOptions(shippingPicker, Boolean(cart.shippingAddress), methods.length) && (
-				<section className="dc-sidebar-shipping">
-					<h4>Shipping</h4>
-					<ul>
-						{methods.map((m) => (
-							<li key={m.methodId}>
-								<label>
-									<input
-										type="radio"
-										name="shipping-method"
-										checked={cart.shippingMethod?.id === m.methodId}
-										onChange={() => pickMethod(m.methodId)}
-										disabled={pending}
-									/>{" "}
-									<span>{m.label}</span>
-									<span className="dc-sidebar-method-amt">
-										{formatMoney(m.amount, locale)}
-									</span>
-								</label>
-							</li>
-						))}
-					</ul>
-				</section>
+				<ShippingOptions
+					methods={methods}
+					selectedId={cart.shippingMethod?.id}
+					onPick={pickMethod}
+					disabled={pending}
+					locale={locale}
+				/>
 			)}
 
 			{couponEntry && (
@@ -341,5 +327,47 @@ export default function CheckoutSidebarIsland({
 				.dc-row-grand { padding-top: 0.5rem; margin-top: 0.5rem; border-top: 1px solid var(--border-mid, #e4e4e7); font-size: 1em; color: var(--text, #111); }
 			`}</style>
 		</aside>
+	);
+}
+
+/** The shipping options, each radio named by its label and price. */
+export function ShippingOptions({
+	methods,
+	selectedId,
+	onPick,
+	disabled,
+	locale,
+}: {
+	methods: ShippingRateOption[];
+	selectedId: string | undefined;
+	onPick: (methodId: string) => void;
+	disabled: boolean;
+	locale: string;
+}) {
+	return (
+		<section className="dc-sidebar-shipping">
+			<h4>Shipping</h4>
+			<ul>
+				{methods.map((m) => {
+					const price = formatMoney(m.amount, locale);
+					return (
+						<li key={m.methodId}>
+							<label>
+								<input
+									type="radio"
+									name="shipping-method"
+									aria-label={shippingOptionName(m.label, price)}
+									checked={selectedId === m.methodId}
+									onChange={() => onPick(m.methodId)}
+									disabled={disabled}
+								/>{" "}
+								<span>{m.label}</span>
+								<span className="dc-sidebar-method-amt">{price}</span>
+							</label>
+						</li>
+					);
+				})}
+			</ul>
+		</section>
 	);
 }
