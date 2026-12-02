@@ -61,6 +61,7 @@ export type {
 	CreatePayoutAccountInput,
 	ResolvePayoutAccountInput,
 	PaymentStatusResult,
+	ProviderSubscriptionActionInput,
 	ProviderSubscriptionInfo,
 	RefundResult,
 	VerifyWebhookInput,

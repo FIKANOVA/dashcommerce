@@ -636,10 +636,9 @@ async function getCustomerDetail(
 	return json({
 		customer: { ...customer, id: customerId },
 		orders: orders.items.map((r) => ({ ...(r.data as Order), id: r.id })),
-		subscriptions: subs.items.map((r) => ({
-			...(r.data as Subscription),
-			id: r.id,
-		})),
+		subscriptions: subs.items.map((r) =>
+			adminSubscriptionRow({ ...(r.data as Subscription), id: r.id }),
+		),
 	});
 }
 
@@ -1362,14 +1361,42 @@ async function deleteShippingClass(
 	return json({ ok: true });
 }
 
+/** How the admin can cancel a subscription: at period end, at once, or either. */
+type SubscriptionCancelOption = "at_period_end" | "immediate";
+
 /**
- * Whether the admin can undo this subscription's scheduled cancellation:
- * Stripe always can; another provider only if it implements it.
+ * A subscription as the admin sees it: the provider's label, how it can be
+ * cancelled, and whether a scheduled cancellation can be undone (Stripe
+ * always can; another provider only if it implements `keepSubscription`).
+ * The provider's token stays on the server.
  */
-function canKeepSubscription(sub: Subscription): boolean {
+type AdminSubscriptionRow = Omit<Subscription, "providerSubscriptionToken"> & {
+	providerLabel: string;
+	cancelOptions: SubscriptionCancelOption[];
+	canKeep: boolean;
+};
+
+function adminSubscriptionRow(sub: Subscription): AdminSubscriptionRow {
+	const { providerSubscriptionToken: _token, ...row } = sub;
 	const providerId = sub.providerId ?? "stripe";
-	if (providerId === "stripe") return true;
-	return typeof getPaymentProvider(providerId)?.keepSubscription === "function";
+	if (providerId === "stripe") {
+		return {
+			...row,
+			providerLabel: "Stripe",
+			cancelOptions: ["at_period_end", "immediate"],
+			canKeep: true,
+		};
+	}
+	const provider = getPaymentProvider(providerId);
+	return {
+		...row,
+		providerLabel: provider?.label ?? providerId,
+		cancelOptions:
+			provider?.capabilities?.subscriptionCancel === "period_end"
+				? ["at_period_end"]
+				: ["immediate"],
+		canKeep: typeof provider?.keepSubscription === "function",
+	};
 }
 
 async function listSubscriptions(
@@ -1405,10 +1432,9 @@ async function listSubscriptions(
 			limit,
 			...(cursor ? { cursor } : {}),
 		});
-		let items = result.items.map((r) => {
-			const sub = { ...(r.data as Subscription), id: r.id };
-			return { ...sub, canKeep: canKeepSubscription(sub) };
-		});
+		let items = result.items.map((r) =>
+			adminSubscriptionRow({ ...(r.data as Subscription), id: r.id }),
+		);
 		// Sort by createdAt desc in JS
 		items.sort((a, b) => {
 			const dateA = new Date(a.createdAt).getTime();
@@ -2360,7 +2386,7 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 		count: result.items.length,
 		items: result.items
 			.slice(0, 5)
-			.map((r) => ({ ...(r.data as Subscription), id: r.id })),
+			.map((r) => adminSubscriptionRow({ ...(r.data as Subscription), id: r.id })),
 	});
 }
 

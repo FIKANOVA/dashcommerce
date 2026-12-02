@@ -14,6 +14,7 @@ import type { PluginContext } from "emdash";
 import { recoverAbandoned } from "../abandoned-cart/recover";
 import { sweepExpiredLocks } from "../cart/lock";
 import { sweepExpiredPendingDisputes } from "../orders/dispute";
+import { sweepExpiredPendingSubscriptionEvents } from "../subscriptions/provider";
 
 /**
  * Minimal CronEvent shape — emdash's runtime type is not re-exported from
@@ -38,6 +39,12 @@ export async function cronHandler(event: CronEvent, ctx: PluginContext): Promise
 			const disputes = await sweepExpiredPendingDisputes(ctx);
 			if (disputes > 0) {
 				ctx.log.info(`Forgot ${disputes} expired early dispute(s) with no order`, {
+					task: event.name,
+				});
+			}
+			const early = await sweepExpiredPendingSubscriptionEvents(ctx);
+			if (early > 0) {
+				ctx.log.info(`Forgot ${early} expired early subscription event(s) with no subscription`, {
 					task: event.name,
 				});
 			}
