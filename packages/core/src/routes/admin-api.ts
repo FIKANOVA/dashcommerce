@@ -400,7 +400,22 @@ async function getOrderDetail(
 			limit: 100,
 		})
 	).items.map((r) => ({ ...(r.data as Refund), id: r.id }));
-	return json({ order: { ...order, id: orderId }, items, refunds, canRefund });
+	// An order held as a second payment names the order that was paid first;
+	// the page links to it by its number.
+	const duplicateOfId = order.metadata?.duplicateOfOrderId;
+	const first =
+		typeof duplicateOfId === "string" && duplicateOfId !== ""
+			? await storeOf<Order>(ctx, "orders").get(duplicateOfId)
+			: null;
+	return json({
+		order: { ...order, id: orderId },
+		items,
+		refunds,
+		canRefund,
+		...(first && typeof duplicateOfId === "string"
+			? { duplicateOf: { id: duplicateOfId, orderNumber: first.orderNumber } }
+			: {}),
+	});
 }
 
 async function postOrderRefund(

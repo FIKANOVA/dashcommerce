@@ -93,6 +93,8 @@ interface OrderDetail {
 	refunds: Refund[];
 	/** False for non-admins. Absent from older servers: treat as allowed. */
 	canRefund?: boolean;
+	/** The order paid first, when this one is held as a second payment. */
+	duplicateOf?: { id: string; orderNumber: string };
 }
 
 export function OrderDetailPage() {
@@ -142,12 +144,13 @@ export function OrderDetailPage() {
 		);
 	}
 
-	const { order, items, refunds, canRefund } = data;
+	const { order, items, refunds, canRefund, duplicateOf } = data;
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<BackToOrdersLink />
 			<OrderHeader order={order} onChanged={reload} />
+			<HoldNotice order={order} {...(duplicateOf ? { duplicateOf } : {})} />
 			<DisputeCard order={order} />
 			<ItemsCard items={items} />
 			<SplitSettlementCard order={order} />
@@ -302,6 +305,54 @@ function OrderHeader({
 			</div>
 		</Card>
 	);
+}
+
+/**
+ * Why an order is on hold, from what order creation stored: a second
+ * payment for a checkout that was already paid, or a payment that doesn't
+ * match the order's amount or currency. Shown while the order is on hold.
+ */
+export function HoldNotice({
+	order,
+	duplicateOf,
+}: {
+	order: Pick<Order, "status" | "metadata">;
+	duplicateOf?: { id: string; orderNumber: string };
+}) {
+	if (order.status !== "on-hold") return null;
+	const meta = order.metadata ?? {};
+	const duplicateId = typeof meta.duplicateOfOrderId === "string" ? meta.duplicateOfOrderId : "";
+	if (duplicateId) {
+		const first = duplicateOf?.id === duplicateId ? duplicateOf : undefined;
+		return (
+			<Alert type="warning" title="Duplicate payment">
+				Duplicate payment of order{" "}
+				<a href={`#/orders/${encodeURIComponent(duplicateId)}`}>
+					{first ? first.orderNumber : "paid earlier"}
+				</a>{" "}
+				— refund this order or cancel it to put the stock back.
+			</Alert>
+		);
+	}
+	if (meta.paymentAmountMismatch === true || meta.paymentCurrencyMismatch === true) {
+		const expected = paymentFigure(meta.expectedAmount, meta.expectedCurrency);
+		const received = paymentFigure(meta.receivedAmount, meta.receivedCurrency);
+		return (
+			<Alert type="warning" title="Payment doesn't match the order">
+				{expected && received
+					? `Expected ${expected}, received ${received}. `
+					: "The payment's amount or currency differs from the order's. "}
+				Check the payment with your provider before you ship, then refund or cancel this order
+				if it is wrong.
+			</Alert>
+		);
+	}
+	return null;
+}
+
+function paymentFigure(amount: unknown, currency: unknown): string | null {
+	if (typeof amount !== "number" || typeof currency !== "string" || currency === "") return null;
+	return formatMoney({ amount, currency });
 }
 
 /** Who made a counter sale: their stored name or email, never a raw user id. */
