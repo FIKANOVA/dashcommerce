@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { shareMessage } from "../src/admin/counter-share";
 import {
+	CurrencyChoice,
 	PaidOnlyHere,
 	PaymentQr,
 	ShareLink,
@@ -87,5 +88,42 @@ describe("Counter sale: product search", () => {
 
 	it("says nothing matches for a real search", () => {
 		expect(noResultsMessage("mug", "KES")).toBe("No products priced in KES match.");
+	});
+});
+
+describe("Counter sale: currency", () => {
+	it("offers each currency the counter can sell in", () => {
+		const html = renderToStaticMarkup(
+			<CurrencyChoice currency="KES" currencies={["KES", "USD"]} locked={false} onChange={() => undefined} />,
+		);
+		expect(html).toContain("Currency");
+		expect(html).toMatch(/<option value="KES"[^>]*selected=""[^>]*>KES<\/option>/);
+		expect(html).toMatch(/<option value="USD"[^>]*>USD<\/option>/);
+		expect(html).not.toContain("disabled");
+	});
+
+	it("is locked while products are in the sale", () => {
+		const html = renderToStaticMarkup(
+			<CurrencyChoice currency="KES" currencies={["KES", "USD"]} locked onChange={() => undefined} />,
+		);
+		expect(html).toContain("disabled");
+		expect(html).toContain("Remove the products to sell in another currency.");
+	});
+
+	it("isn't shown with only one currency", () => {
+		expect(
+			renderToStaticMarkup(
+				<CurrencyChoice currency="KES" currencies={["KES"]} locked={false} onChange={() => undefined} />,
+			),
+		).toBe("");
+	});
+});
+
+describe("Counter sale: WhatsApp from a local Kenyan number", () => {
+	it("addresses the WhatsApp link to 254…", () => {
+		const html = renderToStaticMarkup(
+			<ShareLink sale={sale} share={{ ...share, customerPhone: "0712 345 678", country: "KE" }} email="" />,
+		);
+		expect(html).toContain('href="https://wa.me/254712345678?text=');
 	});
 });

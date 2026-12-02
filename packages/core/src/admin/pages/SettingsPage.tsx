@@ -122,6 +122,7 @@ interface SettingsShape {
 	paymentProvider: string | null;
 	counterSalesEnabled: boolean | null;
 	counterIdleMinutes: number | null;
+	storeEmail: string | null;
 	_secrets: Record<string, SecretMeta>;
 	/** Registered providers, Stripe first. Absent from older servers. */
 	_providers?: ProviderRow[];
@@ -878,6 +879,20 @@ function GroupBody({
 						suffix="minutes"
 						disabled={disabled}
 						{...(errors.counterIdleMinutes ? { invalid: true } : {})}
+					/>
+				</FormField>
+				<FormField
+					label="Shop email for walk-in sales"
+					description="The payment provider needs an email for every payment. When the customer gives none at the counter, this address is used (no receipt is sent to it). Leave empty to use the seller's own email."
+					error={errors.storeEmail}
+				>
+					<Input
+						type="email"
+						value={(eff("storeEmail", saved, draft) as string | null | undefined) ?? ""}
+						onChange={(e) => setField("storeEmail", e.currentTarget.value.trim() || null)}
+						placeholder="shop@example.com"
+						disabled={disabled}
+						autoComplete="off"
 					/>
 				</FormField>
 			</>

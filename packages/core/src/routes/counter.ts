@@ -1,7 +1,7 @@
 /**
  * Counter sales (in-person checkout) — admin routes.
  *
- *   GET  /admin/counter/setup              provider, methods, terminals, currency
+ *   GET  /admin/counter/setup?currency=    provider, currencies, methods, terminals
  *   GET  /admin/counter/products?q=&currency=   products staff can sell
  *   POST /admin/counter/sale               price the lines, hold stock, store the
  *                                          draft and ask the provider for payment
@@ -38,6 +38,7 @@ import {
 	type PaymentProviderSplitAllocation,
 	type StartInPersonPaymentInput,
 } from "../payment-provider";
+import { normalizeCurrencyList } from "../data/currencies";
 import { normalizeProductFields } from "../products/normalize";
 import { readStock, stockTarget } from "../inventory/stock";
 import { resolvePrice } from "../products/pricing";
@@ -209,11 +210,49 @@ function methodsFor(provider: PaymentProvider, currency: string): InPersonMethod
 	});
 }
 
+async function defaultCurrency(ctx: PluginContext): Promise<string> {
+	return ((await ctx.kv.get<string>("settings:defaultCurrency")) ?? "USD").toUpperCase();
+}
+
 async function shopCurrency(ctx: PluginContext, requested: unknown): Promise<string> {
 	if (typeof requested === "string" && /^[A-Za-z]{3}$/.test(requested.trim())) {
 		return requested.trim().toUpperCase();
 	}
-	return ((await ctx.kv.get<string>("settings:defaultCurrency")) ?? "USD").toUpperCase();
+	return defaultCurrency(ctx);
+}
+
+/** The currencies turned on in Settings, the default first. */
+async function enabledCurrencies(ctx: PluginContext): Promise<string[]> {
+	const fallback = await defaultCurrency(ctx);
+	const enabled = normalizeCurrencyList(
+		(await ctx.kv.get<unknown>("settings:enabledCurrencies")) ?? [],
+	);
+	return [fallback, ...enabled.filter((c) => c !== fallback)];
+}
+
+/**
+ * The currencies the counter can sell in: turned on in Settings, taken by
+ * the provider, and with at least one product priced in them (of the first
+ * 200, as the product list scans).
+ */
+async function counterCurrencies(ctx: PluginContext, provider: PaymentProvider): Promise<string[]> {
+	const candidates = (await enabledCurrencies(ctx)).filter((c) => provider.supportsCurrency(c));
+	if (candidates.length <= 1 || !ctx.content?.list) return candidates;
+	const priced = new Set<string>();
+	const result = await ctx.content.list("products", { limit: 200 });
+	for (const row of result.items) {
+		const status = (row as { status?: string }).status;
+		if (status !== undefined && status !== "published") continue;
+		const fields = normalizeProductFields(row.data as Record<string, unknown>);
+		if (fields.subscriptionConfig) continue;
+		for (const currency of candidates) {
+			if (!priced.has(currency) && resolvePrice({ product: fields, variant: null, currency })) {
+				priced.add(currency);
+			}
+		}
+		if (priced.size === candidates.length) break;
+	}
+	return candidates.filter((c) => priced.has(c));
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -411,6 +450,9 @@ async function startSale(
 	}
 
 	const currency = await shopCurrency(ctx, input.currency);
+	if (!(await enabledCurrencies(ctx)).includes(currency)) {
+		return fail(`${currency} isn't turned on in Settings.`, 400);
+	}
 	if (!provider.supportsCurrency(currency)) {
 		return fail(`${provider.label} can't take payments in ${currency}.`, 400);
 	}
@@ -464,12 +506,17 @@ async function startSale(
 	const phone =
 		input.customerPhone ?? (input.method.type === "phone" ? input.method.phone : undefined);
 	// The provider needs an email to take a payment; without the customer's,
-	// the seller's stands in there. The order itself goes to the shared
-	// walk-in customer, so the sale isn't counted on the seller's record and
-	// no receipt goes to the seller.
-	const payerEmail = input.customerEmail ?? staff.email;
+	// the shop's own email (Settings) stands in, else the seller's. The order
+	// itself goes to the shared walk-in customer, so the sale isn't counted
+	// on anyone's record and no receipt is sent.
+	const storeEmail = await ctx.kv.get<string>("settings:storeEmail");
+	const shopEmail = typeof storeEmail === "string" && EMAIL_RE.test(storeEmail) ? storeEmail : undefined;
+	const payerEmail = input.customerEmail ?? shopEmail ?? staff.email;
 	if (!payerEmail || !EMAIL_RE.test(payerEmail)) {
-		return fail("Enter the customer's email; your account has none to use instead.", 400);
+		return fail(
+			"Enter the customer's email, or add a shop email for walk-in sales in Settings.",
+			400,
+		);
 	}
 	const address = counterAddress(country, phone);
 	const base: CartState = {
@@ -560,11 +607,16 @@ async function startSale(
 			orderDraftId,
 			error: message,
 		});
-		// No customer email was entered, so the seller's stood in, and the
-		// provider refused it (Paystack refuses a dev sign-in's
-		// `dev@emdash.local`, say). Only the customer's email can fix that.
+		// No customer email was entered, so the shop's or the seller's stood
+		// in, and the provider refused it (Paystack refuses a dev sign-in's
+		// `dev@emdash.local`, say).
 		if (!input.customerEmail && refusesEmail(message)) {
-			return fail("Enter the customer's email to take this payment.", 400);
+			return fail(
+				shopEmail
+					? `Enter the customer's email to take this payment; ${provider.label} refused the shop email in Settings.`
+					: "Enter the customer's email to take this payment, or add a shop email for walk-in sales in Settings.",
+				400,
+			);
 		}
 		return fail(`${provider.label} couldn't start the payment: ${message}`, 502);
 	}
@@ -812,14 +864,21 @@ async function idleMinutes(ctx: PluginContext): Promise<number> {
 		: DEFAULT_COUNTER_IDLE_MINUTES;
 }
 
-async function setup(ctx: PluginContext): Promise<Response> {
-	const currency = await shopCurrency(ctx, undefined);
-	const common = { currency, idleMinutes: await idleMinutes(ctx), shopName: ctx.site.name ?? "" };
+async function setup(ctx: PluginContext, req: Request): Promise<Response> {
+	const requested = await shopCurrency(ctx, new URL(req.url).searchParams.get("currency"));
+	const common = {
+		idleMinutes: await idleMinutes(ctx),
+		shopName: ctx.site.name ?? "",
+		// Where the shop is: national phone numbers are read as this country's.
+		country: ((await ctx.kv.get<string>("settings:storeCountry")) ?? "KE").toUpperCase(),
+	};
 	const resolved = await counterProvider(ctx);
 	if (typeof resolved === "string") {
 		return json({
 			available: false,
 			message: resolved,
+			currency: requested,
+			currencies: [],
 			...common,
 			methods: [],
 			splitMethods: [],
@@ -827,6 +886,12 @@ async function setup(ctx: PluginContext): Promise<Response> {
 		});
 	}
 	const { provider, credentials } = resolved;
+	const currencies = await counterCurrencies(ctx, provider);
+	// The asked-for currency when the counter can sell in it, else the
+	// default (or the first that can).
+	const currency = currencies.includes(requested)
+		? requested
+		: (currencies[0] ?? (await defaultCurrency(ctx)));
 	const methods = methodsFor(provider, currency);
 	let terminals: Array<{ id: string; name: string }> = [];
 	let terminalMessage: string | undefined;
@@ -843,6 +908,8 @@ async function setup(ctx: PluginContext): Promise<Response> {
 		available: true,
 		providerId: provider.id,
 		providerLabel: provider.label,
+		currency,
+		currencies,
 		...common,
 		methods: offered,
 		// What a sale with a vendor's product may use.
@@ -897,7 +964,7 @@ export const counterRoutes = {
 			const ctx = getCtx(routeCtx, _c);
 			if (!(await counterSalesOn(ctx))) return notFound();
 			if (!seller(routeCtx)) return notAllowed();
-			return setup(ctx);
+			return setup(ctx, routeCtx.request);
 		},
 	},
 	"admin/counter/products": {

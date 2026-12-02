@@ -35,7 +35,12 @@ interface Setup {
 	available: boolean;
 	message?: string;
 	providerLabel?: string;
+	/** The currency the methods and terminals below are for. */
 	currency: string;
+	/** Turned on in Settings, taken by the provider and with products priced. */
+	currencies?: string[];
+	/** The shop's country, to read a national phone number for WhatsApp. */
+	country?: string;
 	methods: Method[];
 	/** The methods a sale with a vendor's product may use. */
 	splitMethods?: Method[];
@@ -236,6 +241,40 @@ export function ShareLink({ sale, share, email }: { sale: SaleState; share: Shar
 	);
 }
 
+/**
+ * The currency picker: shown only when the counter can sell in more than one
+ * currency, and locked once products are in the sale (they are priced in it).
+ */
+export function CurrencyChoice({
+	currency,
+	currencies,
+	locked,
+	onChange,
+}: {
+	currency: string;
+	currencies: string[];
+	locked: boolean;
+	onChange: (currency: string) => void;
+}) {
+	if (currencies.length < 2) return null;
+	return (
+		<div style={{ marginBottom: 12 }}>
+			<Select
+				label="Currency"
+				value={currency}
+				options={currencies.map((c) => ({ value: c, label: c }))}
+				onChange={(e) => onChange(e.currentTarget.value)}
+				disabled={locked}
+			/>
+			{locked && (
+				<p style={{ color: T.textMuted, fontSize: 13, margin: "4px 0 0" }}>
+					Remove the products to sell in another currency.
+				</p>
+			)}
+		</div>
+	);
+}
+
 export function CounterSalePage() {
 	const api = usePluginAPI();
 	const [setup, setSetup] = useState<Setup | null>(null);
@@ -266,11 +305,14 @@ export function CounterSalePage() {
 	const [closed, setClosed] = useState(false);
 	const lastActivity = useRef(Date.now());
 
+	/** The currency staff picked; the server answers with what it can sell in. */
+	const [wantedCurrency, setWantedCurrency] = useState<string | undefined>(undefined);
 	useEffect(() => {
 		api
-			.get<Setup>("admin/counter/setup")
+			.get<Setup>("admin/counter/setup", wantedCurrency ? { currency: wantedCurrency } : undefined)
 			.then((s) => {
 				setSetup(s);
+				setResults([]);
 				if (s.methods[0]) setMethod(s.methods[0]);
 				if (s.terminals[0]) setTerminalId(s.terminals[0].id);
 			})
@@ -279,7 +321,7 @@ export function CounterSalePage() {
 				if (errorStatus(err) === 404) setCounterOff(true);
 				else setSetupError(errorText(err));
 			});
-	}, [api]);
+	}, [api, wantedCurrency]);
 
 	// Debounced product search.
 	useEffect(() => {
@@ -545,6 +587,7 @@ export function CounterSalePage() {
 							url: sale.paymentUrl,
 							total,
 							shopName: setup.shopName ?? "",
+							...(setup.country ? { country: setup.country } : {}),
 							...(customerPhone.trim() ? { customerPhone: customerPhone.trim() } : {}),
 						}}
 					/>
@@ -609,6 +652,12 @@ export function CounterSalePage() {
 		<div style={{ display: "grid", gap: 16 }}>
 			<PaidOnlyHere />
 			<Card title="Counter sale">
+				<CurrencyChoice
+					currency={currency}
+					currencies={setup.currencies ?? []}
+					locked={lines.length > 0}
+					onChange={setWantedCurrency}
+				/>
 				<Input
 					label="Find a product"
 					placeholder="Product name"

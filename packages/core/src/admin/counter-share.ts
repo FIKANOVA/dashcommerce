@@ -14,6 +14,8 @@ export interface ShareInput {
 	shopName: string;
 	/** As staff typed it; used only to address the message. */
 	customerPhone?: string;
+	/** The shop's country (ISO 3166-1 alpha-2), to read a national number. */
+	country?: string;
 }
 
 export function shareMessage(input: ShareInput): string {
@@ -24,20 +26,23 @@ export function shareMessage(input: ShareInput): string {
 
 /**
  * The digits WhatsApp's `wa.me` link needs: an international number with
- * its country code and no `+`. A national number (leading 0) gives none, so
- * WhatsApp asks whom to send it to rather than guessing the country.
+ * its country code and no `+`. A Kenyan mobile number typed the local way
+ * (07… or 01…) gets Kenya's 254 when the shop is in Kenya. Any other
+ * national number gives none, so WhatsApp asks whom to send it to rather
+ * than guessing the country.
  */
-export function whatsAppNumber(phone: string | undefined): string | undefined {
+export function whatsAppNumber(phone: string | undefined, country?: string): string | undefined {
 	if (!phone) return undefined;
 	const compact = phone.replace(/[\s().-]/g, "");
 	if (/^\+[1-9]\d{7,14}$/.test(compact)) return compact.slice(1);
 	if (/^00[1-9]\d{7,14}$/.test(compact)) return compact.slice(2);
 	if (/^[1-9]\d{10,14}$/.test(compact)) return compact;
+	if (country?.toUpperCase() === "KE" && /^0[17]\d{8}$/.test(compact)) return `254${compact.slice(1)}`;
 	return undefined;
 }
 
 export function whatsAppLink(input: ShareInput): string {
-	const number = whatsAppNumber(input.customerPhone);
+	const number = whatsAppNumber(input.customerPhone, input.country);
 	return `https://wa.me/${number ?? ""}?text=${encodeURIComponent(shareMessage(input))}`;
 }
 

@@ -192,10 +192,14 @@ function isPaymentSetting(key: string): boolean {
 	return PAYMENT_SETTINGS_KEYS.has(key) || providerCredentialSetting(key) !== undefined;
 }
 
-/** Turning counter sales on, and how soon the counter closes: admin-only. */
+/**
+ * Turning counter sales on, how soon the counter closes and the email a
+ * walk-in sale gives the provider: admin-only.
+ */
 const COUNTER_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"counterSalesEnabled",
 	"counterIdleMinutes",
+	"storeEmail",
 ]);
 
 // ────────────────────────────────────────────────────────────────────────────
