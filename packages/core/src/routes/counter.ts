@@ -231,6 +231,19 @@ async function enabledCurrencies(ctx: PluginContext): Promise<string[]> {
 }
 
 /**
+ * Whether the counter may sell in this currency. With no list turned on in
+ * Settings, any currency the provider takes, as before; with one, the
+ * currencies on it and the default.
+ */
+async function currencyTurnedOn(ctx: PluginContext, currency: string): Promise<boolean> {
+	const enabled = normalizeCurrencyList(
+		(await ctx.kv.get<unknown>("settings:enabledCurrencies")) ?? [],
+	);
+	if (enabled.length === 0) return true;
+	return (await enabledCurrencies(ctx)).includes(currency);
+}
+
+/**
  * The currencies the counter can sell in: turned on in Settings, taken by
  * the provider, and with at least one product priced in them (of the first
  * 200, as the product list scans).
@@ -450,7 +463,7 @@ async function startSale(
 	}
 
 	const currency = await shopCurrency(ctx, input.currency);
-	if (!(await enabledCurrencies(ctx)).includes(currency)) {
+	if (!(await currencyTurnedOn(ctx, currency))) {
 		return fail(`${currency} isn't turned on in Settings.`, 400);
 	}
 	if (!provider.supportsCurrency(currency)) {

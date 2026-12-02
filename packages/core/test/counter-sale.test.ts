@@ -720,12 +720,27 @@ describe("counter sale: currency", () => {
 	});
 
 	it("refuses a currency that isn't turned on in Settings", async () => {
-		const { ctx, started } = shop();
+		const { ctx, kvStore, started } = shop();
+		kvStore.set("settings:enabledCurrencies", ["KES"]);
 		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
 			input: { ...PHONE_SALE, currency: "USD" },
 		});
 		expect(res.status).toBe(400);
 		expect((res.body.error as { message: string }).message).toBe("USD isn't turned on in Settings.");
 		expect(started).toHaveLength(0);
+	});
+
+	it("with no currencies listed in Settings, sells in any the provider takes, as before", async () => {
+		const { ctx, started } = shop();
+		await addUsdPrice(ctx);
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, {
+			input: {
+				lines: [{ productId: "prod_mug", quantity: 1 }],
+				method: { type: "terminal", terminalId: "TERM_front" },
+				currency: "USD",
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(started[0]).toMatchObject({ amount: 1200, currency: "USD" });
 	});
 });
