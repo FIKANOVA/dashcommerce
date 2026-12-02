@@ -1628,30 +1628,9 @@ export const paystackPaymentProvider: PaymentProvider = {
 		};
 	},
 
-	/**
-	 * Undo a cancellation before the paid period ends: Paystack's enable
-	 * turns a non-renewing subscription back to active, with the code and
-	 * email token core stored (looked up on the plan if it has none).
-	 */
-	async keepSubscription(
-		ctx: PaymentProviderRuntimeContext,
-		input: ProviderSubscriptionActionInput,
-		credentials: PaymentProviderCredentials,
-	): Promise<ProviderSubscriptionInfo> {
-		const client = toPaystackClient(credentials);
-		const row = await subscriptionAction(
-			ctx,
-			client,
-			input.providerSubscriptionId,
-			"enable",
-			input,
-		);
-		return {
-			...subscriptionInfo(input.providerSubscriptionId, row),
-			status: "active",
-			cancelAtPeriodEnd: false,
-		};
-	},
+	// No keepSubscription: Paystack refuses to re-enable a non-renewing
+	// subscription ("Subscription has been cancelled, and cannot be
+	// reactivated"), so a cancellation at period end can't be undone here.
 
 	async refund(
 		ctx: PaymentProviderRuntimeContext,
