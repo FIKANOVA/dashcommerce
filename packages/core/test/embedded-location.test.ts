@@ -54,6 +54,21 @@ describe("the embedded checkout's location fields", () => {
 	});
 });
 
+describe("a returning shopper on the embedded checkout", () => {
+	it("gets their saved county and area selected, not typed into the region box", () => {
+		expect(starterCheckout).toContain("initialRegion: prefillRegion");
+		expect(starterCheckout).toContain("initialArea: prefillArea");
+		expect(starterCheckout).not.toContain('setVal("region",     s.region)');
+		expect(picker).toContain("pendingRegion");
+		expect(picker).toContain("pendingArea");
+	});
+
+	it("doesn't show fields marked hidden", () => {
+		// .co-label sets display:flex, which beats the hidden attribute.
+		expect(starterCheckout).toContain(".co-label[hidden] { display: none; }");
+	});
+});
+
 describe("moving to payment on the embedded checkout", () => {
 	it("needs a shipping option first when the cart has physical items", () => {
 		expect(starterCheckout).toContain("async function shippingChosen()");

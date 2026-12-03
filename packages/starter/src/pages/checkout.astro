@@ -348,6 +348,8 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     font-size: .82rem; font-weight: 500; color: var(--text-muted);
   }
   .co-label small { font-weight: 400; opacity: .7; }
+  /* display:flex above would otherwise show fields marked hidden. */
+  .co-label[hidden] { display: none; }
   .co-label input,
   .co-label select {
     min-width: 0;
@@ -444,6 +446,8 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
   // leaves the browser until the customer submits the form.
   const PREFILL_KEY = "dashcommerce:lastContact";
   let prefillCountry: string | undefined;
+  let prefillRegion: string | undefined;
+  let prefillArea: string | undefined;
   type Prefill = {
     email?: string;
     shipping?: Record<string, string>;
@@ -463,8 +467,12 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
       const s = pf.shipping ?? {};
       setVal("firstName",  s.firstName);  setVal("lastName",   s.lastName);
       setVal("line1",      s.line1);      setVal("city",       s.city);
-      setVal("region",     s.region);     setVal("postalCode", s.postalCode);
+      setVal("postalCode", s.postalCode);
+      // The region and area go to the pickers once they load; a region the
+      // pickers don't know (a typed state) goes back in the text box.
       if (s.country) prefillCountry = s.country;
+      prefillRegion = s.region;
+      prefillArea = s.city;
       if (pf.sameAsShipping === false && sameAsShipping) {
         sameAsShipping.checked = false;
         const b = pf.billing ?? {};
@@ -549,7 +557,12 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
         area: areaSelect,
         city: byId<HTMLInputElement>("city"),
       },
-      { initialCountry: prefillCountry, onChange: quoteShipping },
+      {
+        initialCountry: prefillCountry,
+        initialRegion: prefillRegion,
+        initialArea: prefillArea,
+        onChange: quoteShipping,
+      },
     );
     byId<HTMLInputElement>("postalCode")?.addEventListener("change", quoteShipping);
   }
