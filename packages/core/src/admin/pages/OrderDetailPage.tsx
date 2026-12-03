@@ -36,6 +36,7 @@ import type {
 } from "../../types";
 import { T } from "../theme";
 import { type OrderTotalsLike, orderTotalsRows } from "../../astro/totals-rows";
+import { regionName } from "../../data/regions";
 
 /** Stable id for one refund attempt, so a retry after a timeout is idempotent. */
 function newRefundRequestId(): string {
@@ -362,16 +363,23 @@ export function soldByLabel(order: Pick<Order, "soldByName">): string {
 
 /**
  * The "Ship to" line, or null when the order has no street or town (a
- * counter sale stores only the shop's country).
+ * counter sale stores only the shop's country). A region stored as a code
+ * (Kenya's "30") shows by name ("Nairobi City").
  */
 export function shipToLine(
-	address: Pick<Order["shippingAddress"], "line1" | "city" | "country"> | undefined,
+	address:
+		| (Pick<Order["shippingAddress"], "line1" | "city" | "country"> & { region?: string })
+		| undefined,
 ): string | null {
 	if (!address) return null;
 	const line1 = address.line1?.trim() ?? "";
 	const city = address.city?.trim() ?? "";
 	if (!line1 && !city) return null;
-	return [line1, city, address.country].filter((part) => part && part.trim() !== "").join(", ");
+	const code = address.region?.trim() ?? "";
+	const region = code ? regionName(address.country, code) : "";
+	return [line1, city, region, address.country]
+		.filter((part) => part && part.trim() !== "")
+		.join(", ");
 }
 
 /** Subtotal, discount, shipping, tax lines and total, as the order stores them. */

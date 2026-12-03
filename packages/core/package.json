@@ -24,6 +24,7 @@
 			"types": "./dist/payment-provider/index.d.ts"
 		},
 		"./astro": "./src/astro/index.ts",
+		"./astro/location-picker": "./src/astro/location-picker.ts",
 		"./astro/components/*": "./src/astro/components/*",
 		"./astro/islands/*": "./src/astro/islands/*"
 	},
