@@ -1875,6 +1875,30 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		expect(getCol("subscriptions").get(sub.id)).toMatchObject({ cancelAtPeriodEnd: true });
 	});
 
+	it("creates the plan with tax included when the shop charges tax", async () => {
+		// Core sends the tax line as recurring, next to the product line; it
+		// must not count as a second subscription.
+		const paystack = fakePaystack();
+		const { ctx } = makeContext(
+			{ ...paystackSettings, "settings:taxMode": "flat", "settings:flatTaxRatePercent": 16 },
+			paystack.fetch,
+		);
+		const sessionId = "sess_sub_vat";
+		// The cart as the shopper last saw it: KES 1,500 plus 16% tax.
+		const cart = membershipCart(sessionId) as unknown as Record<string, unknown>;
+		await ctx.kv.set(`cart:${sessionId}`, {
+			...cart,
+			taxLines: [{ label: "Tax", amount: { amount: 24000, currency: "KES" }, rate: 16 }],
+			taxTotal: { amount: 24000, currency: "KES" },
+			total: { amount: 174000, currency: "KES" },
+		});
+		const res = await startCheckout(ctx, sessionId, { keepCart: true });
+		expect(res.status).toBe(200);
+		const [, plan] = Array.from(paystack.plans.entries())[0] ?? [];
+		expect(plan?.body).toMatchObject({ amount: 174000, interval: "monthly" });
+		expect(paystack.getLastInit()?.amount).toBe(174000);
+	});
+
 	it("refuses an interval Paystack can't bill before calling Paystack", async () => {
 		const { paystack, res } = await startSubscription("sess_sub_fortnight", {
 			interval: "week",
