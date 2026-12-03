@@ -15,8 +15,10 @@ export type {
 	ProviderCredentialSetting,
 } from "./credentials";
 export {
+	CheckoutRefusedError,
 	CurrencyNotSupportedError,
 	SubscriptionActionRefusedError,
+	isCheckoutRefusedError,
 	isCurrencyNotSupportedError,
 	isSubscriptionActionRefusedError,
 } from "./errors";
