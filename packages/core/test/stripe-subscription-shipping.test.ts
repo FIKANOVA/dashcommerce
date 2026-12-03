@@ -2,7 +2,8 @@
  * Stripe hosted Checkout refuses `shipping_options` outside payment mode.
  * A subscription cart with a shipping method must still start checkout:
  * free shipping (pickup) is left out, and paid shipping is charged as a
- * one-time line item on the first invoice.
+ * line item that recurs with the subscription, so every period's delivery
+ * is charged.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
@@ -53,7 +54,7 @@ describe("Stripe mapping for a subscription with shipping", () => {
 		expect(mapped.shippingAddressCollection).toEqual({ allowedCountries: ["US"] });
 	});
 
-	it("charges paid shipping as a one-time line item", () => {
+	it("charges paid shipping as a line item that recurs with the product", () => {
 		const mapped = toCreateCheckoutSessionInput(
 			hostedInput({
 				mode: "subscription",
@@ -74,7 +75,7 @@ describe("Stripe mapping for a subscription with shipping", () => {
 		expect(shipping?.amount).toBe(500);
 		expect(shipping?.currency).toBe("usd");
 		expect(shipping?.quantity).toBe(1);
-		expect(shipping?.recurring).toBeUndefined();
+		expect(shipping?.recurring).toEqual({ interval: "month", intervalCount: 1 });
 		expect(shipping?.metadata).toEqual({ kind: "shipping", shippingMethodId: "m_courier" });
 		expect(shipping?.taxBehavior).toBeUndefined();
 	});
@@ -285,7 +286,7 @@ describe("checkout/create-session for a Stripe subscription with shipping", () =
 		expect(form["line_items[1][price_data][unit_amount]"]).toBeUndefined();
 	});
 
-	it("charges paid shipping once on the first invoice", async () => {
+	it("charges paid shipping on every period", async () => {
 		const { ctx, sent } = await boxShop();
 		await boxCartWith(ctx, "sess_courier", {
 			title: "Courier",
@@ -301,7 +302,7 @@ describe("checkout/create-session for a Stripe subscription with shipping", () =
 		expect(form["line_items[0][price_data][recurring][interval]"]).toBe("month");
 		expect(form["line_items[1][price_data][product_data][name]"]).toBe("Shipping · Courier");
 		expect(form["line_items[1][price_data][unit_amount]"]).toBe("30000");
-		expect(form["line_items[1][price_data][recurring][interval]"]).toBeUndefined();
+		expect(form["line_items[1][price_data][recurring][interval]"]).toBe("month");
 		expect(form["shipping_address_collection[allowed_countries][0]"]).toBe("KE");
 	});
 });
