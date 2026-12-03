@@ -102,4 +102,18 @@ describe("admin order detail", () => {
 		);
 		expect(shipToLine({ line1: "", city: "Nairobi", country: "KE" })).toBe("Nairobi, KE");
 	});
+
+	it("names the region on the Ship to line", () => {
+		// Kenya's county 30 is stored as its code.
+		expect(
+			shipToLine({ line1: "Westlands Road 1", city: "Westlands", region: "30", country: "KE" }),
+		).toBe("Westlands Road 1, Westlands, Nairobi City, KE");
+		expect(shipToLine({ line1: "1 Main St", city: "Austin", region: "TX", country: "US" })).toBe(
+			"1 Main St, Austin, Texas, US",
+		);
+		// A region the table doesn't know shows as stored.
+		expect(shipToLine({ line1: "1 Rua A", city: "Lisboa", region: "Lisbon", country: "PT" })).toBe(
+			"1 Rua A, Lisboa, Lisbon, PT",
+		);
+	});
 });

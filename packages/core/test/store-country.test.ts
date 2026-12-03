@@ -72,7 +72,8 @@ describe("checkout starts on the shop's country", () => {
 	it("the starter reads the setting and passes it to both checkout forms", () => {
 		expect(starter).toContain('getPluginSetting("dashcommerce", "storeCountry")');
 		expect(starter).toContain("defaultCountry={storeCountry}");
-		expect(starter).toContain('id="country" value={storeCountry ?? "US"}');
+		// The embedded form's country list starts on it (the hosted form via defaultCountry).
+		expect(starter).toContain('<option value={storeCountry ?? "US"} selected>');
 		expect(starter).toContain('id="bCountry" value={storeCountry ?? "US"}');
 	});
 });

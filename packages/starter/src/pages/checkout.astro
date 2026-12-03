@@ -146,24 +146,36 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
               <span>Address line 1</span>
               <input required id="line1" autocomplete="shipping address-line1" placeholder="123 Main St" />
             </label>
+            <div class="co-row-2">
+              <label class="co-label">
+                <span>Country</span>
+                <select required id="country" autocomplete="shipping country">
+                  <option value={storeCountry ?? "US"} selected>{storeCountry ?? "US"}</option>
+                </select>
+              </label>
+              <label class="co-label" id="region-field" hidden>
+                <span id="region-label">Region</span>
+                <select id="regionSelect" autocomplete="shipping address-level1"></select>
+              </label>
+            </div>
+            <label class="co-label" id="area-field" hidden>
+              <span>Area</span>
+              <select id="area"></select>
+            </label>
             <div class="co-row-3">
               <label class="co-label">
-                <span>City</span>
+                <span>Town or city</span>
                 <input required id="city" autocomplete="shipping address-level2" />
               </label>
-              <label class="co-label">
-                <span>State / Region</span>
-                <input required id="region" placeholder="CA" autocomplete="shipping address-level1" />
+              <label class="co-label" id="region-text-field">
+                <span>State / Region <small>(optional)</small></span>
+                <input id="region" autocomplete="shipping address-level1" />
               </label>
               <label class="co-label">
                 <span>Postal code <small>(optional)</small></span>
                 <input id="postalCode" autocomplete="shipping postal-code" />
               </label>
             </div>
-            <label class="co-label">
-              <span>Country <small>(ISO-2 code)</small></span>
-              <input required id="country" value={storeCountry ?? "US"} maxlength="2" autocomplete="shipping country" />
-            </label>
           </fieldset>
 
           <label class="co-toggle">
@@ -273,7 +285,9 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
   /* Layout */
   .co-layout {
     display: grid;
-    grid-template-columns: 1fr 22rem;
+    /* minmax(0, …): the form column can shrink below its inputs' natural
+       width, so the summary never overlaps the fields. */
+    grid-template-columns: minmax(0, 1fr) 22rem;
     gap: 3rem;
     align-items: start;
     padding-top: 3rem;
@@ -334,7 +348,9 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     font-size: .82rem; font-weight: 500; color: var(--text-muted);
   }
   .co-label small { font-weight: 400; opacity: .7; }
-  .co-label input {
+  .co-label input,
+  .co-label select {
+    min-width: 0;
     padding: .7rem .9rem;
     background: var(--bg-3); color: var(--text);
     border: 1px solid var(--border-mid); border-radius: var(--radius);
@@ -342,7 +358,8 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     transition: border-color .2s, box-shadow .2s;
   }
   .co-label input::placeholder { color: var(--text-subtle); }
-  .co-label input:focus {
+  .co-label input:focus,
+  .co-label select:focus {
     outline: none;
     border-color: var(--gold);
     box-shadow: 0 0 0 3px var(--gold-dim);
@@ -387,7 +404,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
   .co-sidebar { position: sticky; top: 90px; }
 
   /* Responsive */
-  @media (max-width: 900px) {
+  @media (max-width: 960px) {
     .co-layout { grid-template-columns: 1fr; }
     .co-sidebar { position: static; }
     .co-row-3 { grid-template-columns: 1fr 1fr; }
@@ -399,6 +416,8 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
 </style>
 
 <script>
+  import { mountLocationPicker, type LocationPicker } from "@dashcommerce/core/astro/location-picker";
+
   // Bail early when the page is rendered in hosted mode — the DOM
   // this script drives (contact form, payment step) only exists on
   // the embedded-Elements path. HostedCheckoutForm.astro has its own
@@ -424,6 +443,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
   // successful contact payload in localStorage on this device. Nothing
   // leaves the browser until the customer submits the form.
   const PREFILL_KEY = "dashcommerce:lastContact";
+  let prefillCountry: string | undefined;
   type Prefill = {
     email?: string;
     shipping?: Record<string, string>;
@@ -444,7 +464,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
       setVal("firstName",  s.firstName);  setVal("lastName",   s.lastName);
       setVal("line1",      s.line1);      setVal("city",       s.city);
       setVal("region",     s.region);     setVal("postalCode", s.postalCode);
-      setVal("country",    s.country);
+      if (s.country) prefillCountry = s.country;
       if (pf.sameAsShipping === false && sameAsShipping) {
         sameAsShipping.checked = false;
         const b = pf.billing ?? {};
@@ -482,6 +502,76 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
   sameAsShipping?.addEventListener("change", syncBillingVisibility);
   syncBillingVisibility();
 
+  // ---- Where it ships ------------------------------------------------------
+  //
+  // The same country, county and area choices as the hosted form, so the
+  // shopper gets the zone's rates (Nairobi City, Westlands). Each change
+  // re-quotes shipping, and the order summary lists the options for it.
+  const API = "/_emdash/api/plugins/dashcommerce";
+  const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
+  let location: LocationPicker | null = null;
+  const countrySelect = byId<HTMLSelectElement>("country");
+  const regionField = byId<HTMLElement>("region-field");
+  const regionSelect = byId<HTMLSelectElement>("regionSelect");
+  const areaField = byId<HTMLElement>("area-field");
+  const areaSelect = byId<HTMLSelectElement>("area");
+  if (form && countrySelect && regionField && regionSelect && areaField && areaSelect) {
+    const quoteShipping = async () => {
+      if (!location?.complete()) return;
+      try {
+        const res = await fetch(`${API}/cart/shipping-location`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            country: location.country(),
+            region: location.region(),
+            ...(location.area() ? { area: location.area() } : {}),
+            postalCode: byId<HTMLInputElement>("postalCode")?.value.trim() ?? "",
+          }),
+        });
+        if (!res.ok) return;
+        window.dispatchEvent(new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }));
+      } catch {
+        /* the shopper can still pick and pay; the server re-quotes at payment */
+      }
+    };
+    location = mountLocationPicker(
+      API,
+      {
+        country: countrySelect,
+        regionField,
+        regionLabel: byId("region-label"),
+        region: regionSelect,
+        regionTextField: byId("region-text-field"),
+        regionText: byId<HTMLInputElement>("region"),
+        areaField,
+        area: areaSelect,
+        city: byId<HTMLInputElement>("city"),
+      },
+      { initialCountry: prefillCountry, onChange: quoteShipping },
+    );
+    byId<HTMLInputElement>("postalCode")?.addEventListener("change", quoteShipping);
+  }
+
+  /** A physical cart needs a shipping option before payment. */
+  async function shippingChosen(): Promise<boolean> {
+    try {
+      const res = await fetch(`${API}/cart`, { credentials: "include" });
+      if (!res.ok) return true;
+      const body = (await res.json()) as {
+        cart?: { items?: Array<{ isDigital?: boolean }>; shippingMethod?: unknown };
+        items?: Array<{ isDigital?: boolean }>;
+        shippingMethod?: unknown;
+      };
+      const cart = body.cart ?? body;
+      const physical = (cart.items ?? []).some((item) => !item.isDigital);
+      return !physical || Boolean(cart.shippingMethod);
+    } catch {
+      return true;
+    }
+  }
+
   if (form && paymentSec && contactSec && submitBtn) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -493,11 +583,18 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
         const el = document.getElementById(id) as HTMLInputElement | null;
         return el ? el.value.trim() : "";
       };
+      if (!(await shippingChosen())) {
+        setError("Choose a shipping option in the order summary first.");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Continue to payment →";
+        return;
+      }
       const shippingAddress = {
         firstName: v("firstName"), lastName: v("lastName"),
         line1: v("line1"), city: v("city"),
-        region: v("region"), postalCode: v("postalCode"),
-        country: v("country").toUpperCase(),
+        region: location ? location.region() : v("region"),
+        postalCode: v("postalCode"),
+        country: (location ? location.country() : v("country")).toUpperCase(),
       };
       const useSame = !sameAsShipping || sameAsShipping.checked;
       const billingAddress = useSame
@@ -514,7 +611,13 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: v("email"), billingAddress, shippingAddress }),
+          body: JSON.stringify({
+            email: v("email"),
+            billingAddress,
+            shippingAddress,
+            // The chosen area is where the shopper is; the server stores it as the town.
+            ...(location?.area() ? { area: location.area() } : {}),
+          }),
         });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
