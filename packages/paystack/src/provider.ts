@@ -669,7 +669,11 @@ function coreIntervalFor(
  * called: one subscription line, no free trial, and an interval Paystack has.
  */
 function planFor(input: InitCheckoutInput): { name: string; interval: string } {
-	const recurring = input.lineItems.filter((line) => line.recurring);
+	// Core's tax and shipping lines recur with the product; only product
+	// lines count as subscriptions.
+	const recurring = input.lineItems.filter(
+		(line) => line.recurring && line.metadata?.kind !== "tax" && line.metadata?.kind !== "shipping",
+	);
 	const line = recurring[0];
 	if (!line?.recurring || recurring.length > 1) {
 		throw new Error(
