@@ -1181,6 +1181,8 @@ export async function handleNormalizedChargeSucceeded(
 					currency: order.currency,
 					unitAmount: item.unitPrice.amount,
 					quantity: item.quantity,
+					// The provider's plan amount; the first payment equals it.
+					renewalAmount: subscription.amount ?? order.total.amount,
 					interval: config.interval,
 					intervalCount: config.intervalCount,
 					currentPeriodStart: periodStart,

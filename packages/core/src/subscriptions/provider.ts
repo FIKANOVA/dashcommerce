@@ -280,6 +280,8 @@ export interface UpsertProviderSubscriptionInput {
 	/** Integer minor units. */
 	unitAmount: number;
 	quantity: number;
+	/** Integer minor units: what each period charges, everything included. */
+	renewalAmount?: number;
 	interval: Subscription["interval"];
 	intervalCount: number;
 	currentPeriodStart?: IsoDateTime;
@@ -317,6 +319,11 @@ export async function upsertProviderSubscription(
 		currency: input.currency,
 		unitAmount: money(input.currency, input.unitAmount),
 		quantity: input.quantity,
+		...(input.renewalAmount !== undefined
+			? { renewalAmount: money(input.currency, input.renewalAmount) }
+			: existing?.renewalAmount
+				? { renewalAmount: existing.renewalAmount }
+				: {}),
 		interval: input.interval,
 		intervalCount: input.intervalCount,
 		...(input.trialEndsAt ? { trialEndsAt: input.trialEndsAt } : {}),
