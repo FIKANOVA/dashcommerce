@@ -1511,6 +1511,8 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 			interval: "month",
 			intervalCount: 1,
 			cancelAtPeriodEnd: false,
+			// What each renewal charges: the plan amount.
+			renewalAmount: { currency: "KES", amount: 150000 },
 		});
 		expect(order.subscriptionIds).toEqual([sub.id as string]);
 		expect(getCol("subscription_invoices").size).toBe(0);
