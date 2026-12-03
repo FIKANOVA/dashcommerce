@@ -54,7 +54,11 @@ import type { StripeAccount, StripePayout } from "../stripe/connect";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import { retrievePaymentIntent } from "../stripe/payment-intents";
 import type { StripeRefund } from "../stripe/refunds";
-import type { StripeInvoice, StripeSubscription } from "../stripe/subscriptions";
+import {
+	type StripeInvoice,
+	type StripeSubscription,
+	invoicePaymentIntentId,
+} from "../stripe/subscriptions";
 import {
 	findSubscription,
 	subsStore,
@@ -470,22 +474,83 @@ async function linkStripeCustomer(
 }
 
 /**
- * A paid Stripe subscription checkout: create the first-period order so the
- * thank-you page confirms it, decrement stock and release the lock through
- * the same `createOrderFromPaymentIntent` path as every other order.
+ * The order a free trial creates: the items, nothing charged. A trial
+ * discount covers the items, and shipping and tax start with the first paid
+ * period, so the order's total is 0 and matches what was paid.
+ */
+function trialCart(cart: CartState): CartState {
+	const cc = cart.currency;
+	return {
+		...cart,
+		coupons: [],
+		discountTotal: cart.subtotal,
+		shippingTotal: money(cc, 0),
+		...(cart.shippingMethod
+			? { shippingMethod: { ...cart.shippingMethod, amount: money(cc, 0) } }
+			: {}),
+		taxLines: [],
+		taxTotal: money(cc, 0),
+		total: money(cc, 0),
+	};
+}
+
+/**
+ * Store the PaymentIntent that paid the first invoice as the order's payment
+ * reference, so the admin can refund it (Stripe refuses a refund against the
+ * subscription id). The order stays keyed on the subscription id. A failure
+ * here leaves the order as it was: it's already paid.
+ */
+async function recordFirstInvoicePayment(
+	ctx: PluginContext,
+	order: Order,
+	session: StripeCheckoutSession,
+	stripeSubscriptionId: string,
+): Promise<Order> {
+	if (!session.invoice || (order.paymentReference && order.paymentReference !== stripeSubscriptionId)) {
+		return order;
+	}
+	try {
+		const client = await loadStripeClient(ctx);
+		if (!client) return order;
+		const paymentIntentId = await invoicePaymentIntentId(ctx, session.invoice, client);
+		if (!paymentIntentId) return order;
+		const updated: Order = {
+			...order,
+			paymentReference: paymentIntentId,
+			updatedAt: new Date().toISOString(),
+		};
+		await ordersStore(ctx).put(order.id, updated);
+		return updated;
+	} catch (err) {
+		ctx.log.warn("Could not record the payment of a subscription's first invoice", {
+			orderId: order.id,
+			invoiceId: session.invoice,
+			error: err instanceof Error ? err.message : String(err),
+		});
+		return order;
+	}
+}
+
+/**
+ * A paid Stripe subscription checkout, or a free trial: create the
+ * first-period order so the thank-you page confirms it, decrement stock and
+ * release the lock through the same `createOrderFromPaymentIntent` path as
+ * every other order. A trial's order is for 0 (see {@link trialCart}).
  *
- * A subscription-mode session carries no PaymentIntent, so the order's
- * payment reference is the Stripe subscription id: one checkout, one
+ * The order is keyed on the Stripe subscription id: one checkout, one
  * subscription, one first-period order. Retries find the order by it, and
  * `customer.subscription.*` uses it to link the order when that event
  * lands second. `invoice.paid` and `payment_intent.succeeded` never create
  * an order for a subscription invoice, so they cannot add a second one.
+ * Refunds use the first invoice's PaymentIntent, recorded once the order
+ * exists (see {@link recordFirstInvoicePayment}).
  */
 async function handlePaidSubscriptionSession(
 	ctx: PluginContext,
 	session: StripeCheckoutSession,
 	orderDraftId: string,
 	stripeSubscriptionId: string,
+	options: { trial?: boolean } = {},
 ): Promise<Response> {
 	let order = await findOrderByPaymentIntent(ctx, stripeSubscriptionId);
 	let duplicate = order !== null;
@@ -503,7 +568,8 @@ async function handlePaidSubscriptionSession(
 		}
 		assertDraftProvider(snapshot, "stripe");
 		assertDraftReference(snapshot, session.id);
-		const cart = cartWithSessionDetails(snapshot.cart, session);
+		const withDetails = cartWithSessionDetails(snapshot.cart, session);
+		const cart = withDetails && options.trial ? trialCart(withDetails) : withDetails;
 		if (!cart) {
 			ctx.log.error("Stripe subscription session completed without any usable address", {
 				sessionId: session.id,
@@ -514,7 +580,7 @@ async function handlePaidSubscriptionSession(
 				headers: { "Content-Type": "application/json" },
 			});
 		}
-		const amount = session.amount_total ?? cart.total.amount;
+		const amount = options.trial ? 0 : (session.amount_total ?? cart.total.amount);
 		try {
 			({ order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 				paymentIntent: {
@@ -548,6 +614,10 @@ async function handlePaidSubscriptionSession(
 				});
 			}
 		}
+	}
+
+	if (!options.trial) {
+		order = await recordFirstInvoicePayment(ctx, order, session, stripeSubscriptionId);
 	}
 
 	// `customer.subscription.created` may have landed first. A failure here
@@ -606,13 +676,20 @@ async function handleCheckoutSessionCompleted(
 	// Subscription mode: Stripe creates the Subscription object itself and
 	// fires `customer.subscription.created`, in no guaranteed order with
 	// this event. A paid session creates the first-period order, as the
-	// Paystack subscription path does on its first charge.
-	if (session.mode === "subscription" && session.payment_status === "paid" && session.subscription) {
-		return handlePaidSubscriptionSession(ctx, session, orderDraftId, session.subscription);
+	// Paystack subscription path does on its first charge; a free trial
+	// (nothing to pay yet) creates an order for 0.
+	if (
+		session.mode === "subscription" &&
+		session.subscription &&
+		(session.payment_status === "paid" || session.payment_status === "no_payment_required")
+	) {
+		return handlePaidSubscriptionSession(ctx, session, orderDraftId, session.subscription, {
+			trial: session.payment_status === "no_payment_required",
+		});
 	}
 
-	// A subscription session with nothing paid yet (a free trial) has no
-	// order. We do:
+	// A subscription session that isn't paid yet (an async payment method
+	// still settling) has no order. We do:
 	//   - Link the Stripe Customer id to the local customer row so the
 	//     sub-created webhook can find the customer (it queries by
 	//     stripeCustomerId).
