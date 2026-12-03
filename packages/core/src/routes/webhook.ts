@@ -552,6 +552,7 @@ async function handlePaidSubscriptionSession(
 	stripeSubscriptionId: string,
 	options: { trial?: boolean } = {},
 ): Promise<Response> {
+	let trial = options.trial === true;
 	let order = await findOrderByPaymentIntent(ctx, stripeSubscriptionId);
 	let duplicate = order !== null;
 	if (!order) {
@@ -569,7 +570,11 @@ async function handlePaidSubscriptionSession(
 		assertDraftProvider(snapshot, "stripe");
 		assertDraftReference(snapshot, session.id);
 		const withDetails = cartWithSessionDetails(snapshot.cart, session);
-		const cart = withDetails && options.trial ? trialCart(withDetails) : withDetails;
+		// Stripe reports a trial that collected a card as "paid" with an
+		// amount of 0. Nothing paid for a cart that costs something is a
+		// trial; a cart a coupon makes free costs 0 and stays as it is.
+		trial = trial || (session.amount_total === 0 && (withDetails?.total.amount ?? 0) > 0);
+		const cart = withDetails && trial ? trialCart(withDetails) : withDetails;
 		if (!cart) {
 			ctx.log.error("Stripe subscription session completed without any usable address", {
 				sessionId: session.id,
@@ -580,7 +585,7 @@ async function handlePaidSubscriptionSession(
 				headers: { "Content-Type": "application/json" },
 			});
 		}
-		const amount = options.trial ? 0 : (session.amount_total ?? cart.total.amount);
+		const amount = trial ? 0 : (session.amount_total ?? cart.total.amount);
 		try {
 			({ order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 				paymentIntent: {
@@ -616,7 +621,7 @@ async function handlePaidSubscriptionSession(
 		}
 	}
 
-	if (!options.trial) {
+	if (!trial && session.amount_total !== 0) {
 		order = await recordFirstInvoicePayment(ctx, order, session, stripeSubscriptionId);
 	}
 
