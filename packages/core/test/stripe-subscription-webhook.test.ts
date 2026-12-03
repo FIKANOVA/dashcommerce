@@ -425,7 +425,7 @@ describe("a free-trial Stripe subscription checkout", () => {
 		expect(order?.total.amount).toBe(0);
 		expect(order?.paidTotal.amount).toBe(0);
 		expect(order?.discountTotal.amount).toBe(order?.subtotal.amount);
-		expect(order?.status).not.toBe("on_hold");
+		expect(order?.status).not.toBe("on-hold");
 		expect(order?.subscriptionIds).toHaveLength(1);
 
 		const customers = [...getCol("customers").keys()];
@@ -433,6 +433,24 @@ describe("a free-trial Stripe subscription checkout", () => {
 		const subs = [...getCol("subscriptions").values()] as unknown as Subscription[];
 		expect(subs).toHaveLength(1);
 		expect(subs[0]?.customerId).toBe(customers[0]);
+	});
+});
+
+describe("a free trial that Stripe reports as paid", () => {
+	it("creates an order for 0 when Stripe says paid with an amount of 0", async () => {
+		// A trial that collected a card: Stripe sends payment_status "paid"
+		// and amount_total 0, not "no_payment_required".
+		const { ctx, getCol, draftId } = await planShop();
+		const event = sessionCompleted("evt_session_completed", draftId);
+		event.data.object.amount_total = 0;
+		event.data.object.invoice = "in_test_trial";
+		await deliverAll(ctx, [event, subscriptionCreated]);
+
+		expect((await pollByDraft(ctx, draftId)).status).toBe("ready");
+		const order = ordersOf(getCol)[0];
+		expect(order?.total.amount).toBe(0);
+		expect(order?.status).not.toBe("on-hold");
+		expect(order?.paymentStatus).toBe("paid");
 	});
 });
 
