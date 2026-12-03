@@ -1929,16 +1929,13 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 			200,
 		);
 
-		let res: Response;
-		try {
-			res = await startCheckout(ctx, sessionId, { keepCart: true });
-		} catch (err) {
-			res = json({ error: err instanceof Error ? err.message : String(err) }, 500);
-		}
-		expect(res.status).not.toBe(200);
-		expect(((await res.json()) as { error?: string }).error).toBe(
-			"Coupons can't be used on a Paystack subscription yet. Remove the code to subscribe.",
-		);
+		// A 409 with the message, which the checkout page shows the shopper.
+		const res = await startCheckout(ctx, sessionId, { keepCart: true });
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({
+			error: "Coupons can't be used on a Paystack subscription yet. Remove the code to subscribe.",
+			code: "checkout_refused",
+		});
 		expect(paystack.getRequests()).toBe(0);
 		expect(paystack.plans.size).toBe(0);
 	});

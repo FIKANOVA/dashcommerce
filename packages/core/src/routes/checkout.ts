@@ -33,6 +33,7 @@ import { money, zero } from "../money";
 import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
 	type InitCheckoutInput,
+	isCheckoutRefusedError,
 	isCurrencyNotSupportedError,
 	type PaymentProviderSplitAllocation,
 	loadPaymentProviderCredentials,
@@ -1105,6 +1106,12 @@ export const checkoutRoutes = {
 					creds,
 				);
 			} catch (err) {
+				if (isCheckoutRefusedError(err)) {
+					return new Response(JSON.stringify({ error: err.message, code: "checkout_refused" }), {
+						status: 409,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				if (!isCurrencyNotSupportedError(err)) throw err;
 				ctx.log.warn("Payment provider refused the cart's currency", {
 					providerId: provider.id,

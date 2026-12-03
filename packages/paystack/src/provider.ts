@@ -32,6 +32,7 @@ import type {
 	VerifyWebhookResult,
 } from "@dashcommerce/core/payment-provider";
 import {
+	CheckoutRefusedError,
 	CurrencyNotSupportedError,
 	SubscriptionActionRefusedError,
 } from "@dashcommerce/core/payment-provider";
@@ -687,7 +688,7 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	// payment that differs from the renewal (a coupon discounts the first
 	// payment only) can't be expressed. Refuse before anything is created.
 	if (input.renewalAmount !== undefined && input.renewalAmount !== input.amount) {
-		throw new Error(
+		throw new CheckoutRefusedError(
 			"Coupons can't be used on a Paystack subscription yet. Remove the code to subscribe.",
 		);
 	}
