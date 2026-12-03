@@ -676,17 +676,17 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	);
 	const line = recurring[0];
 	if (!line?.recurring || recurring.length > 1) {
-		throw new Error(
+		throw new CheckoutRefusedError(
 			"Paystack takes one subscription per order. Check out each subscription on its own.",
 		);
 	}
 	if ((input.subscriptionTrialPeriodDays ?? 0) > 0) {
-		throw new Error(
+		throw new CheckoutRefusedError(
 			"Paystack subscriptions can't start with a free trial. Remove the trial to sell this product with Paystack.",
 		);
 	}
 	if (input.allocations && input.allocations.length > 0) {
-		throw new Error("Paystack subscriptions can't be split between vendors.");
+		throw new CheckoutRefusedError("Paystack subscriptions can't be split between vendors.");
 	}
 	// Paystack charges the plan amount for the first payment too, so a first
 	// payment that differs from the renewal (a coupon discounts the first
@@ -700,7 +700,7 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	const paystack = paystackIntervalFor(interval, intervalCount);
 	if (!paystack) {
 		const every = intervalCount === 1 ? `every ${interval}` : `every ${intervalCount} ${interval}s`;
-		throw new Error(
+		throw new CheckoutRefusedError(
 			`Paystack can't bill ${every}. Choose daily, weekly, monthly, every 3 or 6 months, or yearly.`,
 		);
 	}
