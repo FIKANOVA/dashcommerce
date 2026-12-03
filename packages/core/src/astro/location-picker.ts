@@ -51,10 +51,20 @@ export interface LocationPicker {
 export function mountLocationPicker(
 	api: string,
 	el: LocationPickerElements,
-	options: { initialCountry?: string; onChange?: () => void } = {},
+	options: {
+		initialCountry?: string;
+		/** A saved region code to select once the regions load. */
+		initialRegion?: string;
+		/** A saved area to select once the areas load. */
+		initialArea?: string;
+		onChange?: () => void;
+	} = {},
 ): LocationPicker {
 	let regionChoices: RegionChoices = {};
 	let areaChoices: AreaChoices = {};
+	/** A returning shopper's saved choices, applied once their options exist. */
+	let pendingRegion = options.initialRegion ?? "";
+	let pendingArea = options.initialArea ?? "";
 
 	const country = () => el.country.value.trim().toUpperCase();
 	const regionAsked = () => !el.regionField.hidden;
@@ -117,8 +127,10 @@ export function mountLocationPicker(
 		const prompt = new Option("Choose your area", "", true, true);
 		prompt.disabled = true;
 		el.area.add(prompt);
-		for (const a of areas) el.area.add(new Option(a, a, false, a === previous));
+		const wanted = previous || pendingArea;
+		for (const a of areas) el.area.add(new Option(a, a, false, a === wanted));
 		el.area.add(new Option("Somewhere else", ELSEWHERE));
+		if (areas.includes(pendingArea)) pendingArea = "";
 	}
 
 	function showRegions() {
@@ -133,6 +145,10 @@ export function mountLocationPicker(
 		el.region.replaceChildren();
 		if (!choice) {
 			delete el.region.dataset.country;
+			// No named regions here: a saved region is free text.
+			if (pendingRegion && el.regionText && !el.regionText.value) {
+				el.regionText.value = pendingRegion;
+			}
 			showAreas();
 			return;
 		}
@@ -141,8 +157,11 @@ export function mountLocationPicker(
 		const prompt = new Option(`Choose your ${choice.label.toLowerCase()}`, "", true, true);
 		prompt.disabled = true;
 		el.region.add(prompt);
-		for (const r of choice.regions) el.region.add(new Option(r.name, r.code));
+		for (const r of choice.regions) {
+			el.region.add(new Option(r.name, r.code, false, r.code === pendingRegion));
+		}
 		el.region.add(new Option("Elsewhere", ELSEWHERE));
+		if (choice.regions.some((r) => r.code === pendingRegion)) pendingRegion = "";
 		showAreas();
 	}
 
