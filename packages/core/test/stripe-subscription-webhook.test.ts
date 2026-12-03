@@ -64,6 +64,30 @@ async function planShop() {
 					{ status: 200, headers: { "Content-Type": "application/json" } },
 				);
 			}
+			// The payments of an invoice (API 2025-03-31 and later): the first
+			// invoice was paid by pi_test_first; a trial's has none.
+			if (url.includes("/v1/invoice_payments") && init?.method === "GET") {
+				const invoice = new URL(url).searchParams.get("invoice");
+				const data =
+					invoice === "in_test_first"
+						? [
+								{
+									status: "paid",
+									payment: { type: "payment_intent", payment_intent: "pi_test_first" },
+								},
+							]
+						: [];
+				return new Response(JSON.stringify({ object: "list", data }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			if (url.includes("/v1/invoices/") && init?.method === "GET") {
+				return new Response(JSON.stringify({ id: "in_test_trial", payment_intent: null }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
 			throw new Error(`Unexpected request: ${init?.method} ${url}`);
 		},
 	);
@@ -241,6 +265,7 @@ function sessionCompleted(eventId: string, draftId: string, paymentStatus = "pai
 				currency: "kes",
 				customer: "cus_test_member",
 				subscription: "sub_test_plan",
+				invoice: paymentStatus === "paid" ? "in_test_first" : "in_test_trial",
 				metadata: { orderDraftId: draftId },
 				customer_details: { email: "member@example.com" },
 			},
@@ -381,31 +406,113 @@ describe("the thank-you page after a Stripe subscription checkout", () => {
 	});
 });
 
-describe("a Stripe subscription event that beats checkout.session.completed", () => {
-	it("gets its blank customer filled in by a later event", async () => {
-		// A free trial: nothing is paid, so the session creates no order and
-		// only links the Stripe customer id to the local customer.
+describe("a free-trial Stripe subscription checkout", () => {
+	it("creates an order for 0 and fills in the subscription's customer", async () => {
+		// Nothing is paid until the trial ends. The subscription event lands
+		// first, before the customer exists.
 		const { ctx, getCol, draftId } = await planShop();
 
 		await deliverAll(ctx, [
 			{ ...subscriptionCreated, data: { object: { ...subscriptionObject, status: "trialing" } } },
 			sessionCompleted("evt_session_completed", draftId, "no_payment_required"),
 		]);
-		const before = [...getCol("subscriptions").values()] as unknown as Subscription[];
-		expect(before[0]?.customerId).toBe("");
 
-		await deliverAll(ctx, [
-			{
-				id: "evt_subscription_updated",
-				type: "customer.subscription.updated",
-				data: { object: { ...subscriptionObject, status: "trialing" } },
-			},
-		]);
+		// The thank-you page confirms it (it used to say the payment failed).
+		expect((await pollByDraft(ctx, draftId)).status).toBe("ready");
+		const orders = ordersOf(getCol);
+		expect(orders).toHaveLength(1);
+		const order = orders[0];
+		expect(order?.total.amount).toBe(0);
+		expect(order?.paidTotal.amount).toBe(0);
+		expect(order?.discountTotal.amount).toBe(order?.subtotal.amount);
+		expect(order?.status).not.toBe("on_hold");
+		expect(order?.subscriptionIds).toHaveLength(1);
 
 		const customers = [...getCol("customers").keys()];
 		expect(customers).toHaveLength(1);
 		const subs = [...getCol("subscriptions").values()] as unknown as Subscription[];
 		expect(subs).toHaveLength(1);
 		expect(subs[0]?.customerId).toBe(customers[0]);
+	});
+});
+
+describe("refunding a Stripe subscription's first order", () => {
+	it("records the first invoice's PaymentIntent as the order's payment reference", async () => {
+		const { ctx, getCol, draftId } = await planShop();
+		await deliverAll(ctx, [
+			sessionCompleted("evt_session_completed", draftId),
+			subscriptionCreated,
+		]);
+
+		const order = ordersOf(getCol)[0];
+		// Still found by its subscription, refunded through the PaymentIntent
+		// (Stripe refuses a refund against the subscription id).
+		expect(order?.stripePaymentIntentId).toBe("sub_test_plan");
+		expect(order?.paymentReference).toBe("pi_test_first");
+	});
+});
+
+describe("Stripe subscription invoices", () => {
+	/** An invoice as API version 2025-03-31 and later sends it. */
+	const currentApiInvoice = {
+		id: "evt_invoice_paid_current_api",
+		type: "invoice.paid",
+		data: {
+			object: {
+				id: "in_test_current",
+				customer: "cus_test_member",
+				status: "paid",
+				amount_paid: 50000,
+				amount_due: 50000,
+				currency: "kes",
+				attempt_count: 1,
+				attempted: true,
+				billing_reason: "subscription_cycle",
+				// The invoice's own period isn't the subscription period.
+				period_start: 1_767_225_600,
+				period_end: 1_767_225_600,
+				parent: {
+					type: "subscription_details",
+					subscription_details: { subscription: "sub_test_plan" },
+				},
+				lines: {
+					data: [
+						{
+							period: { start: 1_767_225_600, end: 1_769_904_000 },
+							parent: {
+								type: "subscription_item_details",
+								subscription_item_details: { subscription: "sub_test_plan" },
+							},
+						},
+					],
+				},
+			},
+		},
+	};
+
+	it("records an invoice that names its subscription under parent", async () => {
+		const { ctx, getCol, draftId } = await planShop();
+		await deliverAll(ctx, [
+			sessionCompleted("evt_session_completed", draftId),
+			subscriptionCreated,
+			currentApiInvoice,
+		]);
+
+		const invoices = [...getCol("subscription_invoices").values()];
+		expect(invoices).toHaveLength(1);
+		const sub = [...getCol("subscriptions").values()][0] as unknown as Subscription;
+		// The period comes from the invoice's subscription line.
+		expect(sub.currentPeriodStart).toBe(new Date(1_767_225_600 * 1000).toISOString());
+		expect(sub.currentPeriodEnd).toBe(new Date(1_769_904_000 * 1000).toISOString());
+	});
+
+	it("still records an invoice in the older shape", async () => {
+		const { ctx, getCol, draftId } = await planShop();
+		await deliverAll(ctx, [
+			sessionCompleted("evt_session_completed", draftId),
+			subscriptionCreated,
+			firstInvoicePaid,
+		]);
+		expect([...getCol("subscription_invoices").values()]).toHaveLength(1);
 	});
 });
