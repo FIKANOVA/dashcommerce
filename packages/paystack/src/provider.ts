@@ -683,6 +683,14 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	if (input.allocations && input.allocations.length > 0) {
 		throw new Error("Paystack subscriptions can't be split between vendors.");
 	}
+	// Paystack charges the plan amount for the first payment too, so a first
+	// payment that differs from the renewal (a coupon discounts the first
+	// payment only) can't be expressed. Refuse before anything is created.
+	if (input.renewalAmount !== undefined && input.renewalAmount !== input.amount) {
+		throw new Error(
+			"Coupons can't be used on a Paystack subscription yet. Remove the code to subscribe.",
+		);
+	}
 	const { interval, intervalCount } = line.recurring;
 	const paystack = paystackIntervalFor(interval, intervalCount);
 	if (!paystack) {
@@ -1298,8 +1306,9 @@ export const paystackPaymentProvider: PaymentProvider = {
 
 		let data: PaystackInitializeData;
 		try {
-			// One plan per subscription, for the cart total, so each renewal
-			// charges what the customer paid at checkout.
+			// One plan per subscription, for the renewal amount (the items,
+			// their tax and shipping), which planFor has checked equals the
+			// first payment.
 			const planCode = plan
 				? (
 						await call<{ plan_code?: string }>(ctx, {
@@ -1307,7 +1316,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 							path: "/plan",
 							body: {
 								name: plan.name,
-								amount: input.amount,
+								amount: input.renewalAmount ?? input.amount,
 								interval: plan.interval,
 								currency,
 								description: `DashCommerce subscription, order draft ${input.orderDraftId}`,

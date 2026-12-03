@@ -1897,6 +1897,51 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 		expect(((await res.json()) as { error?: string }).error).toMatch(/free trial/);
 		expect(paystack.getRequests()).toBe(0);
 	});
+
+	it("refuses a coupon on a subscription before calling Paystack", async () => {
+		// Paystack charges the plan amount for the first payment too, so a
+		// coupon (which discounts the first payment only) can't be honoured.
+		const paystack = fakePaystack();
+		const { ctx, getCol } = makeContext(paystackSettings, paystack.fetch);
+		const now = new Date().toISOString();
+		getCol("coupons").set("coupon_matchday", {
+			code: "MATCHDAY10",
+			discountType: "percent_cart",
+			discountValue: 10,
+			status: "active",
+			excludeSaleItems: false,
+			usageCount: 0,
+			individualUse: false,
+			createdAt: now,
+			updatedAt: now,
+		});
+		const sessionId = "sess_sub_coupon";
+		await ctx.kv.set(`cart:${sessionId}`, membershipCart(sessionId));
+		const applyCtx = {
+			...ctx,
+			request: new Request("http://test/cart/coupon", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Cookie: `dashcommerce_sid=${sessionId}` },
+			}),
+			input: { code: "matchday10" },
+		} as unknown as import("emdash").RouteContext;
+		expect(((await sandbox.routes["cart/coupon"].handler(applyCtx, ctx)) as Response).status).toBe(
+			200,
+		);
+
+		let res: Response;
+		try {
+			res = await startCheckout(ctx, sessionId, { keepCart: true });
+		} catch (err) {
+			res = json({ error: err instanceof Error ? err.message : String(err) }, 500);
+		}
+		expect(res.status).not.toBe(200);
+		expect(((await res.json()) as { error?: string }).error).toBe(
+			"Coupons can't be used on a Paystack subscription yet. Remove the code to subscribe.",
+		);
+		expect(paystack.getRequests()).toBe(0);
+		expect(paystack.plans.size).toBe(0);
+	});
 });
 
 describe("@dashcommerce/paystack counter sales through core", () => {
