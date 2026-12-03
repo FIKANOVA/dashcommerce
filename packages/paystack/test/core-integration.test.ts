@@ -1904,7 +1904,8 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 			interval: "week",
 			intervalCount: 2,
 		});
-		expect(res.status).not.toBe(200);
+		// A 409 with the reason, which the checkout page shows the shopper.
+		expect(res.status).toBe(409);
 		expect(((await res.json()) as { error?: string }).error).toBe(
 			"Paystack can't bill every 2 weeks. Choose daily, weekly, monthly, every 3 or 6 months, or yearly.",
 		);
@@ -1917,7 +1918,7 @@ describe("@dashcommerce/paystack subscriptions through core", () => {
 			intervalCount: 1,
 			trialDays: 14,
 		});
-		expect(res.status).not.toBe(200);
+		expect(res.status).toBe(409);
 		expect(((await res.json()) as { error?: string }).error).toMatch(/free trial/);
 		expect(paystack.getRequests()).toBe(0);
 	});
