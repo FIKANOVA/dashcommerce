@@ -87,6 +87,8 @@ For provider authors, `PaymentProvider` can declare:
 
 Event-level dedup skips a repeated delivery even if the first one failed, so a duplicate side effect never runs. The exception is a failure to confirm the payment with the provider (`getPaymentStatus` throwing or not reporting paid). That failure happens before any side effect, so the provider's retry is processed.
 
+In `refund`, throw `RefundRefusedError` only when it's certain no refund was made: the provider answered refund create with a readable refusal (Paystack's minimum amount, a payment already refunded). Let anything unclear (a timeout, a 5xx, a rate limit, an unreadable answer) throw as a plain error: core then holds the order as unconfirmed (see "Refund outcomes"), which can't refund twice. Before creating a refund, return the one already made for `refundRequestId`, so a retry settles an unconfirmed refund. Core recognises `RefundRefusedError` by its `code`, so a package bundled with its own copy of core works.
+
 If the provider refuses the cart's currency (an account not enabled for it, say), throw `CurrencyNotSupportedError` from `initCheckout`. Core answers `create-session` with a 400 that tells the customer to choose another currency, instead of a 500.
 
 ## Seed merge CLI
@@ -258,7 +260,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Settings (all `settings:*` keys with per-key validation)
 - Dashboard widgets: Revenue, Low Stock, Recent Orders, Pending Reviews, Failed Renewals
 
-Stock comes back when an order is cancelled, and when it is refunded with "Restock items". Both read the inventory ledger, so stock already put back is never put back twice. "Restock items" without chosen lines (the admin's toggle) needs a refund of the whole remaining balance; a partial refund must send `lineItemRefunds` saying which items come back, or it is refused with 400.
+Stock comes back when an order is cancelled, and when it is refunded with "Restock items". Both read the inventory ledger, so stock already put back is never put back twice. "Restock items" without chosen lines (the admin's toggle) needs a refund of the whole remaining balance; a partial refund must send `lineItemRefunds` saying which items come back, or it is refused with 422 `REFUND_REFUSED`.
 
 Refunds and payment settings are for EmDash Admins only. EmDash already sends every DashCommerce admin route through its `plugins:manage` permission, which only Admins hold, so Editors and below get a 403 from EmDash before DashCommerce runs. DashCommerce checks the caller's role (`ctx.user.role`) again on the money routes, so they stay admin-only if other admin routes are later opened to Editors:
 
@@ -269,6 +271,20 @@ Refunds and payment settings are for EmDash Admins only. EmDash already sends ev
 - Vendor payout changes: `POST`/`PATCH /admin/vendors/item`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve` — 403 "Only an admin can manage vendor payouts." Listing vendors stays open.
 
 A call with no signed-in user is refused. The order detail and settings responses carry `canRefund` and `_canManagePayments`, so the admin shows non-admins a short note instead of the refund form and greys out the payment cards.
+
+### Refund outcomes
+
+`POST /admin/orders/refund` answers one of three ways:
+
+| Outcome | HTTP | Body | When |
+|---|---|---|---|
+| Recorded | 200 | `{ refund }` | The provider returned a refund: `succeeded`, `pending` or `failed` |
+| Refused | 422 | `{ error: { code: "REFUND_REFUSED", message } }` | Nothing was refunded: core's own checks stopped it (over the balance, wrong currency, no payment reference, a split the provider can't refund, provider not configured), or the provider clearly refused |
+| Unconfirmed | 409 | `{ error: { code: "REFUND_UNCONFIRMED", message, refundRequestId, amount, currency, reason?, restock? } }` | Anything else: a timeout, a provider 5xx, an unreadable answer, a failure after the provider answered |
+
+Bad input (no amount or currency, a malformed `refundRequestId`) stays 400, and an unknown order 404.
+
+After a 409, core holds the order (`refund-unconfirmed:<orderId>` in KV) until the same `refundRequestId` ends recorded or refused. While it's held, any other refund for that order, or the same id with another amount or currency, gets the same 409 and no provider call. The order detail returns the hold as `unconfirmedRefund` (or `null`), so the admin's refund card stays locked to it after a reload, in another tab, or for another admin, and offers "Check refund status", which resends the same request id. Each provider finds a refund it already made for that id rather than make another: Paystack by the tag in its merchant note, Stripe by `metadata.refundRequestId` (its Idempotency-Key lasts only 24 hours), Flutterwave by its tag and dispatch reservation.
 
 ### Live stock
 
