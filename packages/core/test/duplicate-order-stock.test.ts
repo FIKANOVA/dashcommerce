@@ -157,8 +157,12 @@ describe("stock on an on-hold duplicate order", () => {
 			currency: "KES",
 			restock: true,
 		});
-		expect(res.status).toBe(400);
-		expect(String(res.body.error)).toMatch(/restock/i);
+		// Refused before any provider call: nothing to settle, so no hold.
+		expect(res.status).toBe(422);
+		expect(res.body.error).toMatchObject({
+			code: "REFUND_REFUSED",
+			message: expect.stringMatching(/restock/i),
+		});
 		expect(getCol("refunds").size).toBe(0);
 		expect(await liveStock(ctx, "prod_mug")).toBe(3);
 	});

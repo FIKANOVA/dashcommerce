@@ -18,9 +18,11 @@ export type {
 export {
 	CheckoutRefusedError,
 	CurrencyNotSupportedError,
+	RefundRefusedError,
 	SubscriptionActionRefusedError,
 	isCheckoutRefusedError,
 	isCurrencyNotSupportedError,
+	isRefundRefusedError,
 	isSubscriptionActionRefusedError,
 } from "./errors";
 export { createMockPaymentProvider } from "./mock-provider";
