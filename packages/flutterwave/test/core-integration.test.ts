@@ -746,7 +746,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 			) as Promise<Response>;
 
 		const requestId = "lost-flutterwave-refund";
-		expect((await refund(requestId)).status).toBe(400);
+		expect((await refund(requestId)).status).toBe(409);
 		expect(flutterwave.refunds).toHaveLength(1);
 		expect(getCol("refunds").size).toBe(0);
 
@@ -755,10 +755,11 @@ describe("@dashcommerce/flutterwave through core", () => {
 			refund("different-refund"),
 			refund(requestId, 10_000),
 		]);
+		// All held on the first refund until Flutterwave confirms it.
 		for (const response of blocked) {
-			expect(response.status).toBe(400);
+			expect(response.status).toBe(409);
 			expect(await response.json()).toMatchObject({
-				error: expect.stringContaining("awaiting provider verification"),
+				error: { code: "REFUND_UNCONFIRMED", refundRequestId: requestId, amount: 50_000 },
 			});
 		}
 		expect(flutterwave.refunds).toHaveLength(1);
@@ -789,7 +790,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 			},
 		});
 		const nextRequest = "next-partial-refund";
-		expect((await refund(nextRequest)).status).toBe(400);
+		expect((await refund(nextRequest)).status).toBe(409);
 		expect(flutterwave.refunds).toHaveLength(2);
 		expect(getCol("refunds").size).toBe(1);
 		expect((await refund(nextRequest)).status).toBe(200);
