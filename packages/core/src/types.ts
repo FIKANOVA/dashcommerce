@@ -272,6 +272,8 @@ export interface Order {
 	taxLines: TaxLine[];
 	couponCodes: string[];
 	vendorSplits?: VendorSplit[];
+	/** Checkout sent split allocations to the payment provider. */
+	providerSplitRequested?: boolean;
 	/** Provider-reported settlement of a split payment, for reconciliation. */
 	providerSplits?: OrderProviderSplit;
 	/** Disputes (chargebacks) the payment provider reported on this order. */
@@ -642,6 +644,9 @@ export interface SubscriptionInvoice {
 	amount: Money;
 	status: "draft" | "open" | "paid" | "uncollectible" | "void";
 	paidAt?: IsoDateTime;
+	/** Billing period granted by this provider-managed invoice. */
+	periodStart?: IsoDateTime;
+	periodEnd?: IsoDateTime;
 	attemptCount: number;
 	/**
 	 * Disputes on this renewal charge. Renewals have no order, so a dispute

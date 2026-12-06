@@ -26,7 +26,7 @@ import {
 	recordPaidAttempt,
 	releaseLock,
 } from "../cart/lock";
-import { issueGrantsForOrder } from "../downloads/grant";
+import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
 import { decrementForOrderItem } from "../inventory/decrement";
 import { money, zero } from "../money";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
@@ -282,6 +282,7 @@ export interface CreateOrderInput {
 	soldBy?: string;
 	/** That staff member's name, or email when they have no name. */
 	soldByName?: string;
+	providerSplitRequested?: boolean;
 }
 
 /**
@@ -389,7 +390,7 @@ async function createClaimedOrder(
 	ctx: PluginContext,
 	input: CreateOrderInput,
 ): Promise<{ order: Order; duplicate: boolean }> {
-	const { paymentIntent: pi, cartSnapshot: cart, orderDraftId } = input;
+	const { paymentIntent: pi, cartSnapshot: cart, orderDraftId, providerSplitRequested } = input;
 
 	const reconcile = reconcilePaymentAmount(
 		cart.total.amount,
@@ -501,6 +502,7 @@ async function createClaimedOrder(
 		refundedTotal: zero(cart.currency),
 		taxLines: cart.taxLines,
 		couponCodes: cart.coupons.map((c) => c.code),
+		...(providerSplitRequested === undefined ? {} : { providerSplitRequested }),
 		stripePaymentIntentId: pi.id,
 		...(input.channel ? { channel: input.channel } : {}),
 		...(input.soldBy ? { soldBy: input.soldBy } : {}),
@@ -602,9 +604,10 @@ async function createClaimedOrder(
 	// Withhold grants when amount_received or currency does not match the
 	// cart, or the checkout was already paid — operator must review the
 	// on-hold order before releasing downloads.
+	let issued: IssuedGrant[] = [];
 	if (!hold) {
 		try {
-			const issued = await issueGrantsForOrder(ctx, order, items);
+			issued = await issueGrantsForOrder(ctx, order, items);
 			if (issued.length > 0) {
 				ctx.log.info("Issued download grants", {
 					orderId: order.id,
@@ -635,7 +638,15 @@ async function createClaimedOrder(
 	}
 
 	// (9) Receipt email (swallows its own errors). A walk-in has no address.
-	if (!walkIn) await sendOrderReceipt(ctx, order, items);
+	if (!walkIn) {
+		await sendOrderReceipt(
+			ctx,
+			order,
+			items,
+			undefined,
+			issued.map(({ grant, url }) => ({ name: grant.fileName, url })),
+		);
+	}
 
 	return { order, duplicate: false };
 }

@@ -135,31 +135,43 @@ export async function findSubscriptionForEvent(
 	return ref ? findProviderSubscriptionByRef(ctx, providerId, ref) : null;
 }
 
-/** Store what a subscription event says on the local row. */
+/**
+ * Store what a subscription event says on the local row. A cancelled
+ * subscription stays cancelled (only an admin resume reopens it), and the
+ * write retries when another update lands first.
+ */
 export async function applyProviderSubscriptionEvent(
 	ctx: PluginContext,
 	sub: Subscription,
 	event: ProviderSubscriptionEvent,
 ): Promise<Subscription> {
-	const updated: Subscription = {
-		...sub,
-		status: event.status,
-		...(event.currentPeriodStart ? { currentPeriodStart: event.currentPeriodStart } : {}),
-		...(event.currentPeriodEnd ? { currentPeriodEnd: event.currentPeriodEnd } : {}),
-		...(event.cancelAtPeriodEnd !== undefined
-			? { cancelAtPeriodEnd: event.cancelAtPeriodEnd }
-			: {}),
-		...(event.canceledAt ? { canceledAt: event.canceledAt } : {}),
-		...(event.providerSubscriptionRef
-			? { providerSubscriptionRef: event.providerSubscriptionRef }
-			: {}),
-		...(event.providerSubscriptionToken
-			? { providerSubscriptionToken: event.providerSubscriptionToken }
-			: {}),
-		updatedAt: new Date().toISOString(),
-	};
-	await providerSubsStore(ctx).put(sub.id, updated);
-	return updated;
+	let result = sub;
+	await updateProviderSubscription(ctx, sub.id, (current) => {
+		result = { ...current, id: sub.id };
+		if (current.status === "canceled") return;
+		const canceledAt =
+			event.canceledAt ?? (event.status === "canceled" ? new Date().toISOString() : undefined);
+		result = {
+			...current,
+			id: sub.id,
+			status: event.status,
+			...(event.currentPeriodStart ? { currentPeriodStart: event.currentPeriodStart } : {}),
+			...(event.currentPeriodEnd ? { currentPeriodEnd: event.currentPeriodEnd } : {}),
+			...(event.cancelAtPeriodEnd !== undefined
+				? { cancelAtPeriodEnd: event.cancelAtPeriodEnd }
+				: {}),
+			...(canceledAt ? { canceledAt } : {}),
+			...(event.providerSubscriptionRef
+				? { providerSubscriptionRef: event.providerSubscriptionRef }
+				: {}),
+			...(event.providerSubscriptionToken
+				? { providerSubscriptionToken: event.providerSubscriptionToken }
+				: {}),
+			updatedAt: new Date().toISOString(),
+		};
+		return result;
+	});
+	return result;
 }
 
 /** Subscription events that arrived before their subscription, by provider and id. */
@@ -372,13 +384,22 @@ export async function recordProviderSubscriptionInvoice(
 	const existing = existingResult.items[0];
 	const existingInvoice = existing?.data as SubscriptionInvoice | undefined;
 	const status = input.status ?? "paid";
-	// A paid invoice is final. Returning it avoids extending the period a
-	// second time if the same charge is delivered with a different event id.
 	if (existingInvoice?.status === "paid" && status === "paid") {
+		await applyProviderInvoicePeriod(ctx, existingInvoice);
 		return { ...existingInvoice, id: existing?.id ?? existingInvoice.id };
 	}
 	const id = existing?.id ?? randomId();
 	const now = new Date().toISOString();
+	const periodStart =
+		status === "paid" ? (input.periodStart ?? input.subscription.currentPeriodStart) : undefined;
+	const periodEnd = periodStart
+		? (input.periodEnd ??
+			addSubscriptionInterval(
+				periodStart,
+				input.subscription.interval,
+				input.subscription.intervalCount,
+			))
+		: undefined;
 
 	const invoice: SubscriptionInvoice = {
 		id,
@@ -388,29 +409,65 @@ export async function recordProviderSubscriptionInvoice(
 		subscriptionId: input.subscription.id,
 		amount: money(input.currency, input.amount),
 		status,
-		...(status === "paid" ? { paidAt: input.paidAt ?? now } : {}),
+		...(status === "paid" ? { paidAt: input.paidAt ?? now, periodStart, periodEnd } : {}),
 		attemptCount: input.attemptCount ?? 0,
-		createdAt: (existing?.data as SubscriptionInvoice | undefined)?.createdAt ?? now,
+		createdAt: existingInvoice?.createdAt ?? now,
 	};
+	// Freeze the period before updating the subscription so a replay can
+	// finish applying it without extending a second time.
 	await invoiceStore(ctx).put(id, invoice);
+	await applyProviderInvoicePeriod(ctx, invoice);
+	return invoice;
+}
 
-	if (status === "paid") {
-		const periodStart = input.periodStart ?? input.subscription.currentPeriodStart;
-		const periodEnd =
-			input.periodEnd ??
-			addSubscriptionInterval(
-				periodStart,
-				input.subscription.interval,
-				input.subscription.intervalCount,
-			);
-		await providerSubsStore(ctx).put(input.subscription.id, {
-			...input.subscription,
+export async function updateProviderSubscription(
+	ctx: PluginContext,
+	id: string,
+	change: (current: Subscription) => Subscription | undefined,
+): Promise<void> {
+	const store = providerSubsStore(ctx) as SubsStore & {
+		getVersioned?(id: string): Promise<{ value: Subscription; revision: string } | null>;
+		compareAndSet?(
+			id: string,
+			revision: string,
+			value: Subscription,
+		): Promise<{ applied: boolean }>;
+	};
+	if (!store.getVersioned || !store.compareAndSet) {
+		const current = await store.get(id);
+		if (!current) throw new Error(`Subscription ${id} is missing`);
+		const next = change(current);
+		if (next) await store.put(id, next);
+		return;
+	}
+	for (let attempt = 0; attempt < 3; attempt++) {
+		const snapshot = await store.getVersioned(id);
+		if (!snapshot) throw new Error(`Subscription ${id} is missing`);
+		const next = change(snapshot.value);
+		if (!next) return;
+		if ((await store.compareAndSet(id, snapshot.revision, next)).applied) return;
+	}
+	throw new Error(`Subscription ${id} changed during update`);
+}
+
+async function applyProviderInvoicePeriod(
+	ctx: PluginContext,
+	invoice: SubscriptionInvoice,
+): Promise<void> {
+	const { periodStart, periodEnd } = invoice;
+	if (invoice.status !== "paid" || !periodStart || !periodEnd) return;
+	await updateProviderSubscription(ctx, invoice.subscriptionId, (subscription) => {
+		if (
+			subscription.status === "canceled" ||
+			Date.parse(subscription.currentPeriodEnd) >= Date.parse(periodEnd)
+		)
+			return;
+		return {
+			...subscription,
 			status: "active",
 			currentPeriodStart: periodStart,
 			currentPeriodEnd: periodEnd,
-			updatedAt: now,
-		});
-	}
-
-	return invoice;
+			updatedAt: new Date().toISOString(),
+		};
+	});
 }

@@ -29,6 +29,10 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		indexes: ["orderId", "createdAt", "refundRequestId"],
 		uniqueIndexes: ["stripeRefundId"],
 	},
+	// One unresolved Flutterwave refund dispatch per order.
+	refund_dispatches: {
+		uniqueIndexes: ["orderId"],
+	},
 	customers: {
 		// stripeCustomerId: customer.subscription.* webhooks find the customer by it.
 		indexes: ["userId", "createdAt", "stripeCustomerId"],

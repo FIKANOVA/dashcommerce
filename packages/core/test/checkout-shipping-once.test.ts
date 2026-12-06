@@ -7,11 +7,15 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { RouteContext } from "emdash";
 import {
 	choosesShipping,
 	shippingTotalRow,
 	showsShippingOptions,
 } from "../src/astro/islands/CheckoutSidebarIsland";
+import sandbox from "../src/sandbox-entry";
+import type { CartState } from "../src/types";
+import { makeRouteContext, ticketCart } from "./helpers/route-harness";
 
 const kes = (amount: number) => ({ amount, currency: "KES" });
 const format = (m: { amount: number; currency: string }) =>
@@ -99,5 +103,49 @@ describe("the summary after a location change", () => {
 		const form = read("../src/astro/components/HostedCheckoutForm.astro");
 		expect(form.match(/markShippingPending\(\);/g)?.length).toBe(2);
 		expect(form).toContain("detail: { silent: true, shippingChosen: true },");
+	});
+});
+
+describe("through the cart routes", () => {
+	it("names the option the hosted form picked, from the cart the summary reads", async () => {
+		const { ctx, getCol } = makeRouteContext({});
+		const now = new Date().toISOString();
+		getCol("shipping_zones").set("zone_ke", {
+			name: "Kenya",
+			locations: [{ country: "KE" }],
+			order: 0,
+			createdAt: now,
+			updatedAt: now,
+		});
+		getCol("shipping_methods").set("standard", {
+			zoneId: "zone_ke",
+			title: "Standard delivery",
+			order: 0,
+			enabled: true,
+			config: { type: "flat_rate", amount: kes(30000) },
+			createdAt: now,
+			updatedAt: now,
+		});
+		const sessionId = "sess_shipping_once";
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+
+		// The hosted form's shipping step posts the choice; the summary then
+		// refetches the cart and must name it without listing the options.
+		const routeCtx = {
+			...ctx,
+			request: new Request("http://test/cart/shipping-method", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Cookie: `dashcommerce_sid=${sessionId}` },
+			}),
+			input: { methodId: "standard" },
+		} as unknown as RouteContext;
+		const res = (await sandbox.routes["cart/shipping-method"].handler(routeCtx, ctx)) as Response;
+		expect(res.status).toBe(200);
+		const { cart } = (await res.json()) as { cart: CartState };
+
+		expect(shippingTotalRow(false, cart.shippingMethod, cart.shippingTotal, format)).toEqual({
+			label: "Shipping · Standard delivery",
+			value: "KES 300.00",
+		});
 	});
 });

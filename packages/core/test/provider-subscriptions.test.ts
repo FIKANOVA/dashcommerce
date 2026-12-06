@@ -101,6 +101,37 @@ function setup(current: { paymentReference: string; subscription: ProviderSubscr
 	return harness;
 }
 
+function failNextPut(
+	ctx: PluginContext,
+	collectionName: "orders" | "subscriptions" | "subscription_invoices",
+	matches: (row: Record<string, unknown>) => boolean = () => true,
+) {
+	let fail = true;
+	ctx.storage = new Proxy(ctx.storage, {
+		get(target, key) {
+			const collection = Reflect.get(target, key);
+			if (key !== collectionName) return collection;
+			const check = (row: Record<string, unknown>) => {
+				if (fail && matches(row)) {
+					fail = false;
+					throw new Error(`Simulated ${collectionName} write failure`);
+				}
+			};
+			return {
+				...collection,
+				async put(id: string, row: Record<string, unknown>) {
+					check(row);
+					return collection.put(id, row);
+				},
+				async compareAndSet(id: string, revision: string, row: Record<string, unknown>) {
+					check(row);
+					return collection.compareAndSet(id, revision, row);
+				},
+			};
+		},
+	});
+}
+
 describe("addSubscriptionInterval", () => {
 	it("clamps a month-end start to the last day of the next month", () => {
 		expect(addSubscriptionInterval("2026-01-31T00:00:00.000Z", "month", 1)).toBe(
@@ -119,6 +150,137 @@ describe("addSubscriptionInterval", () => {
 });
 
 describe("provider-managed subscriptions", () => {
+	it.each(["subscriptions", "orders"] as const)(
+		"recovers the first charge when the %s write fails",
+		async (collection) => {
+			const current = {
+				paymentReference: "pay_first",
+				subscription: { providerSubscriptionId: "plan_recover", status: "active" as const },
+			};
+			const { ctx, getCol } = setup(current);
+			failNextPut(
+				ctx,
+				collection,
+				(row) => collection === "subscriptions" || Boolean(row.subscriptionIds),
+			);
+			const body = JSON.stringify({
+				id: "evt_first",
+				orderDraftId: DRAFT_ID,
+				paymentReference: current.paymentReference,
+			});
+
+			expect((await deliver(ctx, body)).status).toBe(500);
+			expect(getCol("orders").size).toBe(1);
+			const retry = await deliver(ctx, body);
+			expect(retry.status).toBe(200);
+			const [order] = getCol("orders").values();
+			const [sub] = getCol("subscriptions").values();
+			expect(order?.subscriptionIds).toEqual([sub?.id]);
+			expect(getCol("orders").size).toBe(1);
+			expect(getCol("subscriptions").size).toBe(1);
+			expect(getCol("subscription_invoices").size).toBe(0);
+		},
+	);
+
+	it.each(["subscription_invoices", "subscriptions"] as const)(
+		"retries a paid renewal when the %s write fails",
+		async (collection) => {
+			const current = {
+				paymentReference: "pay_initial",
+				subscription: {
+					providerSubscriptionId: "plan_renewal",
+					status: "active" as const,
+					currentPeriodStart: "2026-01-01T00:00:00.000Z",
+					currentPeriodEnd: "2026-02-01T00:00:00.000Z",
+				},
+			};
+			const { ctx, getCol } = setup(current);
+			expect(
+				(
+					await deliver(
+						ctx,
+						JSON.stringify({
+							id: "evt_initial",
+							orderDraftId: DRAFT_ID,
+							paymentReference: current.paymentReference,
+						}),
+					)
+				).status,
+			).toBe(200);
+
+			failNextPut(ctx, collection);
+			current.paymentReference = "pay_renewal";
+			const renewal = {
+				id: "evt_renewal",
+				orderDraftId: "",
+				paymentReference: current.paymentReference,
+			};
+			expect((await deliver(ctx, JSON.stringify(renewal))).status).toBe(500);
+			const retry = await deliver(ctx, JSON.stringify(renewal));
+			expect(retry.status).toBe(200);
+			expect(await retry.json()).toMatchObject({ renewal: true });
+			expect(
+				(await deliver(ctx, JSON.stringify({ ...renewal, id: "evt_renewal_reissued" }))).status,
+			).toBe(200);
+
+			const [sub] = getCol("subscriptions").values();
+			expect(sub?.currentPeriodEnd).toBe("2026-03-01T00:00:00.000Z");
+			expect(getCol("orders").size).toBe(1);
+			expect(getCol("subscription_invoices").size).toBe(1);
+		},
+	);
+
+	it("preserves a cancellation committed while a paid renewal is updating the subscription", async () => {
+		const { ctx, getCol } = makeRouteContext({});
+		const subscription = await upsertProviderSubscription(ctx, {
+			providerId: "acme",
+			providerSubscriptionId: "plan-race",
+			customerId: "customer-1",
+			productId: "product-1",
+			status: "active",
+			currency: "KES",
+			unitAmount: 150_000,
+			quantity: 1,
+			interval: "month",
+			intervalCount: 1,
+			currentPeriodStart: "2026-01-01T00:00:00.000Z",
+		});
+		const canceledAt = "2026-02-01T00:00:00.000Z";
+		let cancelBeforeWrite = true;
+		ctx.storage = new Proxy(ctx.storage, {
+			get(target, name, receiver) {
+				const collection = Reflect.get(target, name, receiver);
+				if (name !== "subscriptions") return collection;
+				return {
+					...collection,
+					async compareAndSet(id: string, revision: string, next: Subscription) {
+						if (cancelBeforeWrite) {
+							cancelBeforeWrite = false;
+							await collection.put(id, { ...subscription, status: "canceled", canceledAt });
+						}
+						return collection.compareAndSet(id, revision, next);
+					},
+				};
+			},
+		});
+
+		const invoice = await recordProviderSubscriptionInvoice(ctx, {
+			subscription,
+			providerId: "acme",
+			providerInvoiceId: "renewal-race",
+			amount: 150_000,
+			currency: "KES",
+			periodStart: subscription.currentPeriodEnd,
+		});
+		expect(invoice.status).toBe("paid");
+		expect(getCol("subscription_invoices").size).toBe(1);
+		expect(getCol("subscriptions").get(subscription.id)).toMatchObject({
+			status: "canceled",
+			canceledAt,
+			currentPeriodEnd: subscription.currentPeriodEnd,
+		});
+	});
+
 	it("creates an order and a local subscription from the first charge", async () => {
 		const current = {
 			paymentReference: "pay_sub_1",

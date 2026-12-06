@@ -57,17 +57,19 @@ function readJson<T>(v: unknown): T | undefined {
 /**
  * The subscription settings, accepting snake_case keys (`interval_count`,
  * `trial_days`, `stripe_price_id`) as well as camelCase. The demo catalogue
- * and hand-written JSON use snake_case, while checkout reads camelCase; a
- * dropped count made Paystack refuse the plan ("every undefined months").
+ * and hand-written JSON use snake_case, while checkout reads camelCase, so a
+ * snake_case count or trial was silently dropped.
  */
 function readSubscriptionConfig(v: unknown): ProductFields["subscriptionConfig"] | undefined {
 	const raw = readJson<Record<string, unknown>>(v);
 	if (!raw || typeof raw !== "object") return undefined;
 	const pick = (camel: string, snake: string): unknown => raw[camel] ?? raw[snake];
-	const config: Record<string, unknown> = { ...raw };
-	delete config.interval_count;
-	delete config.trial_days;
-	delete config.stripe_price_id;
+	const {
+		interval_count: _intervalCount,
+		trial_days: _trialDays,
+		stripe_price_id: _stripePriceId,
+		...config
+	} = raw;
 	const intervalCount = pick("intervalCount", "interval_count");
 	if (intervalCount !== undefined) config.intervalCount = Number(intervalCount);
 	const trialDays = pick("trialDays", "trial_days");
