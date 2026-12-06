@@ -65,17 +65,6 @@ function billingPeriod(sub: StripeSubscription): { start?: number; end?: number 
 	};
 }
 
-/**
- * Stripe keeps a subscription "active" while its collection is paused, so
- * a set `pause_collection` is what tells us it is paused.
- */
-function localStatus(sub: StripeSubscription): SubscriptionStatus {
-	if (sub.pause_collection && (sub.status === "active" || sub.status === "trialing")) {
-		return "paused";
-	}
-	return sub.status as SubscriptionStatus;
-}
-
 export async function findSubscription(
 	ctx: PluginContext,
 	stripeSubscriptionId: string,
@@ -103,6 +92,17 @@ async function resolveCustomerId(
 	});
 	const row = res.items[0];
 	return row ? row.id : null;
+}
+
+/**
+ * Stripe keeps a subscription "active" while its collection is paused, so
+ * a set `pause_collection` is what tells us it is paused.
+ */
+function localStatus(sub: StripeSubscription): SubscriptionStatus {
+	if (sub.pause_collection && (sub.status === "active" || sub.status === "trialing")) {
+		return "paused";
+	}
+	return sub.status as SubscriptionStatus;
 }
 
 export async function upsertFromStripe(

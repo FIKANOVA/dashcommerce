@@ -15,11 +15,17 @@ import { taxRows } from "../astro/tax-rows";
 import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 
+interface ReceiptDownload {
+	name: string;
+	url: string;
+}
+
 export interface ComposeReceiptInput {
 	order: Order;
 	items: OrderItem[];
 	siteName: string;
 	viewOrderUrl?: string;
+	downloads?: readonly ReceiptDownload[];
 }
 
 export interface ComposedEmail {
@@ -39,7 +45,7 @@ function pickupRows(order: Order): Array<{ label: string; value: string }> | nul
 }
 
 export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
-	const { order, items, siteName, viewOrderUrl } = input;
+	const { order, items, siteName, viewOrderUrl, downloads = [] } = input;
 
 	const subject = `Your order ${order.orderNumber} from ${siteName}`;
 	const pickup = pickupRows(order);
@@ -53,9 +59,7 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 		`Thanks for your order. Payment received — ${nextStep}`,
 		"",
 		`Order: ${order.orderNumber}`,
-		...items.map(
-			(it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`,
-		),
+		...items.map((it) => `  ${it.quantity} × ${it.name} — ${formatMoney(it.total)}`),
 		"",
 		...(pickup
 			? [
@@ -78,6 +82,9 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 	textLines.push(`Total: ${formatMoney(order.total)}`);
 	if (viewOrderUrl) {
 		textLines.push("", `View your order: ${viewOrderUrl}`);
+	}
+	if (downloads.length) {
+		textLines.push("", "Downloads", ...downloads.map(({ name, url }) => `${name}: ${url}`));
 	}
 	textLines.push("", `— ${siteName}`);
 
@@ -130,6 +137,15 @@ export function composeOrderReceipt(input: ComposeReceiptInput): ComposedEmail {
 		? `<p style="margin-top:20px;"><a class="btn" href="${escapeHtml(viewOrderUrl)}">View order</a></p>`
 		: "";
 
+	const downloadLinks = downloads.length
+		? `<h2>Downloads</h2><ul>${downloads
+				.map(
+					({ name, url }) =>
+						`<li><a href="${escapeHtml(url)}" rel="noreferrer">${escapeHtml(name)}</a></li>`,
+				)
+				.join("")}</ul>`
+		: "";
+
 	const body = `
 	<h1>Order ${escapeHtml(order.orderNumber)} confirmed</h1>
 	<p>${escapeHtml(greetAddress(order.billingAddress))}</p>
@@ -141,6 +157,7 @@ ${pickupHtml}
 	<h2>Summary</h2>
 	<table class="totals" role="presentation">${totalRows.join("")}</table>
 ${button}
+${downloadLinks}
 	<p class="muted" style="margin-top:24px;">Questions? Just reply to this email.</p>`;
 
 	return {
@@ -159,6 +176,7 @@ export async function sendOrderReceipt(
 	order: Order,
 	items: OrderItem[],
 	viewOrderUrl?: string,
+	downloads?: readonly ReceiptDownload[],
 ): Promise<void> {
 	if (!ctx.email) {
 		ctx.log.debug("No email provider — skipping order receipt", {
@@ -172,6 +190,7 @@ export async function sendOrderReceipt(
 			items,
 			siteName: ctx.site.name,
 			...(viewOrderUrl ? { viewOrderUrl } : {}),
+			downloads,
 		});
 		await ctx.email.send({ to: order.customerEmail, subject, text, html });
 	} catch (err) {

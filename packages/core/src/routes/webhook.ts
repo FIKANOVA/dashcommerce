@@ -44,6 +44,7 @@ import {
 	type NormalizedPaymentEvent,
 	type PaymentProvider,
 	type PaymentProviderAddress,
+	type ProviderSubscriptionInfo,
 	loadPaymentProviderCredentials,
 	requirePaymentProvider,
 	resolveWebhookProvider,
@@ -121,9 +122,8 @@ function vendorsStore(ctx: PluginContext): VendorsStore {
  * worse than a rare dropped event that the merchant can replay
  * manually from the Stripe dashboard.
  *
- * The one exception is {@link ConfirmationFailure}: the handler could not
- * confirm the payment with the provider, before any side effect, so the row
- * is released and the provider's retry is processed.
+ * Release the record on {@link ConfirmationFailure} or {@link RetryableWebhookError}
+ * when verification failed or the handler can resume a partially applied operation.
  *
  * Returns the new row id, or `null` for a duplicate delivery.
  */
@@ -163,6 +163,8 @@ class ConfirmationFailure extends Error {
 	}
 }
 
+class RetryableWebhookError extends Error {}
+
 function assertDraftProvider(snapshot: CheckoutDraftSnapshot, providerId: string): void {
 	if (snapshot.providerId && snapshot.providerId !== providerId) {
 		throw new ConfirmationFailure("Payment provider does not match the checkout draft");
@@ -194,13 +196,17 @@ async function releaseCheckoutLock(
 	await deleteLock(ctx, orderDraftId);
 }
 
-/** Let the provider's retry through after a {@link ConfirmationFailure}. */
+/** Let the provider's retry through after a {@link ConfirmationFailure} or {@link RetryableWebhookError}. */
 async function releaseEventRecord(
 	ctx: PluginContext,
 	rowId: string | null,
 	err: unknown,
 ): Promise<void> {
-	if (!rowId || !(err instanceof ConfirmationFailure)) return;
+	if (
+		!rowId ||
+		(!(err instanceof ConfirmationFailure) && !(err instanceof RetryableWebhookError))
+	)
+		return;
 	try {
 		await stripeEventsStore(ctx).delete(rowId);
 	} catch (deleteErr) {
@@ -825,7 +831,7 @@ async function handleCheckoutSessionCompleted(
 	try {
 		pi = await retrievePaymentIntent(ctx, session.payment_intent, client);
 	} catch (err) {
-		throw new ConfirmationFailure(
+		throw new RetryableWebhookError(
 			`Could not retrieve PaymentIntent: ${err instanceof Error ? err.message : String(err)}`,
 		);
 	}
@@ -1025,24 +1031,100 @@ async function recordProviderSplitSettlement(
 	});
 }
 
+async function linkProviderOrderSubscription(
+	ctx: PluginContext,
+	order: Order,
+	subscription: ProviderSubscriptionInfo | undefined,
+): Promise<void> {
+	const providerId = order.providerId;
+	if (!providerId || order.subscriptionIds?.length) return;
+	try {
+		const item = (await loadOrderItems(ctx, order.id)).find((row) => row.subscriptionConfig);
+		const config = item?.subscriptionConfig;
+		if (!item || !config) {
+			if (subscription) {
+				ctx.log.warn("Subscription charge created an order with no subscription item", {
+					orderId: order.id,
+					providerId,
+					providerSubscriptionId: subscription.providerSubscriptionId,
+				});
+			}
+			return;
+		}
+		if (!subscription) throw new Error("Provider did not identify the subscription for this charge");
+
+		const periodStart =
+			subscription.currentPeriodStart ?? order.paidAt ?? new Date().toISOString();
+		const periodEnd =
+			subscription.currentPeriodEnd ??
+			addSubscriptionInterval(periodStart, config.interval, config.intervalCount);
+		const local =
+			(await findProviderSubscription(ctx, providerId, subscription.providerSubscriptionId)) ??
+			(await upsertProviderSubscription(ctx, {
+				providerId,
+				providerSubscriptionId: subscription.providerSubscriptionId,
+				customerId: order.customerId,
+				productId: item.productId,
+				...(item.variantId ? { variantId: item.variantId } : {}),
+				status: subscription.status ?? "active",
+				currency: order.currency,
+				unitAmount: item.unitPrice.amount,
+				quantity: item.quantity,
+				// The provider's plan amount; the first payment equals it.
+				renewalAmount: subscription.amount ?? order.total.amount,
+				interval: config.interval,
+				intervalCount: config.intervalCount,
+				currentPeriodStart: periodStart,
+				currentPeriodEnd: periodEnd,
+				...(subscription.trialEndsAt ? { trialEndsAt: subscription.trialEndsAt } : {}),
+				cancelAtPeriodEnd: subscription.cancelAtPeriodEnd ?? false,
+				...(subscription.canceledAt ? { canceledAt: subscription.canceledAt } : {}),
+			}));
+		// Subscription events that came before this first payment.
+		await applyPendingProviderSubscriptionEvents(ctx, local);
+		const store = ordersStore(ctx);
+		const latest = await store.get(order.id);
+		if (!latest) throw new Error(`Order ${order.id} is missing`);
+		if (latest.subscriptionIds?.includes(local.id)) return;
+		await store.put(order.id, {
+			...latest,
+			subscriptionIds: [...(latest.subscriptionIds ?? []), local.id],
+			updatedAt: new Date().toISOString(),
+		});
+	} catch (err) {
+		throw new RetryableWebhookError(`Could not link provider subscription to order ${order.id}`, {
+			cause: err,
+		});
+	}
+}
+
+function duplicateChargeResponse(): Response {
+	return Response.json({ received: true, duplicate: true });
+}
+
 export async function handleNormalizedChargeSucceeded(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
 ): Promise<Response> {
-	const existing = await findOrderByPaymentIntent(ctx, event.paymentReference);
-	if (existing) {
-		return new Response(JSON.stringify({ received: true, duplicate: true }), {
-			status: 200,
-			headers: { "Content-Type": "application/json" },
-		});
+	let existing = await findOrderByPaymentIntent(ctx, event.paymentReference);
+	if (
+		existing &&
+		(existing.providerId !== event.providerId ||
+			existing.subscriptionIds?.length ||
+			!(await loadOrderItems(ctx, existing.id)).some((item) => item.subscriptionConfig))
+	) {
+		return duplicateChargeResponse();
 	}
 
 	const provider = requirePaymentProvider(event.providerId);
-	let checkoutReference = event.checkoutReference;
 	let amount = event.amount;
 	let currency = event.currency;
 	let paymentReference = event.paymentReference;
 	let subscription = event.subscription;
+	let checkoutReference = event.checkoutReference;
+	let verifiedPayment:
+		| Awaited<ReturnType<NonNullable<PaymentProvider["getPaymentStatus"]>>>
+		| undefined;
 
 	if (provider.getPaymentStatus) {
 		const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
@@ -1051,9 +1133,10 @@ export async function handleNormalizedChargeSucceeded(
 			try {
 				live = await provider.getPaymentStatus(ctx, event.paymentReference, creds);
 			} catch (err) {
-				throw new ConfirmationFailure(
-					`Provider status check failed: ${err instanceof Error ? err.message : String(err)}`,
-				);
+				const message = `Provider status check failed: ${err instanceof Error ? err.message : String(err)}`;
+				throw event.orderDraftId
+					? new ConfirmationFailure(message)
+					: new RetryableWebhookError(message);
 			}
 			if (live.status !== "succeeded") {
 				ctx.log.error("Provider retrieve did not confirm a succeeded payment", {
@@ -1062,7 +1145,9 @@ export async function handleNormalizedChargeSucceeded(
 					status: live.status,
 					reason: live.reason,
 				});
-				throw new ConfirmationFailure("Payment not succeeded at provider");
+				throw event.orderDraftId
+					? new ConfirmationFailure("Payment not succeeded at provider")
+					: new RetryableWebhookError("Payment not succeeded at provider");
 			}
 			if (
 				live.checkoutReference &&
@@ -1078,45 +1163,78 @@ export async function handleNormalizedChargeSucceeded(
 			if (live.currency) currency = live.currency;
 			if (live.paymentReference) paymentReference = live.paymentReference;
 			subscription = live.subscription ?? subscription;
+			verifiedPayment = live;
 		}
+	}
+
+	if (!existing && paymentReference !== event.paymentReference) {
+		existing = await findOrderByPaymentIntent(ctx, paymentReference);
+	}
+	if (existing) {
+		if (existing.providerId === provider.id) {
+			await linkProviderOrderSubscription(ctx, existing, subscription);
+		}
+		return duplicateChargeResponse();
 	}
 	// A renewal has no checkout draft and must not create a second order.
 	// Record it as a subscription invoice and extend the local period.
 	if (subscription) {
-		const existingSub = await findProviderSubscription(
-			ctx,
-			provider.id,
-			subscription.providerSubscriptionId,
-		);
-		if (existingSub) {
-			// The provider may still report the subscription's old period on a
-			// renewal charge. Extend from the local period, which is the last
-			// period we recorded.
-			const periodStart = existingSub.currentPeriodEnd;
-			const periodEnd = addSubscriptionInterval(
-				periodStart,
-				existingSub.interval,
-				existingSub.intervalCount,
+		try {
+			const existingSub = await findProviderSubscription(
+				ctx,
+				provider.id,
+				subscription.providerSubscriptionId,
 			);
-			const invoice = await recordProviderSubscriptionInvoice(ctx, {
-				subscription: existingSub,
-				providerId: provider.id,
-				providerInvoiceId: paymentReference,
-				amount,
-				currency: currency.toUpperCase() as CurrencyCode,
-				status: "paid",
-				periodStart,
-				periodEnd,
+			if (existingSub) {
+				// Flutterwave creates its recurring plan from the recurring line total.
+				// Require the verified charge to match that plan and the saved line.
+				if (
+					provider.id === "flutterwave" &&
+					(verifiedPayment?.paymentReference !== event.paymentReference ||
+						verifiedPayment?.subscription?.providerSubscriptionId !==
+							existingSub.providerSubscriptionId ||
+						(event.subscription !== undefined &&
+							event.subscription.providerSubscriptionId !== existingSub.providerSubscriptionId) ||
+						verifiedPayment?.amount !== existingSub.unitAmount.amount * existingSub.quantity ||
+						verifiedPayment.currency?.toUpperCase() !== existingSub.currency.toUpperCase())
+				) {
+					throw new Error(
+						"Flutterwave renewal did not match the original payment plan, amount and currency",
+					);
+				}
+				// The provider may still report the subscription's old period on a
+				// renewal charge. Extend from the local period, which is the last
+				// period we recorded.
+				const periodStart = existingSub.currentPeriodEnd;
+				const periodEnd = addSubscriptionInterval(
+					periodStart,
+					existingSub.interval,
+					existingSub.intervalCount,
+				);
+				const invoice = await recordProviderSubscriptionInvoice(ctx, {
+					subscription: existingSub,
+					providerId: provider.id,
+					providerInvoiceId: paymentReference,
+					amount,
+					currency: currency.toUpperCase() as CurrencyCode,
+					status: "paid",
+					periodStart,
+					periodEnd,
+				});
+				return new Response(
+					JSON.stringify({
+						received: true,
+						subscriptionId: existingSub.id,
+						invoiceId: invoice.id,
+						renewal: true,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+		} catch (err) {
+			throw new RetryableWebhookError(`Could not record renewal ${paymentReference}`, {
+				cause: err,
 			});
-			return new Response(
-				JSON.stringify({
-					received: true,
-					subscriptionId: existingSub.id,
-					invoiceId: invoice.id,
-					renewal: true,
-				}),
-				{ status: 200, headers: { "Content-Type": "application/json" } },
-			);
 		}
 	}
 
@@ -1152,9 +1270,10 @@ export async function handleNormalizedChargeSucceeded(
 	const shippingAddr = event.shippingAddress ? toCartAddress(event.shippingAddress) : null;
 	const cart: CartState = {
 		...snapshot.cart,
-		// A counter sale's customer was set at the counter; the provider
-		// may only have the seller's email (see routes/counter.ts).
-		...(event.customer.email && snapshot.channel !== "in_person"
+		// Keep an email the cart already has. A counter sale's customer was set
+		// at the counter; the provider may only have the seller's email (see
+		// routes/counter.ts).
+		...(!snapshot.cart.customerEmail && event.customer.email && snapshot.channel !== "in_person"
 			? { customerEmail: event.customer.email }
 			: {}),
 		...(shippingAddr ? { shippingAddress: shippingAddr } : {}),
@@ -1198,6 +1317,10 @@ export async function handleNormalizedChargeSucceeded(
 		...(snapshot.channel ? { channel: snapshot.channel } : {}),
 		...(snapshot.soldBy ? { soldBy: snapshot.soldBy } : {}),
 		...(snapshot.soldByName ? { soldByName: snapshot.soldByName } : {}),
+			providerSplitRequested:
+				snapshot.providerSplitRequested ??
+				(provider.capabilities?.splits === true &&
+					snapshot.cart.items.some((item) => item.vendorId)),
 		});
 	} catch (err) {
 		// The counter page's status check (or another delivery) is creating
@@ -1234,62 +1357,8 @@ export async function handleNormalizedChargeSucceeded(
 		}
 	}
 
-	// The first subscription payment also creates the local subscription.
-	// A failure here must not fail the order: the payment is captured.
-	if (subscription) {
-		try {
-			const items = await loadOrderItems(ctx, order.id);
-			const item = items.find((row) => row.subscriptionConfig);
-			const config = item?.subscriptionConfig;
-			if (!item || !config) {
-				ctx.log.warn("Subscription charge created an order with no subscription item", {
-					orderId: order.id,
-					providerId: provider.id,
-					providerSubscriptionId: subscription.providerSubscriptionId,
-				});
-			} else {
-				const periodStart =
-					subscription.currentPeriodStart ?? order.paidAt ?? new Date().toISOString();
-				const periodEnd =
-					subscription.currentPeriodEnd ??
-					addSubscriptionInterval(periodStart, config.interval, config.intervalCount);
-				const local = await upsertProviderSubscription(ctx, {
-					providerId: provider.id,
-					providerSubscriptionId: subscription.providerSubscriptionId,
-					customerId: order.customerId,
-					productId: item.productId,
-					...(item.variantId ? { variantId: item.variantId } : {}),
-					status: subscription.status ?? "active",
-					currency: order.currency,
-					unitAmount: item.unitPrice.amount,
-					quantity: item.quantity,
-					// The provider's plan amount; the first payment equals it.
-					renewalAmount: subscription.amount ?? order.total.amount,
-					interval: config.interval,
-					intervalCount: config.intervalCount,
-					currentPeriodStart: periodStart,
-					currentPeriodEnd: periodEnd,
-					...(subscription.trialEndsAt ? { trialEndsAt: subscription.trialEndsAt } : {}),
-					cancelAtPeriodEnd: subscription.cancelAtPeriodEnd ?? false,
-					...(subscription.canceledAt ? { canceledAt: subscription.canceledAt } : {}),
-				});
-				// Subscription events that came before this first payment.
-				await applyPendingProviderSubscriptionEvents(ctx, local);
-				const subscriptionIds = [...new Set([...(order.subscriptionIds ?? []), local.id])];
-				await ordersStore(ctx).put(order.id, {
-					...order,
-					subscriptionIds,
-					updatedAt: new Date().toISOString(),
-				});
-			}
-		} catch (err) {
-			ctx.log.error("Could not record the provider subscription", {
-				orderId: order.id,
-				providerId: provider.id,
-				providerSubscriptionId: subscription.providerSubscriptionId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
+	if (subscription || cart.items.some((item) => item.subscriptionConfig)) {
+		await linkProviderOrderSubscription(ctx, order, subscription);
 	}
 
 	return new Response(
@@ -1436,11 +1505,11 @@ export const webhookRoutes = {
 			let dedupRowId: string | null = null;
 			if (providerEventId) {
 				dedupRowId = await recordStripeEvent(
-					ctx,
-					providerEventId,
-					eventTypeForDedup,
-					provider.id,
-				);
+				ctx,
+				providerEventId,
+				eventTypeForDedup,
+				provider.id,
+			);
 				if (!dedupRowId) {
 					return new Response(JSON.stringify({ received: true, duplicate: true }), {
 						status: 200,
@@ -1474,7 +1543,13 @@ export const webhookRoutes = {
 								{ status: 200, headers: { "Content-Type": "application/json" } },
 							);
 						}
-						await applyProviderSubscriptionEvent(ctx, sub, normalized);
+						try {
+							await applyProviderSubscriptionEvent(ctx, sub, normalized);
+						} catch (err) {
+							throw new RetryableWebhookError(`Could not update subscription ${sub.id}`, {
+								cause: err,
+							});
+						}
 						return new Response(JSON.stringify({ received: true, subscriptionId: sub.id }), {
 							status: 200,
 							headers: { "Content-Type": "application/json" },
@@ -1511,6 +1586,9 @@ export const webhookRoutes = {
 					ctx.log.error("Webhook handler error", {
 						providerId: provider.id,
 						error: err instanceof Error ? err.message : String(err),
+						...(err instanceof RetryableWebhookError && err.cause instanceof Error
+							? { cause: err.cause.message }
+							: {}),
 					});
 					return new Response(
 						JSON.stringify({

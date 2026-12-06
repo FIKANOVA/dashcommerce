@@ -7,6 +7,10 @@
  * checkout form's own shipping step and shows the chosen option in the
  * totals instead, so the options aren't listed twice.
  *
+ * With `shippingPicker={false}` the summary leaves choosing to the
+ * checkout form's own shipping step and shows the chosen option in the
+ * totals instead, so the options aren't listed twice.
+ *
  * Listens for `dashcommerce:cart-updated` and refetches on every
  * update so the totals stay in sync with payment-form state changes
  * the host page may trigger.
