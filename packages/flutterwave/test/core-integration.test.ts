@@ -799,6 +799,42 @@ describe("@dashcommerce/flutterwave through core", () => {
 		expect((getCol("orders").get(order.id) as Order).refundedTotal.amount).toBe(100_000);
 	});
 
+	it("holds a refund Flutterwave answers 400 to, instead of calling it refused", async () => {
+		// Flutterwave can answer 400 to a refund it logged, so a 400 proves nothing.
+		const flutterwave = fakeFlutterwave();
+		const { ctx, getCol } = makeContext(flutterwaveSettings, async (url, init) => {
+			const { pathname } = new URL(url);
+			if (pathname.endsWith("/refund")) {
+				return json({ status: "error", message: "Refund request successfully logged" }, 400);
+			}
+			return flutterwave.fetch(url, init);
+		});
+		const init = await startCheckout(ctx, "sess_flw_refund_400");
+		const { orderDraftId } = (await init.json()) as { orderDraftId: string };
+		const txRef = String(flutterwave.getLastInit()?.tx_ref);
+		const tx = flutterwave.transactions.get(txRef);
+		if (!tx) throw new Error("checkout did not register a transaction");
+		await deliverWebhook(ctx, chargeCompleted(txRef, orderDraftId, tx.id), SECRET_HASH);
+		const [order] = getCol("orders").values() as IterableIterator<Order>;
+		if (!order) throw new Error("checkout did not create an order");
+
+		const response = (await sandbox.routes["admin/orders/refund"].handler(
+			{
+				request: new Request(`http://test/admin/orders/refund?id=${order.id}`, {
+					method: "POST",
+				}),
+				user: ADMIN_USER,
+				input: { amount: 50_000, currency: "KES", refundRequestId: "flw-400" },
+			} as unknown as import("emdash").RouteContext,
+			ctx,
+		)) as Response;
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({
+			error: { code: "REFUND_UNCONFIRMED", refundRequestId: "flw-400", amount: 50_000 },
+		});
+		expect(getCol("refunds").size).toBe(0);
+	});
+
 	it("checks the verified Flutterwave renewal total and preserves a cancelled subscription", async () => {
 		const flutterwave = fakeFlutterwave();
 		const { ctx, getCol } = makeContext(flutterwaveSettings, flutterwave.fetch);

@@ -16,6 +16,7 @@ import {
 	registerPaymentProvider,
 	resetPaymentProviders,
 } from "../src/payment-provider";
+import { recordRefundFromWebhook } from "../src/orders/refund";
 import { adminApiRoutes } from "../src/routes/admin-api";
 import type { Order } from "../src/types";
 import {
@@ -221,6 +222,88 @@ describe("refund outcomes", () => {
 		const retry = await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:slow" });
 		expect(retry.status).toBe(409);
 		expect((await detail(ctx, order.id)).unconfirmedRefund).toEqual(held);
+	});
+
+	it("returns the real outcome when the hold can't be cleared", async () => {
+		const { ctx, order, next } = await paidOrder();
+		next("timeout", "ok");
+		await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:slow" });
+		const kvDelete = ctx.kv.delete;
+		ctx.kv.delete = async () => {
+			throw new Error("KV unavailable");
+		};
+		try {
+			const retry = await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:slow" });
+			expect(retry.status).toBe(200);
+			// The hold is still there; the next retry of the same id settles it.
+			expect((await detail(ctx, order.id)).unconfirmedRefund).not.toBeNull();
+		} finally {
+			ctx.kv.delete = kvDelete;
+		}
+		const settled = await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:slow" });
+		expect(settled.status).toBe(200);
+		expect((await detail(ctx, order.id)).unconfirmedRefund).toBeNull();
+	});
+
+	describe("when a webhook records the lost refund first", () => {
+		async function webhookRecords(
+			ctx: PluginContext,
+			getCol: (name: string) => Map<string, unknown>,
+			refundRequestId: string,
+			amount: number,
+			tagged: boolean,
+		) {
+			const order = getCol("orders").values().next().value as Order;
+			await recordRefundFromWebhook(ctx, order, {
+				id: `mock_refund_${refundRequestId}`,
+				amount,
+				currency: "kes",
+				status: "succeeded",
+				...(tagged ? { metadata: { refundRequestId } } : {}),
+			} as Parameters<typeof recordRefundFromWebhook>[2]);
+		}
+
+		it("records a partial refund once and releases the hold", async () => {
+			const { ctx, order, getCol, next } = await paidOrder();
+			next("lost", "ok");
+			await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:lost" });
+			await webhookRecords(ctx, getCol, "refund:lost", 10_000, true);
+
+			const retry = await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:lost" });
+			expect(retry.status).toBe(200);
+			expect(getCol("refunds").size).toBe(1);
+			expect((await detail(ctx, order.id)).unconfirmedRefund).toBeNull();
+			const saved = getCol("orders").get(order.id) as Order;
+			expect(saved.refundedTotal.amount).toBe(10_000);
+		});
+
+		it("answers recorded, not refused, for a full refund", async () => {
+			const { ctx, order, getCol, next } = await paidOrder();
+			next("lost", "ok");
+			await refund(ctx, order.id, { amount: 150_000, refundRequestId: "refund:all" });
+			await webhookRecords(ctx, getCol, "refund:all", 150_000, true);
+
+			const retry = await refund(ctx, order.id, { amount: 150_000, refundRequestId: "refund:all" });
+			expect(retry.status).toBe(200);
+			expect(retry.body.refund).toMatchObject({ refundRequestId: "refund:all" });
+			expect((await detail(ctx, order.id)).unconfirmedRefund).toBeNull();
+		});
+
+		it("links an untagged webhook row instead of locking the order", async () => {
+			// A refund made before refunds carried their request id.
+			const { ctx, order, getCol, next } = await paidOrder();
+			next("lost", "ok");
+			await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:old" });
+			await webhookRecords(ctx, getCol, "refund:old", 10_000, false);
+
+			const retry = await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:old" });
+			expect(retry.status).toBe(200);
+			expect(retry.body.refund).toMatchObject({ refundRequestId: "refund:old" });
+			expect(getCol("refunds").size).toBe(1);
+			const saved = getCol("orders").get(order.id) as Order;
+			expect(saved.refundedTotal.amount).toBe(10_000);
+			expect((await detail(ctx, order.id)).unconfirmedRefund).toBeNull();
+		});
 	});
 
 	it("keeps 400 for bad input and 404 for an unknown order", async () => {

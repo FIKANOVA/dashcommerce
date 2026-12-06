@@ -228,6 +228,18 @@ async function reloadRefundOrder(ctx: PluginContext, order: Order): Promise<Orde
 	return current;
 }
 
+async function refundByProviderId(
+	ctx: PluginContext,
+	providerRefundId: string,
+): Promise<Refund | null> {
+	const result = await refundsStore(ctx).query({
+		where: { stripeRefundId: providerRefundId },
+		limit: 1,
+	});
+	const row = result.items[0];
+	return row ? { ...(row.data as Refund), id: row.id } : null;
+}
+
 async function applyOrderRefund(
 	ctx: PluginContext,
 	order: Order,
@@ -244,6 +256,20 @@ async function applyOrderRefund(
 
 	// Record a refund only after the provider confirms it exists.
 	const stripeRefund = await getProviderRefund();
+
+	// A webhook may already have recorded this provider refund (its answer to
+	// us was lost, then the retry found it at the provider). Count it once.
+	const recorded = await refundByProviderId(ctx, stripeRefund.id);
+	if (recorded) {
+		if (recorded.orderId !== order.id) {
+			throw new Error(`Provider refund ${stripeRefund.id} is recorded on another order`);
+		}
+		const refundRequestId = input.idempotencyKey.trim();
+		if (recorded.refundRequestId) return recorded;
+		const linked = { ...recorded, refundRequestId };
+		await refundsStore(ctx).put(recorded.id, linked);
+		return linked;
+	}
 
 	// Persist refund row (unique-indexed on stripeRefundId).
 	const refundId = randomId();
@@ -447,6 +473,11 @@ export async function recordRefundFromWebhook(
 					? "failed"
 					: "pending",
 		stripeRefundId: stripeRefund.id,
+		// DashCommerce tags its own Stripe refunds with the request id, so a
+		// retry of a refund whose answer was lost finds this row.
+		...(stripeRefund.metadata?.refundRequestId
+			? { refundRequestId: stripeRefund.metadata.refundRequestId }
+			: {}),
 		restocked: false,
 		orderStatusBefore: order.status,
 		createdAt: new Date().toISOString(),

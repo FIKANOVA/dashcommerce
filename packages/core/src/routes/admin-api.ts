@@ -483,11 +483,11 @@ async function postOrderRefund(
 				: {}),
 			idempotencyKey: refundRequestId,
 		});
-		if (held) await clearUnconfirmedRefund(ctx, orderId);
+		if (held) await releaseHold(ctx, orderId, refundRequestId);
 		return json({ refund });
 	} catch (err) {
 		if (isRefundRefusedError(err)) {
-			if (held) await clearUnconfirmedRefund(ctx, orderId);
+			if (held) await releaseHold(ctx, orderId, refundRequestId);
 			return json({ error: { code: "REFUND_REFUSED", message: err.message } }, 422);
 		}
 		const marker: UnconfirmedRefund = held ?? {
@@ -513,6 +513,27 @@ async function postOrderRefund(
 			});
 		}
 		return refundUnconfirmed(marker);
+	}
+}
+
+/**
+ * Ends the hold once its refund is recorded or refused. A failure here leaves
+ * the hold in place, which is safe: the next retry of the same id settles it
+ * again. So it's logged, not allowed to change the answer.
+ */
+async function releaseHold(
+	ctx: PluginContext,
+	orderId: string,
+	refundRequestId: string,
+): Promise<void> {
+	try {
+		await clearUnconfirmedRefund(ctx, orderId);
+	} catch (err) {
+		ctx.log.error("Could not clear the unconfirmed refund hold", {
+			orderId,
+			refundRequestId,
+			error: err instanceof Error ? err.message : String(err),
+		});
 	}
 }
 

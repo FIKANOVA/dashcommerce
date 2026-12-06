@@ -628,6 +628,25 @@ export function holdFromError(err: AdminApiError): UnconfirmedRefund | null {
 }
 
 /** "Refund refused: <reason>. Nothing was refunded." without a doubled full stop. */
+/**
+ * How the card treats a failed refund request:
+ * - "refused": the server says nothing was refunded;
+ * - "not_sent": answered before anything reached the provider (bad input,
+ *   no permission, no such order), so there's nothing to settle;
+ * - "unconfirmed": anything else, including no answer at all, so the card
+ *   stays locked to the same refund.
+ */
+export function refundFailure(err: unknown): "refused" | "not_sent" | "unconfirmed" {
+	if (!(err instanceof AdminApiError)) return "unconfirmed";
+	if (err.code === "REFUND_REFUSED") return "refused";
+	if ([400, 403, 404].includes(err.status)) return "not_sent";
+	return "unconfirmed";
+}
+
+function errorMessage(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
+
 export function refusedMessage(reason: string): string {
 	return `${reason.trim().replace(/[.\s]+$/, "")}. Nothing was refunded.`;
 }
@@ -737,12 +756,18 @@ export function RefundCard({
 			setAttempt(null);
 			await onRefunded();
 		} catch (err) {
-			if (err instanceof AdminApiError && err.code === "REFUND_REFUSED") {
+			const outcome = refundFailure(err);
+			if (outcome === "refused") {
 				// Nothing was refunded: unlock, keep the amount, and send the next
 				// try under a new request id.
 				setAttempt(null);
-				setRefused(refusedMessage(err.message));
-				toast.error("Refund refused", err.message);
+				setRefused(refusedMessage(errorMessage(err)));
+				toast.error("Refund refused", errorMessage(err));
+				return;
+			}
+			if (outcome === "not_sent") {
+				setAttempt(null);
+				toast.error("Refund not sent", errorMessage(err));
 				return;
 			}
 			const hold =

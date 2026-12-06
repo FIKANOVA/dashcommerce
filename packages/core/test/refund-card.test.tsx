@@ -7,7 +7,12 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AdminApiError } from "../src/admin/response-error";
-import { RefundCard, holdFromError, refusedMessage } from "../src/admin/pages/OrderDetailPage";
+import {
+	RefundCard,
+	holdFromError,
+	refundFailure,
+	refusedMessage,
+} from "../src/admin/pages/OrderDetailPage";
 import type { Order, OrderItem } from "../src/types";
 
 const kes = (amount: number) => ({ amount, currency: "KES" });
@@ -73,6 +78,16 @@ describe("refund card helpers", () => {
 			restock: true,
 		});
 		expect(holdFromError(new AdminApiError("x", 409, "REFUND_UNCONFIRMED", {}))).toBeNull();
+	});
+
+	it("unlocks only when the server says nothing was or could be sent", () => {
+		expect(refundFailure(new AdminApiError("Too small", 422, "REFUND_REFUSED"))).toBe("refused");
+		expect(refundFailure(new AdminApiError("Bad amount", 400))).toBe("not_sent");
+		expect(refundFailure(new AdminApiError("Admins only", 403))).toBe("not_sent");
+		expect(refundFailure(new AdminApiError("No order", 404))).toBe("not_sent");
+		expect(refundFailure(new AdminApiError("Held", 409, "REFUND_UNCONFIRMED"))).toBe("unconfirmed");
+		expect(refundFailure(new AdminApiError("Down", 502))).toBe("unconfirmed");
+		expect(refundFailure(new TypeError("Failed to fetch"))).toBe("unconfirmed");
 	});
 
 	it("words a refusal without a doubled full stop", () => {
