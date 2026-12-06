@@ -527,6 +527,8 @@ function refundUnconfirmed(marker: UnconfirmedRefund): Response {
 				refundRequestId: marker.refundRequestId,
 				amount: marker.amount,
 				currency: marker.currency,
+				...(marker.reason ? { reason: marker.reason } : {}),
+				...(marker.restock ? { restock: true } : {}),
 			},
 		},
 		409,
