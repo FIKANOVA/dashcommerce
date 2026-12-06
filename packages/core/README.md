@@ -286,6 +286,8 @@ Bad input (no amount or currency, a malformed `refundRequestId`) stays 400, and 
 
 After a 409, core holds the order (`refund-unconfirmed:<orderId>` in KV) until the same `refundRequestId` ends recorded or refused. While it's held, any other refund for that order, or the same id with another amount or currency, gets the same 409 and no provider call. The order detail returns the hold as `unconfirmedRefund` (or `null`), so the admin's refund card stays locked to it after a reload, in another tab, or for another admin, and offers "Check refund status", which resends the same request id. Each provider finds a refund it already made for that id rather than make another: Paystack by the tag in its merchant note, Stripe by `metadata.refundRequestId` (its Idempotency-Key lasts only 24 hours), Flutterwave by its tag and dispatch reservation.
 
+If the provider's refund webhook records the refund before the retry (Stripe's `charge.refunded`), the retry finds that row and returns it without counting the refund twice. The two limits are an unconfirmed Stripe refund made before refunds carried `metadata.refundRequestId`, which is matched by its Stripe refund id instead, and two different refunds submitted at the same instant: the hold is written only after an unclear answer, so both can reach the provider.
+
 ### Live stock
 
 DashCommerce keeps live stock itself, in the `stock_levels` storage collection, one record per product (and per variant). It never writes stock to the product.
