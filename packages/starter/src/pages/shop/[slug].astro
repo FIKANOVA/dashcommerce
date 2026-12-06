@@ -70,11 +70,14 @@ const typeGrad: Record<string, string> = {
 const getGrad = (type?: string) => (type && typeGrad[type as string]) ?? typeGrad.simple;
 
 const priceMap = (d.prices ?? {}) as Record<string, { amount: number; compareAtAmount?: number }>;
-const firstCurrency = Object.keys(priceMap)[0];
-const firstPrice    = firstCurrency ? priceMap[firstCurrency] : undefined;
 const canonical     = `${Astro.url.origin}/shop/${d.slug ?? record.id}`;
 
 const currency = await shopperCurrency(Astro.cookies);
+// The JSON-LD offer must match the price the page shows: the shopper's
+// currency (or the shop's default), as ProductDetails uses. No price in
+// that currency means no offer.
+const offerCurrency = currency ?? Object.keys(priceMap)[0];
+const offerPrice    = offerCurrency ? priceMap[offerCurrency] : undefined;
 
 const relatedCards = related.map((p) => {
   const pm = p.data.prices as PriceMap;
@@ -98,12 +101,12 @@ const jsonLd = JSON.stringify({
     ? { description: typeof d.description === "string" ? d.description : "See product page for details." }
     : {}),
   url: canonical,
-  ...(firstPrice && firstCurrency
+  ...(offerPrice && offerCurrency
     ? {
         offers: {
           "@type": "Offer",
-          priceCurrency: firstCurrency,
-          price: (firstPrice.amount / 100).toFixed(2),
+          priceCurrency: offerCurrency,
+          price: (offerPrice.amount / 100).toFixed(2),
           availability: d.stock_status === "outofstock"
             ? "https://schema.org/OutOfStock"
             : "https://schema.org/InStock",
