@@ -8,9 +8,9 @@ import { listBody } from "../src/admin/hooks/useListControls";
 
 describe("list page body", () => {
 	it("shows no empty state when the load failed", () => {
-		expect(
-			listBody({ itemCount: 0, loading: false, error: "Insufficient permissions" }),
-		).toBe("none");
+		expect(listBody({ itemCount: 0, loading: false, error: "Insufficient permissions" })).toBe(
+			"none",
+		);
 	});
 
 	it("shows the empty state only for a list that loaded empty", () => {

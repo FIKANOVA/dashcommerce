@@ -263,6 +263,17 @@ export default function CheckoutSidebarIsland({
 				</section>
 			)}
 
+			{couponEntry && (
+				<CouponBox<CartState>
+					coupons={cart.coupons}
+					onCart={setCart}
+					onPendingChange={setPending}
+					disabled={pending}
+					headingLevel={4}
+					locale={locale}
+				/>
+			)}
+
 			<section className="dc-sidebar-totals">
 				<div className="dc-row">
 					<span>Subtotal</span>

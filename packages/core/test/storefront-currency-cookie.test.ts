@@ -4,9 +4,9 @@
  * currency as the cart. The session cookie still comes back alongside it.
  */
 
+import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "bun:test";
 import {
 	STOREFRONT_CURRENCY_COOKIE,
 	shopperCurrency,
@@ -122,7 +122,8 @@ describe("shopperCurrency", () => {
 });
 
 describe("product listings show the shopper's currency", () => {
-	const source = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+	const source = (path: string) =>
+		readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 	it("every starter listing reads it with the shop-default fallback", () => {
 		for (const page of [

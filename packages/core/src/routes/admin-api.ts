@@ -62,6 +62,7 @@ import {
 } from "../settings/schema";
 import { normalizeCurrencyList } from "../data/currencies";
 import {
+	type PaymentProvider,
 	getPaymentProvider,
 	isRefundRefusedError,
 	isSubscriptionActionRefusedError,
@@ -262,6 +263,19 @@ async function secretStatus(ctx: PluginContext, key: string) {
  * the fixed Stripe settings), then each other provider with its declared
  * credential fields and whether each secret is set. Never the secrets.
  */
+/**
+ * The countries a provider's account look-up covers, as upper-case ISO-2
+ * codes, or null when it covers every country (or the provider has none).
+ */
+function payoutVerificationCountries(provider: PaymentProvider): string[] | null {
+	if (typeof provider.resolvePayoutAccount !== "function") return null;
+	const countries = provider.payoutVerificationCountries;
+	if (!Array.isArray(countries)) return null;
+	return countries
+		.filter((c): c is string => typeof c === "string" && /^[A-Za-z]{2}$/.test(c))
+		.map((c) => c.toUpperCase());
+}
+
 async function providerSettingsRows(ctx: PluginContext) {
 	const rows: Array<Record<string, unknown>> = [];
 	for (const provider of listPaymentProviders()) {
@@ -284,6 +298,7 @@ async function providerSettingsRows(ctx: PluginContext) {
 			canCheckConnection: typeof provider.checkConnection === "function",
 			payoutOnboarding: typeof provider.createPayoutAccount === "function",
 			payoutVerification: typeof provider.resolvePayoutAccount === "function",
+			payoutVerificationCountries: payoutVerificationCountries(provider),
 			secrets: {
 				secretKey: await secretStatus(ctx, `${provider.id}SecretKey`),
 				webhookSecret: await secretStatus(ctx, `${provider.id}WebhookSecret`),
@@ -2014,7 +2029,10 @@ async function createProviderPayoutAccount(
 			400,
 		);
 	}
-	const canVerify = typeof provider.resolvePayoutAccount === "function";
+	const lookupCountries = payoutVerificationCountries(provider);
+	const canVerify =
+		typeof provider.resolvePayoutAccount === "function" &&
+		(lookupCountries === null || lookupCountries.includes(country.toUpperCase()));
 	const credentials = await loadPaymentProviderCredentials(ctx.kv, providerId);
 	if (!credentials) {
 		return json({ error: `Payment provider "${providerId}" is not configured` }, 400);
@@ -2332,21 +2350,31 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 	const now = Date.now();
 	const sevenAgo = new Date(now - 7 * 86_400_000).toISOString();
 	const thirtyAgo = new Date(now - 30 * 86_400_000).toISOString();
-	const result = await storeOf<Order>(ctx, "orders").query({
-		where: { paymentStatus: "paid" },
-		limit: 500,
-	});
-	const seven: Record<string, number> = {};
-	const thirty: Record<string, number> = {};
-	for (const row of result.items) {
-		const o = row.data as Order;
-		if (o.createdAt >= thirtyAgo) {
-			thirty[o.currency] = (thirty[o.currency] ?? 0) + o.paidTotal.amount;
-		}
-		if (o.createdAt >= sevenAgo) {
-			seven[o.currency] = (seven[o.currency] ?? 0) + o.paidTotal.amount;
-		}
+	const range = { gte: thirtyAgo, lte: new Date(now).toISOString() };
+	const orders = storeOf<Order>(ctx, "orders");
+	const paymentStatus = { in: ["paid", "partially-refunded", "refunded"] };
+	const seven: Record<string, number> = Object.create(null);
+	const thirty: Record<string, number> = Object.create(null);
+
+	const dateQueries: NonNullable<Parameters<typeof orders.query>[0]>[] = [
+		{ where: { paidAt: range, paymentStatus } },
+		{ where: { paidAt: null, createdAt: range, paymentStatus } },
+	];
+	for (const query of dateQueries) {
+		let cursor: string | undefined;
+		do {
+			const page = await orders.query({ ...query, limit: 100, cursor });
+			for (const { data: order } of page.items) {
+				const net = Math.max(0, order.paidTotal.amount - (order.refundedTotal?.amount ?? 0));
+				thirty[order.currency] = (thirty[order.currency] ?? 0) + net;
+				if ((order.paidAt ?? order.createdAt) >= sevenAgo) {
+					seven[order.currency] = (seven[order.currency] ?? 0) + net;
+				}
+			}
+			cursor = page.hasMore ? page.cursor ?? undefined : undefined;
+		} while (cursor);
 	}
+
 	return json({ sevenDay: seven, thirtyDay: thirty });
 }
 
@@ -2388,18 +2416,17 @@ async function widgetPendingReviews(ctx: PluginContext): Promise<Response> {
 }
 
 async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> {
-	const result = await storeOf<Subscription>(ctx, "subscriptions").query({
-		where: { status: "past_due" },
-		limit: 50,
-	});
+	const subscriptions = storeOf<Subscription>(ctx, "subscriptions");
+	const where = { status: "past_due" };
+	const [count, result] = await Promise.all([
+		subscriptions.count(where),
+		subscriptions.query({ where, limit: 5 }),
+	]);
 	return json({
-		count: result.items.length,
-		items: result.items
-			.slice(0, 5)
-			.map((r) => adminSubscriptionRow({ ...(r.data as Subscription), id: r.id })),
+		count,
+		items: result.items.map(({ data, id }) => adminSubscriptionRow({ ...data, id })),
 	});
 }
-
 // ────────────────────────────────────────────────────────────────────────────
 // Route map
 // ────────────────────────────────────────────────────────────────────────────

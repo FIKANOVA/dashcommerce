@@ -1271,6 +1271,11 @@ export const paystackPaymentProvider: PaymentProvider = {
 	// Hosted page, or the Popup over the store's checkout (./checkout-client).
 	checkoutStyles: ["hosted", "on_page"],
 
+	// Paystack's API look-up (/bank/resolve) only covers Nigeria and Ghana.
+	// In Kenya and South Africa a vendor's payout account is created
+	// without a confirmed name and saved unverified.
+	payoutVerificationCountries: ["NG", "GH"],
+
 	// Counter sales: an M-PESA prompt on the customer's phone, Paystack's
 	// own checkout page opened on their phone (a QR code or shared link), or
 	// a card terminal (core offers terminals only when listTerminals returns
