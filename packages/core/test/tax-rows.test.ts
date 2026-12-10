@@ -6,10 +6,13 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { RouteContext } from "emdash";
 import { taxLineLabel, taxRows } from "../src/astro/tax-rows";
 import { recalculate } from "../src/cart/calculate";
 import { composeOrderReceipt } from "../src/emails/receipt";
-import type { Order } from "../src/types";
+import sandbox from "../src/sandbox-entry";
+import type { CartState, Order } from "../src/types";
+import { makeRouteContext, ticketCart } from "./helpers/route-harness";
 
 const kes = (amount: number) => ({ amount, currency: "KES" });
 
@@ -69,6 +72,32 @@ describe("flat-rate tax", () => {
 		const priced = recalculate(cart, { taxMode: "flat", flatTaxPercent: 16 });
 		expect(taxRows(priced.taxLines, priced.taxTotal)).toEqual([
 			{ label: "Tax 16%", amount: kes(1600) },
+		]);
+	});
+});
+
+describe("flat-rate tax through the cart route", () => {
+	it("the cart the summary reads gives a Tax 16% row", async () => {
+		const { ctx } = makeRouteContext({
+			"settings:taxMode": "flat",
+			"settings:flatTaxRatePercent": 16,
+		});
+		const sessionId = "sess_tax_rows";
+		await ctx.kv.set(`cart:${sessionId}`, ticketCart(sessionId));
+		const routeCtx = {
+			...ctx,
+			request: new Request("http://test/cart/contact", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Cookie: `dashcommerce_sid=${sessionId}` },
+			}),
+			input: { email: "shopper@example.com" },
+		} as unknown as RouteContext;
+		const res = (await sandbox.routes["cart/contact"].handler(routeCtx, ctx)) as Response;
+		expect(res.status).toBe(200);
+		const { cart } = (await res.json()) as { cart: CartState };
+
+		expect(taxRows(cart.taxLines, cart.taxTotal)).toEqual([
+			{ label: "Tax 16%", amount: kes(24000) },
 		]);
 	});
 });

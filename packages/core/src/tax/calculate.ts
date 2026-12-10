@@ -39,6 +39,8 @@ export function selectApplicableRates(
 		) {
 			return false;
 		}
+		// A rate limited to a postcode needs one: with none given, skip it
+		// rather than apply every postcode's rate.
 		if (r.postalCode) {
 			const postalCode = normalisePostalCode(lookup.postalCode);
 			if (!postalCode || !postalCode.startsWith(normalisePostalCode(r.postalCode))) return false;
