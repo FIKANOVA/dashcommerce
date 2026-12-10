@@ -413,6 +413,11 @@ export function SettingsPage() {
 							Only an admin can change counter sale settings.
 						</Alert>
 					)}
+					{group.id === "connect" && saved._canManagePayments === false && (
+						<Alert type="info" title="Admins only">
+							Only an admin can change vendor payout settings.
+						</Alert>
+					)}
 					<GroupBody
 						group={group.id}
 						saved={saved}
@@ -424,7 +429,7 @@ export function SettingsPage() {
 						setField={setField}
 						disabled={
 							saving ||
-							((isPaymentGroup(group.id) || group.id === "counter") &&
+							((isPaymentGroup(group.id) || group.id === "counter" || group.id === "connect") &&
 								saved._canManagePayments === false)
 						}
 					/>

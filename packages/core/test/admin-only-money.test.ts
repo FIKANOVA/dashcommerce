@@ -231,6 +231,38 @@ describe("payment settings are admin-only", () => {
 	});
 });
 
+describe("vendor payout and counter sale settings are admin-only", () => {
+	const writes: Array<[string, Record<string, unknown>, string]> = [
+		["the marketplace switch", { connectEnabled: true }, "vendor payout"],
+		["the platform fee", { connectPlatformFeePercent: 50 }, "vendor payout"],
+		["counter sales", { counterSalesEnabled: true }, "counter sale"],
+	];
+
+	for (const [what, input, kind] of writes) {
+		it(`refuses an editor changing ${what}, and saves nothing`, async () => {
+			const { ctx, kvStore } = await paidOrder();
+			const before = new Map(kvStore);
+			const res = await call(ctx, "admin/settings", EDITOR_USER, { input });
+			expect(res).toEqual({
+				status: 403,
+				body: {
+					error: { code: "ADMIN_ONLY", message: `Only an admin can change ${kind} settings.` },
+				},
+			});
+			expect(new Map(kvStore)).toEqual(before);
+		});
+	}
+
+	it("lets an admin change the platform fee", async () => {
+		const { ctx, kvStore } = await paidOrder();
+		const res = await call(ctx, "admin/settings", ADMIN_USER, {
+			input: { connectPlatformFeePercent: 10 },
+		});
+		expect(res).toEqual({ status: 200, body: { ok: true } });
+		expect(kvStore.get("settings:connectPlatformFeePercent")).toBe(10);
+	});
+});
+
 describe("subscription and vendor payout changes are admin-only", () => {
 	const writes: Array<
 		[RouteName, string, { method?: string; query?: string; input?: Record<string, unknown> }]

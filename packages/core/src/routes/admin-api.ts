@@ -71,6 +71,7 @@ import {
 	providerCheckoutStyles,
 	providerCredentialSetting,
 } from "../payment-provider";
+import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -175,9 +176,11 @@ function storeOf<T>(ctx: PluginContext, name: string): StorageCollection<T> {
 const EMDASH_ADMIN_ROLE = 50;
 
 /**
- * EmDash already refuses these routes to non-admins while they declare no
- * `permission` (the default is `plugins:manage`). Checking here as well keeps
- * refunds and payment keys admin-only if a route is ever opened to editors.
+ * Routes Editors may call declare `EDITOR_ROUTE_PERMISSION`; EmDash lets them
+ * through for every method. Their handlers check for an Admin before a
+ * refund, a payment setting, a vendor payout or a subscription change.
+ * Routes that are Admin-only throughout declare no permission, so EmDash's
+ * `plugins:manage` default refuses Editors before the handler runs.
  * No `ctx.user` means we can't tell who is asking, so the answer is no.
  */
 function isAdmin(routeCtx: RouteContext): boolean {
@@ -201,6 +204,15 @@ const PAYMENT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 function isPaymentSetting(key: string): boolean {
 	return PAYMENT_SETTINGS_KEYS.has(key) || providerCredentialSetting(key) !== undefined;
 }
+
+/**
+ * Turning the multi-vendor marketplace on and the platform's cut of each
+ * vendor payout: admin-only, like the other vendor payout changes.
+ */
+const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"connectEnabled",
+	"connectPlatformFeePercent",
+]);
 
 /**
  * Turning counter sales on, how soon the counter closes and the email a
@@ -2434,10 +2446,12 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 export const adminApiRoutes = {
 	// Orders
 	"admin/orders": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			queryOrders(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/orders/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "orders");
@@ -2455,6 +2469,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/orders/status": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "orders");
@@ -2465,10 +2480,12 @@ export const adminApiRoutes = {
 
 	// Customers
 	"admin/customers": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			queryCustomers(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/customers/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const id = queryOrPath(routeCtx.request, "id", "customers");
 			if (!id) return json({ error: "Missing customer id" }, 400);
@@ -2478,6 +2495,7 @@ export const adminApiRoutes = {
 
 	// Coupons
 	"admin/coupons": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") {
@@ -2490,6 +2508,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/coupons/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "coupons");
@@ -2510,10 +2529,12 @@ export const adminApiRoutes = {
 
 	// Shipping
 	"admin/shipping": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			listShippingZones(getCtx(routeCtx, _c)),
 	},
 	"admin/shipping/zones": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") return postShippingZone(ctx, routeCtx);
@@ -2521,6 +2542,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/shipping/zones/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "zones");
@@ -2538,6 +2560,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/shipping/methods": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") return postShippingMethod(ctx, routeCtx);
@@ -2545,6 +2568,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/shipping/methods/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "methods");
@@ -2555,6 +2579,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/shipping/classes": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") return postShippingClass(ctx, routeCtx);
@@ -2562,6 +2587,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/shipping/classes/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "classes");
@@ -2574,6 +2600,7 @@ export const adminApiRoutes = {
 
 	// Tax
 	"admin/tax/rates": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") return postTaxRate(ctx, routeCtx);
@@ -2581,6 +2608,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/tax/rates/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const id = queryOrPath(routeCtx.request, "id", "rates");
@@ -2593,6 +2621,7 @@ export const adminApiRoutes = {
 
 	// Subscriptions
 	"admin/subscriptions": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			listSubscriptions(getCtx(routeCtx, _c), routeCtx.request),
 	},
@@ -2623,10 +2652,12 @@ export const adminApiRoutes = {
 
 	// Reviews
 	"admin/reviews": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			listReviews(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reviews/moderate": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const id = queryOrPath(routeCtx.request, "id", "reviews");
 			if (!id) return json({ error: "Missing review id" }, 400);
@@ -2636,6 +2667,7 @@ export const adminApiRoutes = {
 
 	// Vendors
 	"admin/vendors": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
@@ -2651,6 +2683,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/vendors/item": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			const writes = routeCtx.request.method === "POST" || routeCtx.request.method === "PATCH";
@@ -2670,6 +2703,7 @@ export const adminApiRoutes = {
 		},
 	},
 	"admin/vendors/payout-banks": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (!(await requireVendorRoutesEnabled(ctx))) return vendorRoutesOffResponse();
@@ -2719,45 +2753,55 @@ export const adminApiRoutes = {
 
 	// Reports
 	"admin/reports/revenue": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			reportRevenue(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reports/top-products": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			reportTopProducts(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reports/top-customers": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			reportTopCustomers(getCtx(routeCtx, _c), routeCtx.request),
 	},
 	"admin/reports/mrr": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => reportMrr(getCtx(routeCtx, _c)),
 	},
 
 	// Widgets
 	"admin/widgets/revenue-snapshot": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetRevenue(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/low-stock-alerts": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetLowStock(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/recent-orders": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetRecentOrders(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/pending-reviews": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetPendingReviews(getCtx(routeCtx, _c)),
 	},
 	"admin/widgets/failed-subscriptions": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
 			widgetFailedSubscriptions(getCtx(routeCtx, _c)),
 	},
 
 	// Settings
 	"admin/settings": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (routeCtx.request.method === "POST") {
@@ -2775,6 +2819,12 @@ export const adminApiRoutes = {
 				}
 				if (!isAdmin(routeCtx) && Object.keys(body).some(isPaymentSetting)) {
 					return adminOnly("Only an admin can change payment settings.");
+				}
+				if (
+					!isAdmin(routeCtx) &&
+					Object.keys(body).some((k) => VENDOR_PAYOUT_SETTINGS_KEYS.has(k))
+				) {
+					return adminOnly("Only an admin can change vendor payout settings.");
 				}
 				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => COUNTER_SETTINGS_KEYS.has(k))) {
 					return adminOnly("Only an admin can change counter sale settings.");
@@ -2897,6 +2947,7 @@ export const adminApiRoutes = {
 	// Single-key settings validator — used by the settings form for
 	// real-time inline error feedback without hitting the full save path.
 	"admin/settings/validate": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext) => {
 			const body = (routeCtx.input ?? {}) as { key?: string; value?: unknown };
 			if (!body.key) return json({ ok: false, error: "key required" }, 400);
