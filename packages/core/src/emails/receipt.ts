@@ -10,8 +10,8 @@
  */
 
 import type { PluginContext } from "emdash";
-import type { Order, OrderItem } from "../types";
 import { taxRows } from "../astro/tax-rows";
+import type { Order, OrderItem } from "../types";
 import { formatMoney, greetAddress } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 

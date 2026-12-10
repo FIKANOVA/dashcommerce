@@ -52,20 +52,9 @@ const json = (body: unknown, status = 200) =>
 
 const kes = (amount: number) => ({ amount, currency: "KES" });
 
-const VAT = {
-	id: "ke-vat",
-	country: "KE",
-	rate: 16,
-	name: "VAT",
-	taxClass: "standard",
-	compound: false,
-	appliesToShipping: false,
-	priority: 1,
-};
-
 /**
  * A Stripe hosted-checkout shop selling a KES 3,000 box, billed every
- * `intervalCount` months, with KES VAT at 16% from the tax table.
+ * `intervalCount` months, with 16% flat tax.
  */
 async function boxShop(settings: Record<string, unknown> = {}, intervalCount = 1) {
 	const sessions: Array<Record<string, string>> = [];
@@ -77,7 +66,8 @@ async function boxShop(settings: Record<string, unknown> = {}, intervalCount = 1
 			"settings:stripeSecretKey": "sk_test_x",
 			"settings:storeCurrency": "KES",
 			"settings:currencies": ["KES"],
-			"settings:taxMode": "table",
+			"settings:taxMode": "flat",
+			"settings:flatTaxRatePercent": 16,
 			...settings,
 		},
 		async (url, init) => {
@@ -130,7 +120,6 @@ async function boxShop(settings: Record<string, unknown> = {}, intervalCount = 1
 		createdAt: "2026-11-01T00:00:00.000Z",
 		updatedAt: "2026-11-01T00:00:00.000Z",
 	});
-	await h.ctx.storage.tax_rates.put(VAT.id, VAT);
 	const now = new Date().toISOString();
 	await h.ctx.storage.coupons.put("coupon_ten", {
 		code: "TEN",
@@ -192,9 +181,10 @@ async function boxCartWith(
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
 	});
-	expect((await call(ctx, "cart/shipping-location", { country: "KE" }, sessionId)).status).toBe(
-		200,
-	);
+	expect(
+		(await call(ctx, "cart/shipping-location", { country: "KE", postalCode: "00100" }, sessionId))
+			.status,
+	).toBe(200);
 	expect((await call(ctx, "cart/shipping-method", { methodId }, sessionId)).status).toBe(200);
 	const address = {
 		firstName: "Test",
@@ -239,7 +229,7 @@ function lines(form: Record<string, string>) {
 const total = (ls: Array<{ amount: number }>) => ls.reduce((s, l) => s + l.amount, 0);
 
 describe("Stripe subscription renewals", () => {
-	it("charges VAT and shipping on every period", async () => {
+	it("charges tax and shipping on every period", async () => {
 		const { ctx, sessions, coupons } = await boxShop();
 		await boxCartWith(ctx, "sess_plain", COURIER);
 
@@ -248,7 +238,7 @@ describe("Stripe subscription renewals", () => {
 		const ls = lines(sessions[0] ?? {});
 		expect(ls).toEqual([
 			{ name: "Monthly box", amount: 300000, interval: "month", intervalCount: "1" },
-			{ name: "VAT", amount: 48000, interval: "month", intervalCount: "1" },
+			{ name: "Tax", amount: 48000, interval: "month", intervalCount: "1" },
 			{ name: "Shipping · Courier", amount: 50000, interval: "month", intervalCount: "1" },
 		]);
 		expect(total(ls)).toBe(398000);
@@ -262,12 +252,12 @@ describe("Stripe subscription renewals", () => {
 
 		const res = await call(ctx, "checkout/create-session", {}, "sess_coupon");
 		expect(res.status).toBe(200);
-		// The cart: 300000 − 30000 + VAT 43200 + shipping 50000.
+		// The cart: 300000 − 30000 + tax 43200 + shipping 50000.
 		const draftId = String(res.body.orderDraftId);
 		const draft = await ctx.kv.get<{ cart: { total: { amount: number } } }>(`draft:${draftId}`);
 		expect(draft?.cart.total.amount).toBe(363200);
 		const ls = lines(sessions[0] ?? {});
-		// Renewals: full price, full VAT, shipping.
+		// Renewals: full price, full tax, shipping.
 		expect(total(ls)).toBe(398000);
 		expect(ls.every((l) => l.interval === "month")).toBe(true);
 		// First invoice: 398000 − 34800 = 363200, the cart total.
@@ -284,7 +274,7 @@ describe("Stripe subscription renewals", () => {
 
 		expect((await call(ctx, "checkout/create-session", {}, "sess_pickup")).status).toBe(200);
 		const ls = lines(sessions[0] ?? {});
-		expect(ls.map((l) => l.name)).toEqual(["Monthly box", "VAT"]);
+		expect(ls.map((l) => l.name)).toEqual(["Monthly box", "Tax"]);
 		expect(total(ls)).toBe(348000);
 		expect(ls.every((l) => l.interval === "month")).toBe(true);
 		expect(coupons).toHaveLength(0);
@@ -292,8 +282,6 @@ describe("Stripe subscription renewals", () => {
 
 	it("taxes shipping on every period when the shop taxes shipping", async () => {
 		const { ctx, sessions } = await boxShop({
-			"settings:taxMode": "flat",
-			"settings:flatTaxRatePercent": 16,
 			"settings:taxAppliesToShipping": true,
 		});
 		await boxCartWith(ctx, "sess_taxship", COURIER);
@@ -324,7 +312,7 @@ describe("Stripe subscription renewals", () => {
 		expect(coupons[0]?.name).toBe("First payment discount");
 	});
 
-	it("recurs VAT and shipping on the product's own interval", async () => {
+	it("recurs tax and shipping on the product's own interval", async () => {
 		const { ctx, sessions } = await boxShop({}, 3);
 		await boxCartWith(ctx, "sess_quarterly", COURIER, { intervalCount: 3 });
 

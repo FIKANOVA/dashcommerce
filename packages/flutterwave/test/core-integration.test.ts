@@ -16,7 +16,7 @@ import {
 	resolveProvider,
 } from "@dashcommerce/core/payment-provider";
 import sandbox from "@dashcommerce/core/sandbox";
-import { versionedMap } from "../../core/test/helpers/route-harness";
+import { ADMIN_USER, versionedMap } from "../../core/test/helpers/route-harness";
 import { registerFlutterwaveProvider } from "../src/index";
 import { flutterwavePaymentProvider } from "../src/provider";
 
@@ -741,6 +741,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 					}),
 					user: ADMIN_USER,
 					input: { amount, currency: "KES", refundRequestId },
+					user: ADMIN_USER,
 				} as unknown as import("emdash").RouteContext,
 				ctx,
 			) as Promise<Response>;
@@ -1056,6 +1057,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 				flutterwaveWebhookSecret: SECRET_HASH,
 				flutterwavePublicKey: PUBLIC_KEY,
 			},
+			user: ADMIN_USER,
 		} as unknown as import("emdash").RouteContext;
 		const res = (await sandbox.routes["admin/settings"].handler(routeCtx, ctx)) as Response;
 		expect(res.status).toBe(200);
@@ -1067,6 +1069,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 				request: new Request("http://test/admin/settings", { method: "POST" }),
 				user: ADMIN_USER,
 				input: { flutterwaveSecretKey: PUBLIC_KEY },
+				user: ADMIN_USER,
 			} as unknown as import("emdash").RouteContext,
 			ctx,
 		)) as Response;
@@ -1089,6 +1092,7 @@ describe("@dashcommerce/flutterwave through core", () => {
 				request: new Request(`http://test/admin/orders/refund?id=${order.id}`, { method: "POST" }),
 				user: ADMIN_USER,
 				input: { amount: 50000, currency: "KES" },
+				user: ADMIN_USER,
 			} as unknown as import("emdash").RouteContext,
 			ctx,
 		)) as Response;

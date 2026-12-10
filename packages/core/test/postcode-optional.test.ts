@@ -13,7 +13,8 @@ import {
 	resetPaymentProviders,
 } from "../src/payment-provider";
 import sandbox from "../src/sandbox-entry";
-import type { CartState } from "../src/types";
+import { selectApplicableRates } from "../src/tax/calculate";
+import type { CartState, TaxRate } from "../src/types";
 import { makeRouteContext, ticketCart } from "./helpers/route-harness";
 
 afterEach(() => resetPaymentProviders());
@@ -131,5 +132,39 @@ describe("the starter's embedded checkout form", () => {
 		const required = form.match(/const required = \[([^\]]*)\]/)?.[1] ?? "";
 		expect(required).toContain('"bCountry"');
 		expect(required).not.toContain("bPostalCode");
+	});
+});
+
+describe("table tax without a postcode", () => {
+	const rate = (id: string, extra: Partial<TaxRate>): TaxRate =>
+		({
+			id,
+			name: id,
+			country: "US",
+			rate: 5,
+			priority: 1,
+			compound: false,
+			taxClass: "standard",
+			appliesToShipping: false,
+			...extra,
+		}) as TaxRate;
+	const rates = [
+		rate("US", {}),
+		rate("NYC", { postalCode: "100", priority: 2 }),
+		rate("Chicago", { postalCode: "606", priority: 2 }),
+	];
+	const names = (postalCode?: string) =>
+		selectApplicableRates(rates, { country: "US", postalCode, taxClass: "standard" }).map(
+			(r) => r.name,
+		);
+
+	it("skips rates limited to a postcode when none is given", () => {
+		expect(names(undefined)).toEqual(["US"]);
+		expect(names("")).toEqual(["US"]);
+	});
+
+	it("applies the postcode's own rate when one is given", () => {
+		expect(names("10001")).toEqual(["US", "NYC"]);
+		expect(names("60601")).toEqual(["US", "Chicago"]);
 	});
 });
