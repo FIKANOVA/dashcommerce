@@ -262,13 +262,17 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 
 Stock comes back when an order is cancelled, and when it is refunded with "Restock items". Both read the inventory ledger, so stock already put back is never put back twice. "Restock items" without chosen lines (the admin's toggle) needs a refund of the whole remaining balance; a partial refund must send `lineItemRefunds` saying which items come back, or it is refused with 422 `REFUND_REFUSED`.
 
-Refunds and payment settings are for EmDash Admins only. EmDash already sends every DashCommerce admin route through its `plugins:manage` permission, which only Admins hold, so Editors and below get a 403 from EmDash before DashCommerce runs. DashCommerce checks the caller's role (`ctx.user.role`) again on the money routes, so they stay admin-only if other admin routes are later opened to Editors:
+Editors run the shop day to day; refunds and payment settings are for EmDash Admins only.
+
+EmDash refuses a private plugin route to anyone without the route's `permission`, and a route that declares none needs `plugins:manage`, which only Admins hold. The admin routes behind the Orders, Customers, Coupons, Shipping, Tax, Subscriptions, Reviews, Vendors, Reports, Settings and Counter sale pages, and the dashboard widgets, declare `plugins:read` (Editors and up), the permission EmDash's admin uses to show plugins and their pages. EmDash checks one permission per route, not per method, so DashCommerce checks the caller's role (`ctx.user.role`) itself on the money actions:
 
 - `POST /admin/orders/refund` — 403 "Only an admin can issue refunds."
 - `POST /admin/settings` with the payment provider, checkout mode, Stripe keys or a provider's keys — 403 "Only an admin can change payment settings." Other settings save as before.
 - `POST /admin/stripe/ping` and `POST /admin/payments/check-connection` — admin-only, since only an admin can set the keys they test.
 - `POST /admin/subscriptions/action` (cancel, resume) — 403 "Only an admin can change a subscription."
 - Vendor payout changes: `POST`/`PATCH /admin/vendors/item`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve` — 403 "Only an admin can manage vendor payouts." Listing vendors stays open.
+
+Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/shipping/check`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping`, `/admin/payments/check-connection` and the `/admin/stock` routes. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
 
 A call with no signed-in user is refused. The order detail and settings responses carry `canRefund` and `_canManagePayments`, so the admin shows non-admins a short note instead of the refund form and greys out the payment cards.
 
@@ -346,7 +350,7 @@ POST   /admin/counter/sale                { lines, method, customerEmail?, custo
 GET    /admin/counter/status?draft={id}   pending (paymentUrl for a link) | paid (orderNumber) | failed (declined | timed_out)
 ```
 
-The counter routes allow Editors and Admins (`ctx.user.role` 40 or more) and refuse anyone else, or a call with no user, with 403. Refunds of counter sales stay admin-only. EmDash 0.x and 1.x send every non-public plugin route through `plugins:manage`, so until EmDash lets a plugin route ask for a lesser permission, only Admins reach these routes in practice.
+The counter routes allow Editors and Admins (`ctx.user.role` 40 or more) and refuse anyone else, or a call with no user, with 403. Refunds of counter sales stay admin-only. The counter routes declare `plugins:read`, so EmDash lets Editors through (on EmDash 0.37, which has no route permissions, only Admins).
 
 The admin follows the EmDash admin's light or dark mode: its colours come from EmDash's theme tokens, with light fallbacks for hosts without them. It uses CSS `color-mix()`, so it needs a browser from 2023 or later (Chrome 111, Safari 16.2, Firefox 113).
 

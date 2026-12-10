@@ -53,6 +53,7 @@ import {
 	readPricingPolicy,
 	repriceAndCheckStock,
 } from "./checkout";
+import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { handleNormalizedChargeSucceeded } from "./webhook";
 
 /** EmDash's `Role.EDITOR`. Plugin routes see the caller's role as a number. */
@@ -973,6 +974,7 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 
 export const counterRoutes = {
 	"admin/counter/setup": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (!(await counterSalesOn(ctx))) return notFound();
@@ -981,6 +983,7 @@ export const counterRoutes = {
 		},
 	},
 	"admin/counter/products": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (!(await counterSalesOn(ctx))) return notFound();
@@ -989,6 +992,7 @@ export const counterRoutes = {
 		},
 	},
 	"admin/counter/sale": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (!(await counterSalesOn(ctx))) return notFound();
@@ -998,6 +1002,7 @@ export const counterRoutes = {
 		},
 	},
 	"admin/counter/status": {
+		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
 			const ctx = getCtx(routeCtx, _c);
 			if (!(await counterSalesOn(ctx))) return notFound();
