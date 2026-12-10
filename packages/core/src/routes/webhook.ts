@@ -34,13 +34,14 @@ import { sendSubscriptionRenewed, sendVendorActivated, sendVendorPayout } from "
 import { money } from "../money";
 import {
 	createOrderFromPaymentIntent,
-	isOrderCreationInProgress,
 	findOrderByPaymentIntent,
+	isOrderCreationInProgress,
 	loadOrderItems,
 } from "../orders/create";
 import { type DisputeEvent, applyDisputeUpdate, applyPendingDisputes } from "../orders/dispute";
 import { applyProviderRefundUpdate, recordRefundFromWebhook } from "../orders/refund";
 import {
+	type HostedCheckoutPaymentEvidence,
 	type NormalizedPaymentEvent,
 	type PaymentProvider,
 	type PaymentProviderAddress,
@@ -1101,6 +1102,38 @@ function duplicateChargeResponse(): Response {
 	return Response.json({ received: true, duplicate: true });
 }
 
+/**
+ * Settle a hosted payment that the thank-you page confirmed with the
+ * provider through {@link verifyHostedCheckoutPayment}. It runs the
+ * webhook's own charge handler, so the order, stock, emails and
+ * subscription link match a webhook delivery. A webhook that arrives
+ * later is answered as a duplicate.
+ */
+export async function settleVerifiedHostedPayment(
+	ctx: PluginContext,
+	payment: HostedCheckoutPaymentEvidence & { paymentReference: string },
+	customerEmail: string | undefined,
+): Promise<Response> {
+	try {
+		return await handleNormalizedChargeSucceeded(ctx, {
+			type: "charge.succeeded",
+			orderDraftId: payment.draftId,
+			providerId: payment.providerId,
+			providerEventId: `return:${payment.paymentReference}`,
+			checkoutReference: payment.checkoutReference,
+			paymentReference: payment.paymentReference,
+			amount: payment.amountMinor,
+			currency: payment.currency,
+			customer: { email: customerEmail ?? "" },
+			raw: { source: "hosted-return" },
+		});
+	} catch (err) {
+		// The webhook is creating this order right now; the next poll finds it.
+		if (isOrderCreationInProgress(err)) return duplicateChargeResponse();
+		throw err;
+	}
+}
+
 export async function handleNormalizedChargeSucceeded(
 	ctx: PluginContext,
 	event: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>,
@@ -1295,9 +1328,10 @@ export async function handleNormalizedChargeSucceeded(
 		}
 	}
 
-	let created: Awaited<ReturnType<typeof createOrderFromPaymentIntent>>;
-	try {
-		created = await createOrderFromPaymentIntent(ctx, {
+	// Another caller creating this order right now throws OrderCreationInProgress:
+	// the webhook route then asks the provider to retry, and the counter and
+	// return checks look for the order again on their next poll.
+	const { order, duplicate } = await createOrderFromPaymentIntent(ctx, {
 		paymentIntent: {
 			id: paymentReference,
 			amount,
@@ -1316,21 +1350,10 @@ export async function handleNormalizedChargeSucceeded(
 		...(snapshot.channel ? { channel: snapshot.channel } : {}),
 		...(snapshot.soldBy ? { soldBy: snapshot.soldBy } : {}),
 		...(snapshot.soldByName ? { soldByName: snapshot.soldByName } : {}),
-			providerSplitRequested:
-				snapshot.providerSplitRequested ??
-				(provider.capabilities?.splits === true &&
-					snapshot.cart.items.some((item) => item.vendorId)),
-		});
-	} catch (err) {
-		// The counter page's status check (or another delivery) is creating
-		// this order right now: nothing was written here, so it's a duplicate.
-		if (!isOrderCreationInProgress(err)) throw err;
-		return new Response(JSON.stringify({ received: true, duplicate: true, inProgress: true }), {
-			status: 200,
-			headers: { "Content-Type": "application/json" },
-		});
-	}
-	const { order, duplicate } = created;
+		providerSplitRequested:
+			snapshot.providerSplitRequested ??
+			(provider.capabilities?.splits === true && snapshot.cart.items.some((item) => item.vendorId)),
+	});
 	await applyPendingDisputes(ctx, order);
 
 	if (!duplicate) {
@@ -1588,6 +1611,21 @@ export const webhookRoutes = {
 						{ status: 200, headers: { "Content-Type": "application/json" } },
 					);
 				} catch (err) {
+					if (isOrderCreationInProgress(err)) {
+						// The thank-you page's return check is creating this order right
+						// now. Ask the provider to retry: by then the order exists and the
+						// retry is answered as a duplicate. If that check fails, the retry
+						// creates the order.
+						await releaseEventRecord(ctx, dedupRowId, new RetryableWebhookError(err.message));
+						ctx.log.info("Another caller is creating this order; asking the provider to retry", {
+							providerId: provider.id,
+							paymentReference: err.paymentReference,
+						});
+						return new Response(JSON.stringify({ error: err.message, retry: true }), {
+							status: 409,
+							headers: { "Content-Type": "application/json" },
+						});
+					}
 					await releaseEventRecord(ctx, dedupRowId, err);
 					ctx.log.error("Webhook handler error", {
 						providerId: provider.id,
