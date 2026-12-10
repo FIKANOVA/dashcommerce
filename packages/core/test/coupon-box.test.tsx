@@ -113,10 +113,10 @@ describe("CouponBox with the cart/coupon route", () => {
 });
 
 describe("coupon entry on the storefront", () => {
-	it("the checkout order summary renders the coupon box", () => {
+	it("the checkout order summary renders the coupon box once", () => {
 		const src = islandSource("CheckoutSidebarIsland.tsx");
 		expect(src).toContain('from "./CouponBox"');
-		expect(src).toMatch(/<CouponBox<CartState>\s/);
+		expect(src.match(/<CouponBox<CartState>\s/g)).toHaveLength(1);
 	});
 
 	it("the cart page renders the same coupon box", () => {
