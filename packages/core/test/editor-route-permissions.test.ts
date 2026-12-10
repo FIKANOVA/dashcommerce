@@ -182,6 +182,15 @@ async function call(name: string, user: { id: string; role: number }) {
 	return { status: response.status, reached };
 }
 
+/** EmDash 1.x has route permissions; 0.37 has neither them nor this dist chunk. */
+const emdashMajor = Number(
+	(require("emdash/package.json") as { version: string }).version.split(".")[0],
+);
+
+it("finds EmDash's route dispatch on EmDash 1.x", () => {
+	if (emdashMajor >= 1) expect(dispatch).not.toBeNull();
+});
+
 describe.skipIf(dispatch === null)("EmDash's route policy", () => {
 	it("lets an Editor reach the editor routes", async () => {
 		for (const name of ["admin/orders", "admin/settings", "admin/counter/sale"]) {

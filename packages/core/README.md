@@ -268,6 +268,8 @@ EmDash refuses a private plugin route to anyone without the route's `permission`
 
 - `POST /admin/orders/refund` — 403 "Only an admin can issue refunds."
 - `POST /admin/settings` with the payment provider, checkout mode, Stripe keys or a provider's keys — 403 "Only an admin can change payment settings." Other settings save as before.
+- `POST /admin/settings` with the marketplace switch (`connectEnabled`) or the platform fee (`connectPlatformFeePercent`) — 403 "Only an admin can change vendor payout settings."
+- `POST /admin/settings` with counter sales on or off, the counter's idle time or the store email — 403 "Only an admin can change counter sale settings."
 - `POST /admin/stripe/ping` and `POST /admin/payments/check-connection` — admin-only, since only an admin can set the keys they test.
 - `POST /admin/subscriptions/action` (cancel, resume) — 403 "Only an admin can change a subscription."
 - Vendor payout changes: `POST`/`PATCH /admin/vendors/item`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve` — 403 "Only an admin can manage vendor payouts." Listing vendors stays open.

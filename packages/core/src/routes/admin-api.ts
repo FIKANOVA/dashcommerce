@@ -206,6 +206,15 @@ function isPaymentSetting(key: string): boolean {
 }
 
 /**
+ * Turning the multi-vendor marketplace on and the platform's cut of each
+ * vendor payout: admin-only, like the other vendor payout changes.
+ */
+const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
+	"connectEnabled",
+	"connectPlatformFeePercent",
+]);
+
+/**
  * Turning counter sales on, how soon the counter closes and the email a
  * walk-in sale gives the provider: admin-only.
  */
@@ -2810,6 +2819,12 @@ export const adminApiRoutes = {
 				}
 				if (!isAdmin(routeCtx) && Object.keys(body).some(isPaymentSetting)) {
 					return adminOnly("Only an admin can change payment settings.");
+				}
+				if (
+					!isAdmin(routeCtx) &&
+					Object.keys(body).some((k) => VENDOR_PAYOUT_SETTINGS_KEYS.has(k))
+				) {
+					return adminOnly("Only an admin can change vendor payout settings.");
 				}
 				if (!isAdmin(routeCtx) && Object.keys(body).some((k) => COUNTER_SETTINGS_KEYS.has(k))) {
 					return adminOnly("Only an admin can change counter sale settings.");
