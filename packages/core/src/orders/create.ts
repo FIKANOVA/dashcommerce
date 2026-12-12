@@ -287,9 +287,9 @@ export interface CreateOrderInput {
 
 /**
  * Another caller is creating the order for this payment right now (the
- * webhook and the counter page's status check can confirm the same payment
- * at once). Nothing has been written; treat it as a duplicate and look for
- * the order again later.
+ * webhook, the counter page's status check and the thank-you page's return
+ * check can confirm the same payment at once). Nothing has been written;
+ * treat it as a duplicate and look for the order again later.
  */
 export class OrderCreationInProgress extends Error {
 	constructor(readonly paymentReference: string) {
@@ -327,7 +327,12 @@ async function claimOrderCreation(
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		const id = randomId();
 		try {
-			await store.put(id, { id, stripeEventId: key, type: "order-create", createdAt: new Date().toISOString() });
+			await store.put(id, {
+				id,
+				stripeEventId: key,
+				type: "order-create",
+				createdAt: new Date().toISOString(),
+			});
 			return id;
 		} catch (err) {
 			if (!isUniqueViolation(err)) throw err;
