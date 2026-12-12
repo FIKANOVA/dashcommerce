@@ -10,7 +10,22 @@
  */
 
 export const STOCK_ROUTE = "/_emdash/api/plugins/dashcommerce/stock";
-const MAX_IDS = 24;
+/** Most ids core's `/stock` route reads at once. */
+const MAX_IDS = 50;
+
+/** One product in core's `/stock` answer. */
+interface StockRouteItem {
+	productId: string;
+	tracked: boolean;
+	onHand: number | null;
+	variants?: Array<{ variantId: string; onHand: number | null }>;
+}
+
+function entry(tracked: boolean, onHand: number | null): { inStock: boolean; available: number | null } {
+	if (!tracked || onHand === null) return { inStock: true, available: null };
+	const available = Math.max(0, onHand);
+	return { inStock: available > 0, available };
+}
 
 export interface LiveStockEntry {
 	inStock: boolean;
@@ -19,7 +34,7 @@ export interface LiveStockEntry {
 	variants?: Record<string, { inStock: boolean; available: number | null }>;
 }
 
-/** Live stock for up to 24 products, keyed by product id. Empty on any error. */
+/** Live stock for up to 50 products, keyed by product id. Empty on any error. */
 export async function fetchLiveStock(ids: string[]): Promise<Record<string, LiveStockEntry>> {
 	const unique = [...new Set(ids.filter(Boolean))].slice(0, MAX_IDS);
 	if (unique.length === 0) return {};
@@ -28,8 +43,17 @@ export async function fetchLiveStock(ids: string[]): Promise<Record<string, Live
 			credentials: "same-origin",
 		});
 		if (!res.ok) return {};
-		const body = (await res.json()) as { items?: Record<string, LiveStockEntry> };
-		return body.items ?? {};
+		const body = (await res.json()) as { items?: StockRouteItem[] };
+		const out: Record<string, LiveStockEntry> = {};
+		for (const item of body.items ?? []) {
+			const variants: Record<string, { inStock: boolean; available: number | null }> = {};
+			for (const v of item.variants ?? []) variants[v.variantId] = entry(true, v.onHand);
+			out[item.productId] = {
+				...entry(item.tracked, item.onHand),
+				...(Object.keys(variants).length > 0 ? { variants } : {}),
+			};
+		}
+		return out;
 	} catch {
 		return {};
 	}

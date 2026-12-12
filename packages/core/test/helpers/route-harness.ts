@@ -4,7 +4,7 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
-import { readStock, stockTarget } from "../../src/inventory/stock";
+import { isTrackedProduct, readLiveOnHand, recordStamp } from "../../src/inventory/stock";
 import { normalizeProductFields } from "../../src/products/normalize";
 import { getVariant } from "../../src/products/variants";
 import sandbox from "../../src/sandbox-entry";
@@ -126,6 +126,27 @@ export function makeRouteContext(
 						return [...col.values()].filter((data) =>
 							Object.entries(where).every(([k, v]) => (data[k] ?? null) === v),
 						).length;
+					},
+					async updateIf(
+						id: string,
+						args: {
+							where: Row;
+							set?: Row;
+							delta?: Record<string, { inc?: number; dec?: number }>;
+						},
+					) {
+						const row = col.get(id);
+						if (!row) return { applied: false as const };
+						for (const [k, v] of Object.entries(args.where)) {
+							if (row[k] !== v) return { applied: false as const };
+						}
+						const next: Row = { ...row, ...(args.set ?? {}) };
+						for (const [k, d] of Object.entries(args.delta ?? {})) {
+							const base = typeof next[k] === "number" ? (next[k] as number) : 0;
+							next[k] = base + (d.inc ?? 0) - (d.dec ?? 0);
+						}
+						versioned.write(id, next);
+						return { applied: true as const, data: next };
 					},
 				};
 			},
@@ -307,5 +328,17 @@ export async function liveStock(
 	if (!record) return null;
 	const fields = normalizeProductFields(record.data as Record<string, unknown>);
 	const variant = variantId ? await getVariant(ctx, variantId) : null;
-	return readStock(ctx, stockTarget(productId, fields, variant));
+	if (variant && variant.stockQuantity !== null) {
+		return readLiveOnHand(ctx, productId, {
+			variantId: variant.id,
+			contentQuantity: variant.stockQuantity,
+			...(variant.updatedAt ? { baselineAt: variant.updatedAt } : {}),
+		});
+	}
+	if (!isTrackedProduct(fields)) return null;
+	const stamp = recordStamp(record);
+	return readLiveOnHand(ctx, productId, {
+		contentQuantity: fields.stockQuantity,
+		...(stamp ? { baselineAt: stamp } : {}),
+	});
 }

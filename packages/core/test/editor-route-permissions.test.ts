@@ -14,6 +14,7 @@ const EDITOR_ROUTES = [
 	"admin/orders",
 	"admin/orders/item",
 	"admin/orders/status",
+	"admin/stock/set",
 	"admin/customers",
 	"admin/customers/item",
 	"admin/coupons",
@@ -63,7 +64,6 @@ const ADMIN_ONLY_ROUTES = [
 	"admin/stripe/ping",
 	"admin/payments/check-connection",
 	"admin/stock",
-	"admin/stock/set",
 	"admin/stock/drafts",
 ];
 

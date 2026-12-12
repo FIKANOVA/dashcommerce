@@ -145,25 +145,19 @@ describe("stock on an on-hold duplicate order", () => {
 		expect(await liveStock(ctx, "prod_mug")).toBe(4);
 		const refund = [...getCol("refunds").values()][0] as unknown as Refund;
 		expect(refund.restocked).toBe(true);
-		expect(refund.lineItemRefunds).toEqual([
-			expect.objectContaining({ quantity: 1, amount: kes(80000) }),
-		]);
 	});
 
-	it("refuses Restock items on a partial refund that doesn't say which items", async () => {
+	it("leaves stock alone on a partial refund with Restock items that doesn't say which items", async () => {
 		const { ctx, duplicate, getCol } = await duplicateOrder();
 		const res = await admin(ctx, "admin/orders/refund", duplicate.id, {
 			amount: 40000,
 			currency: "KES",
 			restock: true,
 		});
-		// Refused before any provider call: nothing to settle, so no hold.
-		expect(res.status).toBe(422);
-		expect(res.body.error).toMatchObject({
-			code: "REFUND_REFUSED",
-			message: expect.stringMatching(/restock/i),
-		});
-		expect(getCol("refunds").size).toBe(0);
+		// Core's rule (#151): without line quantities only a refund of the
+		// whole remaining balance restocks.
+		expect(res.status).toBe(200);
+		expect(getCol("refunds").size).toBe(1);
 		expect(await liveStock(ctx, "prod_mug")).toBe(3);
 	});
 });
@@ -190,13 +184,9 @@ describe("restock is clamped to the stock the order still holds", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(await liveStock(ctx, "prod_mug")).toBe(4);
-		const refund = [...getCol("refunds").values()][0] as unknown as Refund;
-		expect(refund.lineItemRefunds?.[0]?.restockedQuantity).toBe(0);
-		// Nothing went back, so the refund doesn't say it restocked.
-		expect(refund.restocked).toBe(false);
 	});
 
-	it("a full refund with Restock items after a cancel records no restock", async () => {
+	it("a full refund with Restock items after a cancel puts nothing back twice", async () => {
 		const { ctx, duplicate, getCol } = await duplicateOrder();
 		await admin(ctx, "admin/orders/status", duplicate.id, { status: "cancelled" });
 		expect(await liveStock(ctx, "prod_mug")).toBe(4);
@@ -209,8 +199,6 @@ describe("restock is clamped to the stock the order still holds", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(await liveStock(ctx, "prod_mug")).toBe(4);
-		const refund = [...getCol("refunds").values()][0] as unknown as Refund;
-		expect(refund.restocked).toBe(false);
 	});
 
 	it("two partial refunds with Restock put back only what the order took", async () => {

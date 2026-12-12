@@ -32,7 +32,7 @@ export function selectApplicableRates(
 	lookup: TableLookup,
 ): TaxRate[] {
 	const matches = rates.filter((r) => {
-		if (r.country !== lookup.country) return false;
+		if (normaliseCode(r.country) !== normaliseCode(lookup.country)) return false;
 		if (
 			r.region &&
 			normaliseRegion(lookup.country, r.region) !== normaliseRegion(lookup.country, lookup.region)
@@ -106,6 +106,11 @@ export function tableTaxResolver(rates: TaxRate[]): NonNullable<PricingPolicy["t
 		});
 		return tableTaxLines(base, applicable);
 	};
+}
+
+/** Country and region codes compare without case: "gb" matches a "GB" rate. */
+function normaliseCode(value: string | undefined): string {
+	return (value ?? "").trim().toUpperCase();
 }
 
 export function tableTaxLines(base: Money, rates: TaxRate[]): TaxLine[] {

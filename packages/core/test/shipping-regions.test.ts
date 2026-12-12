@@ -220,6 +220,13 @@ describe("regions checked against the zones", () => {
 			priority: 0,
 		});
 		const sessionId = await newCart(ctx);
+		// A delivered item, so tax follows the shipping address (a digital-only
+		// cart is taxed where the billing address is).
+		const stored = (await ctx.kv.get<CartState>(`cart:${sessionId}`)) as CartState;
+		await ctx.kv.set(`cart:${sessionId}`, {
+			...stored,
+			items: stored.items.map((item) => ({ ...item, isDigital: false })),
+		});
 		const res = await call("cart/shipping-address", sessionId, { address: address("Nairobi City") });
 		const cart = res.body.cart as CartState;
 		expect(cart.shippingAddress?.region).toBe("30");

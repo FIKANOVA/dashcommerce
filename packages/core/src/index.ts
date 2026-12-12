@@ -270,6 +270,7 @@ export type {
 	ShippingMethodType,
 	ShippingRateOption,
 	ShippingZone,
+	StockLevel,
 	StockLock,
 	StockLockEntry,
 	StockStatus,

@@ -101,11 +101,19 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		indexes: ["productId", "variantId", "orderId", "createdAt"],
 	},
 	/**
-	 * Live stock, one record per product or variant (see
-	 * `inventory/stock.ts`). Id is `productId` or `productId:variantId`.
+	 * Live on-hand quantity, one row per product or variant.
+	 *
+	 * Product `stock_quantity` (and variant `stockQuantity`) is the
+	 * merchant-set baseline. Plugin `content.update` on EmDash 1.6 stages
+	 * a draft on revisioned collections, so sales cannot write live
+	 * content. This collection is additive; existing shops create a row
+	 * on first movement from the live content value.
+	 *
+	 * `rev` and `updatedAt` are indexed so a compare-and-set can guard
+	 * the row. `onHand` is not queried.
 	 */
 	stock_levels: {
-		indexes: ["productId", "variantId", "updatedAt"],
+		indexes: ["productId", "variantId", "rev", "updatedAt"],
 	},
 	download_grants: {
 		indexes: ["orderId", "customerEmail", "expiresAt"],

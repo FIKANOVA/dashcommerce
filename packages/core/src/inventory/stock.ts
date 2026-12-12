@@ -1,432 +1,471 @@
 /**
- * Live stock, owned by DashCommerce.
+ * Live stock in plugin storage.
  *
- * Why: on EmDash 1.6 a plugin's `ctx.content.update` on a collection with
- * revisions (products have them) stages a draft revision instead of
- * changing the live row. Writing stock to the product therefore never
- * changed the live number, and left a stock draft on the product. So
- * DashCommerce keeps the live count itself and never writes stock to
- * content.
+ * Product content on EmDash 1.6 is revisioned. Plugin `content.update`
+ * goes through `updateDraftAware`, which stages a draft and leaves the
+ * live row alone. `content.get` then keeps returning the published
+ * number, so a sale that writes `stock_quantity` never lowers what
+ * checkout reads. `content.publish` needs `_rev` and would also publish
+ * any merchant draft on that product. EmDash 0.37 and 1.1-1.5 expose
+ * the same `content.update` shape and no live-field write.
  *
- * One stock record per product, or per variant, in `ctx.storage.stock_levels`:
- *
- *   { productId, variantId?, baseline, baselineAt, onHand, updatedAt }
- *
- * - `baseline` is the merchant's number: the product's live `stock_quantity`
- *   (or the variant's `stockQuantity`) when the record was created or last
- *   reset.
- * - Every stock movement is appended to `inventory_ledger` (append-only).
- * - Live stock = baseline + the sum of ledger deltas since `baselineAt`.
- *   Two orders paid together each append their own row, so neither can
- *   overwrite the other's decrement. `onHand` on the record is a cached
- *   copy for listings; it is recomputed from the ledger on every read.
- * - When the merchant's number changes (a product publish with a new
- *   `stock_quantity`, or a variant saved with a new `stockQuantity`), it
- *   becomes the new baseline and earlier ledger rows stop counting. A draft
- *   save doesn't change the live row, so it never resets stock.
- *
- * Records are created lazily on first read, so existing shops need no
- * migration: a first record counts the ledger rows that never reached the
- * live number (see `firstRecord`). Reads that sum many rows roll the old
- * ones into the baseline, so a read stays short. `locationId` is reserved for multi-location stock.
+ * DashCommerce therefore owns on-hand quantity in `stock_levels`. The
+ * published `stock_quantity` (or variant `stockQuantity`) is the
+ * merchant-set baseline. A row is created on first movement; a later
+ * published edit of that content field resets the row. Writes use
+ * `updateIf` / `compareAndSet` when the host provides them, and fall
+ * back to `put` on EmDash 0.37.
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import type { InventoryLedgerReason, ProductFields, ProductVariant } from "../types";
-import { ledgerNewestFirst, putLedgerEntry, scanLedgerSince } from "./ledger";
+import { normalizeProductFields } from "../products/normalize";
+import { getVariant } from "../products/variants";
+import type { ProductFields, StockLevel } from "../types";
 
-export interface StockRecord {
-	productId: string;
-	variantId?: string;
-	/** Reserved for multi-location stock. Absent means the shop's only location. */
-	locationId?: string;
-	/** Live count when the record was last written (not kept up to date). */
-	onHand: number;
-	/**
-	 * The count at `baselineAt`. Starts as the merchant's number; a roll-up
-	 * folds old ledger rows into it.
-	 */
-	baseline: number;
-	/** Ledger rows created at or after this time count on top of `baseline`. */
-	baselineAt: string;
-	/**
-	 * The merchant's number this record follows. When the live number
-	 * differs, the merchant changed it and stock resets. Absent on records
-	 * written before roll-ups, where it equals `baseline`.
-	 */
-	merchantQuantity?: number;
-	/** When the merchant's number was last taken as the count. */
-	resetAt?: string;
-	updatedAt: string;
-}
-
-/** Rows a read sums before it rolls the older ones into the baseline. */
-export const ROLLUP_ROWS = 50;
-/**
- * Only rows at least this old are rolled up, so a row still being written
- * (its time is set before it is stored) is never folded in and lost.
- */
-export const ROLLUP_SETTLE_MS = 60_000;
-
-/** What to read: a product (or one of its variants) and the merchant's number for it. */
-export interface StockTarget {
-	productId: string;
-	variantId?: string;
-	/**
-	 * The live merchant number: the product's `stock_quantity` (when
-	 * `manage_stock` is on) or the variant's `stockQuantity`. `null` means
-	 * stock isn't tracked.
-	 */
-	merchantQuantity: number | null;
-}
-
-type StockStore = StorageCollection<StockRecord>;
-
-function store(ctx: PluginContext): StockStore {
-	return (ctx.storage as unknown as { stock_levels: StockStore }).stock_levels;
-}
-
-/** Storage id of a stock record. A location key can be appended later. */
-export function stockKey(productId: string, variantId?: string): string {
-	return variantId ? `${productId}:${variantId}` : productId;
-}
-
-/** The merchant's number for a product, or null when the product doesn't track stock. */
-export function productMerchantQuantity(fields: ProductFields): number | null {
-	return fields.manageStock && fields.stockQuantity !== null ? fields.stockQuantity : null;
-}
-
-/**
- * Target for a variant when one is given, else for the product. A variant
- * tracks stock when its `stockQuantity` is a number, whatever the product's
- * `manage_stock` says (as before).
- */
-export function stockTarget(
-	productId: string,
-	fields: ProductFields | null,
-	variant?: ProductVariant | null,
-): StockTarget {
-	if (variant) {
-		return { productId, variantId: variant.id, merchantQuantity: variant.stockQuantity };
+export class OversoldError extends Error {
+	constructor(
+		public readonly productId: string,
+		public readonly variantId: string | undefined,
+		public readonly requested: number,
+		public readonly available: number,
+	) {
+		super(
+			`Oversold: product ${productId}${variantId ? ` variant ${variantId}` : ""} requested ${requested} but only ${available} available`,
+		);
+		this.name = "OversoldError";
 	}
-	return { productId, merchantQuantity: fields ? productMerchantQuantity(fields) : null };
 }
 
-function recordFor(
-	target: StockTarget,
-	quantity: number,
-	baseline: number,
-	baselineAt: string,
-	now: string,
-): StockRecord {
+type StockStore = StorageCollection<StockLevel> & {
+	getMany?(ids: string[]): Promise<Map<string, StockLevel>>;
+	getVersioned?(id: string): Promise<{ value: StockLevel; revision: string } | null>;
+	compareAndSet?(
+		id: string,
+		expectedRevision: string | null,
+		data: StockLevel,
+	): Promise<{ applied: boolean; revision?: string }>;
+	updateIf?(
+		id: string,
+		args: {
+			where: Record<string, unknown>;
+			set?: Partial<StockLevel>;
+			delta?: { onHand?: { inc: number } | { dec: number } };
+		},
+	): Promise<{ applied: true; data: StockLevel } | { applied: false }>;
+};
+
+const WRITE_ATTEMPTS = 8;
+
+function jitterDelayMs(attempt: number): number {
+	const base = Math.min(32, 4 * 2 ** attempt);
+	return Math.floor(base / 2 + Math.random() * base);
+}
+
+async function waitBeforeRetry(attempt: number): Promise<void> {
+	if (attempt >= WRITE_ATTEMPTS - 1) return;
+	await new Promise((resolve) => setTimeout(resolve, jitterDelayMs(attempt)));
+}
+
+export function stockLevelId(productId: string, variantId?: string): string {
+	return variantId ? `v:${variantId}` : `p:${productId}`;
+}
+
+export function nextRev(row: StockLevel | null | undefined): number {
+	return (row?.rev ?? 0) + 1;
+}
+
+function store(ctx: PluginContext): StockStore | null {
+	const collections = ctx.storage as unknown as { stock_levels?: StockStore };
+	return collections.stock_levels ?? null;
+}
+
+export function isTrackedProduct(fields: ProductFields): boolean {
+	return fields.manageStock === true && fields.stockQuantity !== null;
+}
+
+/**
+ * Available units from a content baseline plus an optional live row.
+ * Null when the product/variant is not tracking stock.
+ */
+export function availableOnHand(
+	contentQuantity: number | null,
+	row: StockLevel | null | undefined,
+): number | null {
+	if (contentQuantity === null) return null;
+	return row && row.baseline === contentQuantity ? row.onHand : contentQuantity;
+}
+
+export async function getStockLevel(
+	ctx: PluginContext,
+	productId: string,
+	variantId?: string,
+): Promise<StockLevel | null> {
+	const levels = store(ctx);
+	if (!levels) return null;
+	return (await levels.get(stockLevelId(productId, variantId))) ?? null;
+}
+
+export async function getStockLevels(
+	ctx: PluginContext,
+	ids: string[],
+): Promise<Map<string, StockLevel>> {
+	const levels = store(ctx);
+	const out = new Map<string, StockLevel>();
+	if (!levels || ids.length === 0) return out;
+	if (typeof levels.getMany === "function") {
+		const rows = await levels.getMany(ids);
+		for (const [id, row] of rows) out.set(id, row);
+		return out;
+	}
+	const found = await Promise.all(ids.map(async (id) => [id, await levels.get(id)] as const));
+	for (const [id, row] of found) {
+		if (row) out.set(id, row);
+	}
+	return out;
+}
+
+/** Stamp on an EmDash content record or variant row used to order baselines. */
+export function recordStamp(record: unknown): string | undefined {
+	if (!record || typeof record !== "object") return undefined;
+	const r = record as { updatedAt?: unknown; _rev?: unknown; revision?: unknown };
+	if (typeof r.updatedAt === "string" && r.updatedAt.length > 0) return r.updatedAt;
+	if (typeof r._rev === "string" && r._rev.length > 0) return r._rev;
+	if (typeof r.revision === "string" && r.revision.length > 0) return r.revision;
+	return undefined;
+}
+
+export interface TrackedBaseline {
+	baseline: number;
+	baselineAt?: string;
+	lowStockThreshold?: number | null;
+	previousBelowThresholdAt?: string | null;
+}
+
+/** Published quantity plus its content/variant stamp, or null when untracked. */
+export async function loadTrackedBaseline(
+	ctx: PluginContext,
+	productId: string,
+	variantId?: string,
+): Promise<TrackedBaseline | null> {
+	if (variantId) {
+		const variant = await getVariant(ctx, variantId);
+		if (!variant || variant.stockQuantity === null) return null;
+		return {
+			baseline: variant.stockQuantity,
+			...(variant.updatedAt ? { baselineAt: variant.updatedAt } : {}),
+		};
+	}
+	if (!ctx.content) return null;
+	const record = await ctx.content.get("products", productId);
+	if (!record) return null;
+	const fields = normalizeProductFields(record.data as Record<string, unknown>);
+	if (!isTrackedProduct(fields) || fields.stockQuantity === null) return null;
+	const stamp = recordStamp(record);
 	return {
-		productId: target.productId,
-		...(target.variantId ? { variantId: target.variantId } : {}),
-		onHand: baseline,
-		baseline,
-		baselineAt,
-		merchantQuantity: quantity,
-		resetAt: now,
-		updatedAt: now,
+		baseline: fields.stockQuantity,
+		...(stamp ? { baselineAt: stamp } : {}),
+		lowStockThreshold: fields.lowStockThreshold,
+		previousBelowThresholdAt: fields.belowThresholdAt,
 	};
 }
 
-function followedNumber(record: StockRecord): number {
-	return record.merchantQuantity ?? record.baseline;
-}
-
-/** One millisecond after `iso`, as ISO. */
-function justAfter(iso: string): string {
-	return new Date(Date.parse(iso) + 1).toISOString();
-}
-
 /**
- * A record for a product or variant that has none yet.
- *
- * Shops upgrading from a version that wrote stock to the product: on
- * EmDash 1.6 those writes became drafts, so ledger rows never reached the
- * live number. Each row recorded `newStockLevel` = the number it read +
- * `delta`, so `newStockLevel - delta` is the live number when it was
- * written. Reading the ledger newest first, the rows written against the
- * same number are counted; the first row written against another number
- * marks where the merchant set it, and older rows don't count. Only the
- * ledger is used, so a later unrelated publish doesn't hide those sales.
- *
- * - Usually that number is today's live number.
- * - Guard against counting twice: where the old writes did reach the live
- *   number (a collection without revisions, or a variant in plugin
- *   storage), rows chain (each read the level the one before wrote) and
- *   the newest wrote today's live number. Nothing is added then.
- * - A publish that pushed a stale stock draft live also leaves the newest
- *   row's level as the live number, but the rows don't chain: they all
- *   read the earlier number. Those rows are counted from that number.
- *
- * The rows counted are folded into `baseline`, with `baselineAt` just after
- * the newest row, so later reads start there.
+ * If a live row still holds an older published quantity, persist a reset
+ * so toggling the content number and back cannot revive the old on-hand.
  */
-async function firstRecord(ctx: PluginContext, target: StockTarget, now: Date): Promise<StockRecord> {
-	const quantity = target.merchantQuantity as number;
-	const nowIso = now.toISOString();
-	const rows = ledgerNewestFirst(ctx, target.productId, target.variantId);
-	const first = await rows.next();
-	if (first.done) return recordFor(target, quantity, quantity, nowIso, nowIso);
-	const newest = first.value;
-	const after = justAfter(newest.createdAt);
-	const second = await rows.next();
-	const readOf = (r: { newStockLevel: number; delta: number }) => r.newStockLevel - r.delta;
-
-	let anchor = quantity;
-	if (newest.newStockLevel === quantity) {
-		const chained = second.done || second.value.newStockLevel === readOf(newest);
-		if (chained) {
-			await rows.return(undefined);
-			return recordFor(target, quantity, quantity, after, nowIso);
-		}
-		anchor = readOf(newest);
-	}
-	let moved = 0;
-	let row: IteratorResult<{ newStockLevel: number; delta: number }> = first;
-	let next: IteratorResult<{ newStockLevel: number; delta: number }> = second;
-	while (!row.done && readOf(row.value) === anchor) {
-		moved += row.value.delta;
-		row = next;
-		next = row.done ? row : await rows.next();
-	}
-	await rows.return(undefined);
-	return recordFor(target, quantity, anchor + moved, after, nowIso);
-}
-
-/**
- * Conditional-write calls EmDash 1.6's plugin storage offers. Older EmDash
- * versions don't have them, so they're optional and checked at run time.
- */
-interface VersionedStore {
-	getVersioned?(key: string): Promise<{ value: StockRecord; revision: string } | null>;
-	compareAndSet?(
-		key: string,
-		expected: string | null,
-		data: StockRecord,
-	): Promise<{ applied: boolean }>;
-}
-
-interface Versioned {
-	record: StockRecord;
-	/** Storage revision for a conditional write, or null when the store has none. */
-	revision: string | null;
-}
-
-async function getRecord(ctx: PluginContext, key: string): Promise<Versioned | null> {
-	const s = store(ctx) as StockStore & VersionedStore;
-	if (typeof s.getVersioned === "function") {
-		const v = await s.getVersioned(key);
-		return v ? { record: v.value, revision: v.revision } : null;
-	}
-	const record = await s.get(key);
-	return record ? { record, revision: null } : null;
-}
-
-/**
- * Write only if the record is still at `expected` (null: still absent).
- * Returns false when someone else wrote first, or when the store can't do
- * conditional writes (the write is then skipped, never forced).
- */
-async function writeIf(
-	ctx: PluginContext,
-	key: string,
-	expected: string | null,
-	data: StockRecord,
-): Promise<boolean> {
-	const s = store(ctx) as StockStore & VersionedStore;
-	if (typeof s.compareAndSet !== "function") {
-		if (expected !== null) return false;
-		await s.put(key, data);
-		return true;
-	}
-	return (await s.compareAndSet(key, expected, data)).applied;
-}
-
-/**
- * The stock record for a target: created on first use (see `firstRecord`),
- * and reset to the merchant's number when that number changed. Returns
- * null when stock isn't tracked. `revision` is null after a reset.
- */
-async function currentRecord(
-	ctx: PluginContext,
-	target: StockTarget,
-	now: Date,
-): Promise<Versioned | null> {
-	if (target.merchantQuantity === null) return null;
-	const key = stockKey(target.productId, target.variantId);
-	const got = await getRecord(ctx, key);
-	if (got && followedNumber(got.record) === target.merchantQuantity) return got;
-	if (got) {
-		// The merchant changed the number: it is the count from now.
-		const nowIso = now.toISOString();
-		const reset = recordFor(target, target.merchantQuantity, target.merchantQuantity, nowIso, nowIso);
-		if (got.revision !== null) {
-			// Only if nobody reset it since we read it: a second reset would move
-			// the baseline past a sale made in between and stop counting it.
-			await writeIf(ctx, key, got.revision, reset);
-			return (await getRecord(ctx, key)) ?? { record: reset, revision: null };
-		}
-		await store(ctx).put(key, reset);
-		return { record: reset, revision: null };
-	}
-	const fresh = await firstRecord(ctx, target, now);
-	if (await writeIf(ctx, key, null, fresh)) return getRecord(ctx, key);
-	// Another reader created it at the same moment: use theirs.
-	return getRecord(ctx, key);
-}
-
-/** Live stock and the record it was counted from. */
-export interface StockReading {
-	onHand: number;
-	record: StockRecord;
-}
-
-/**
- * Live stock for a target with its record, or null when untracked.
- *
- * When more than `ROLLUP_ROWS` rows were summed, rows older than
- * `ROLLUP_SETTLE_MS` are folded into the baseline with a conditional write:
- * the count stays the same, later reads scan fewer rows, and of two readers
- * rolling up at once only one write lands.
- */
-export async function readStockDetail(
-	ctx: PluginContext,
-	target: StockTarget,
-	now: Date = new Date(),
-): Promise<StockReading | null> {
-	const got = await currentRecord(ctx, target, now);
-	if (!got) return null;
-	const { record, revision } = got;
-	const settledBefore = new Date(now.getTime() - ROLLUP_SETTLE_MS).toISOString();
-	const scan = await scanLedgerSince(
-		ctx,
-		target.productId,
-		target.variantId,
-		record.baselineAt,
-		settledBefore,
-	);
-	const onHand = record.baseline + scan.sum;
-	if (scan.count > ROLLUP_ROWS && scan.newestSettledAt && revision !== null) {
-		const rolled: StockRecord = {
-			...record,
-			onHand,
-			baseline: record.baseline + scan.settledSum,
-			baselineAt: justAfter(scan.newestSettledAt),
-			updatedAt: now.toISOString(),
-		};
-		await writeIf(ctx, stockKey(target.productId, target.variantId), revision, rolled);
-	}
-	return { onHand, record };
-}
-
-/**
- * Live stock for a target: baseline + ledger deltas since the baseline.
- * `null` when stock isn't tracked.
- */
-export async function readStock(
-	ctx: PluginContext,
-	target: StockTarget,
-	now: Date = new Date(),
-): Promise<number | null> {
-	return (await readStockDetail(ctx, target, now))?.onHand ?? null;
-}
-
-export interface MoveInput {
-	delta: number;
-	reason: InventoryLedgerReason;
-	orderId?: string;
-	refundId?: string;
-	userId?: string;
-	note?: string;
-}
-
-/**
- * Record a stock movement: one ledger row, appended. `before` is the live
- * count the caller read; it only fills the row's `newStockLevel`. The
- * record isn't rewritten, so a concurrent movement can't be lost.
- */
-export async function moveStock(
-	ctx: PluginContext,
-	target: StockTarget,
-	before: number,
-	move: MoveInput,
-): Promise<number> {
-	const after = before + move.delta;
-	await putLedgerEntry(ctx, {
-		productId: target.productId,
-		...(target.variantId ? { variantId: target.variantId } : {}),
-		delta: move.delta,
-		newStockLevel: after,
-		reason: move.reason,
-		...(move.orderId ? { orderId: move.orderId } : {}),
-		...(move.refundId ? { refundId: move.refundId } : {}),
-		...(move.userId ? { userId: move.userId } : {}),
-		...(move.note ? { note: move.note } : {}),
-	});
-	return after;
-}
-
-/**
- * Admin: set live stock to `quantity`. Appended to the ledger as an
- * adjustment (the difference), so a sale at the same moment still counts.
- * Returns null when stock isn't tracked for the target.
- */
-export async function setStock(
-	ctx: PluginContext,
-	target: StockTarget,
-	quantity: number,
-	opts: { userId?: string; note?: string } = {},
-): Promise<number | null> {
-	const before = await readStock(ctx, target);
-	if (before === null) return null;
-	if (before === quantity) return before;
-	return moveStock(ctx, target, before, {
-		delta: quantity - before,
-		reason: "admin_adjustment",
-		...(opts.userId ? { userId: opts.userId } : {}),
-		...(opts.note ? { note: opts.note } : {}),
-	});
-}
-
-/**
- * A product was published (or saved straight to live). If its live
- * `stock_quantity` differs from the number the record follows, that number
- * becomes the count now; earlier ledger rows stop counting. With no record
- * yet, one is created from the ledger (see `firstRecord`), never "now". `fields` must
- * come from the product's live row, never a draft.
- */
-export async function resetFromLiveProduct(
+export async function observePublishedQuantity(
 	ctx: PluginContext,
 	productId: string,
-	fields: ProductFields,
-	now: Date = new Date(),
-): Promise<"created" | "reset" | "unchanged" | "untracked"> {
-	const quantity = productMerchantQuantity(fields);
-	if (quantity === null) return "untracked";
-	const existing = await getRecord(ctx, stockKey(productId));
-	if (existing && followedNumber(existing.record) === quantity) return "unchanged";
-	await currentRecord(ctx, { productId, merchantQuantity: quantity }, now);
-	return existing ? "reset" : "created";
+	opts: { variantId?: string; contentQuantity: number; baselineAt?: string },
+): Promise<StockLevel | null> {
+	const levels = store(ctx);
+	if (!levels) return null;
+	const id = stockLevelId(productId, opts.variantId);
+	for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+		const row = (await levels.get(id)) ?? null;
+		if (!row || row.baseline === opts.contentQuantity) return row;
+		const now = new Date().toISOString();
+		const next: StockLevel = {
+			productId,
+			...(opts.variantId ? { variantId: opts.variantId } : {}),
+			onHand: opts.contentQuantity,
+			baseline: opts.contentQuantity,
+			baselineAt: opts.baselineAt ?? now,
+			belowThresholdAt: null,
+			rev: nextRev(row),
+			updatedAt: now,
+		};
+		if (await commitRow(levels, id, row, next)) return next;
+		await waitBeforeRetry(attempt);
+	}
+	return (await levels.get(id)) ?? null;
+}
+
+export async function readLiveOnHand(
+	ctx: PluginContext,
+	productId: string,
+	opts: { variantId?: string; contentQuantity: number | null; baselineAt?: string },
+): Promise<number | null> {
+	if (opts.contentQuantity === null) return null;
+	const observed = await observePublishedQuantity(ctx, productId, {
+		contentQuantity: opts.contentQuantity,
+		...(opts.variantId ? { variantId: opts.variantId } : {}),
+		...(opts.baselineAt ? { baselineAt: opts.baselineAt } : {}),
+	});
+	return availableOnHand(opts.contentQuantity, observed);
+}
+
+export interface AdjustStockInput {
+	productId: string;
+	variantId?: string;
+	/** Published content quantity used as the baseline. */
+	baseline: number;
+	/** Content/variant stamp for this baseline; older stamps cannot overwrite newer ones. */
+	baselineAt?: string;
+	delta: number;
+	lowStockThreshold?: number | null;
+	previousBelowThresholdAt?: string | null;
+}
+
+export interface AdjustStockResult {
+	onHand: number;
+	belowThreshold: boolean;
+	belowThresholdAt: string | null;
 }
 
 /**
- * How many units a shopper may buy: 0 when sold out, the live count when
- * stock is tracked and backorders are off, or null for no limit. Follows
- * the merchant's `stock_status` ("Out of stock" stops sales unless
- * backorders are "yes"), like checkout does.
+ * Apply `delta` to live on-hand (negative = sale). Throws `OversoldError`
+ * when a negative delta would drive stock below zero. Concurrent writers
+ * retry; a lost race on a host without compare-and-set falls back to `put`.
  */
-export function buyableQuantity(fields: ProductFields, onHand: number | null): number | null {
-	if (fields.stockStatus === "outofstock" && fields.backorders !== "yes") return 0;
-	if (onHand !== null && fields.backorders === "no") return Math.max(0, onHand);
-	return null;
+export async function adjustLiveStock(
+	ctx: PluginContext,
+	input: AdjustStockInput,
+): Promise<AdjustStockResult> {
+	const levels = store(ctx);
+	if (!levels) {
+		throw new Error("stock_levels storage is not available");
+	}
+	const id = stockLevelId(input.productId, input.variantId);
+	let lastError: unknown;
+	for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+		try {
+			const result = await attemptAdjust(levels, id, input);
+			if (result) return result;
+		} catch (err) {
+			if (err instanceof OversoldError) throw err;
+			lastError = err;
+		}
+		await waitBeforeRetry(attempt);
+	}
+	throw lastError instanceof Error
+		? lastError
+		: new Error(
+				`Stock write did not land after ${WRITE_ATTEMPTS} attempts for ${id}`,
+			);
 }
 
-/** Shopper-facing message when `wanted` units can't be bought, else null. */
-export function shortfallMessage(buyable: number | null, wanted: number): string | null {
-	if (buyable === null || wanted <= buyable) return null;
-	if (buyable === 0) return "This product is out of stock.";
-	return `Only ${buyable} left in stock.`;
+export interface SetLiveOnHandInput {
+	productId: string;
+	variantId?: string;
+	/** Published content quantity this set is bound to. */
+	baseline: number;
+	baselineAt?: string;
+	onHand: number;
+	lowStockThreshold?: number | null;
+	previousBelowThresholdAt?: string | null;
+}
+
+export interface SetLiveOnHandResult extends AdjustStockResult {
+	previousOnHand: number;
+	delta: number;
+}
+
+/**
+ * Set live on-hand to an absolute quantity, bound to the current
+ * published baseline. Used by the admin restock action so a merchant
+ * can put stock back to the same number as the published field
+ * (EmDash treats an unchanged document as a no-op, so republishing
+ * 10 after selling 3 does not reset the row).
+ */
+export async function setLiveOnHand(
+	ctx: PluginContext,
+	input: SetLiveOnHandInput,
+): Promise<SetLiveOnHandResult> {
+	if (!Number.isInteger(input.onHand) || input.onHand < 0) {
+		throw new Error("onHand must be a non-negative integer");
+	}
+	const levels = store(ctx);
+	if (!levels) {
+		throw new Error("stock_levels storage is not available");
+	}
+	const id = stockLevelId(input.productId, input.variantId);
+	let lastError: unknown;
+	for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+		try {
+			const result = await attemptSet(levels, id, input);
+			if (result) return result;
+		} catch (err) {
+			lastError = err;
+		}
+		await waitBeforeRetry(attempt);
+	}
+	throw lastError instanceof Error
+		? lastError
+		: new Error(
+				`Stock write did not land after ${WRITE_ATTEMPTS} attempts for ${id}`,
+			);
+}
+
+function isStaleBaseline(input: AdjustStockInput, row: StockLevel): boolean {
+	if (row.baseline === input.baseline) return false;
+	const inputAt = input.baselineAt;
+	const rowAt = row.baselineAt ?? undefined;
+	if (inputAt && rowAt) return inputAt < rowAt;
+	if (!inputAt && rowAt) return true;
+	return false;
+}
+
+async function commitRow(
+	levels: StockStore,
+	id: string,
+	row: StockLevel | null,
+	next: StockLevel,
+): Promise<boolean> {
+	if (!row) {
+		if (typeof levels.compareAndSet === "function") {
+			const res = await levels.compareAndSet(id, null, next);
+			return res.applied;
+		}
+		await levels.put(id, next);
+		return true;
+	}
+
+	if (typeof levels.updateIf === "function") {
+		const where =
+			typeof row.rev === "number" ? { rev: row.rev } : { updatedAt: row.updatedAt };
+		const res = await levels.updateIf(id, { where, set: next });
+		return res.applied;
+	}
+
+	if (typeof levels.getVersioned === "function" && typeof levels.compareAndSet === "function") {
+		const snap = await levels.getVersioned(id);
+		if (!snap) return false;
+		if (snap.value.onHand !== row.onHand || snap.value.baseline !== row.baseline) {
+			return false;
+		}
+		const res = await levels.compareAndSet(id, snap.revision, next);
+		return res.applied;
+	}
+
+	await levels.put(id, next);
+	return true;
+}
+
+async function attemptAdjust(
+	levels: StockStore,
+	id: string,
+	input: AdjustStockInput,
+): Promise<AdjustStockResult | null> {
+	const row = (await levels.get(id)) ?? null;
+	const stale = row ? isStaleBaseline(input, row) : false;
+	const keepRow = Boolean(row && (row.baseline === input.baseline || stale));
+	const start = keepRow && row ? row.onHand : input.baseline;
+	const nextBaseline = keepRow && row ? row.baseline : input.baseline;
+	const nextBaselineAt = keepRow && row ? (row.baselineAt ?? input.baselineAt) : input.baselineAt;
+	if (input.delta < 0 && start + input.delta < 0) {
+		throw new OversoldError(
+			input.productId,
+			input.variantId,
+			-input.delta,
+			start,
+		);
+	}
+	const onHand = start + input.delta;
+	const now = new Date().toISOString();
+	let belowThresholdAt: string | null =
+		keepRow && row ? (row.belowThresholdAt ?? null) : null;
+	if (input.previousBelowThresholdAt !== undefined && belowThresholdAt === null) {
+		belowThresholdAt = input.previousBelowThresholdAt;
+	}
+	let belowThreshold = false;
+	const threshold = input.lowStockThreshold;
+	if (threshold != null) {
+		if (onHand < threshold && belowThresholdAt === null) {
+			belowThresholdAt = now;
+			belowThreshold = true;
+		} else if (onHand >= threshold && belowThresholdAt !== null) {
+			belowThresholdAt = null;
+		}
+	}
+	const next: StockLevel = {
+		productId: input.productId,
+		...(input.variantId ? { variantId: input.variantId } : {}),
+		onHand,
+		baseline: nextBaseline,
+		...(nextBaselineAt ? { baselineAt: nextBaselineAt } : {}),
+		belowThresholdAt,
+		rev: nextRev(row),
+		updatedAt: now,
+	};
+
+	if (!(await commitRow(levels, id, row, next))) return null;
+	return { onHand, belowThreshold, belowThresholdAt };
+}
+
+function thresholdState(
+	onHand: number,
+	threshold: number | null | undefined,
+	previous: string | null,
+	now: string,
+): { belowThreshold: boolean; belowThresholdAt: string | null } {
+	let belowThresholdAt = previous;
+	let belowThreshold = false;
+	if (threshold != null) {
+		if (onHand < threshold && belowThresholdAt === null) {
+			belowThresholdAt = now;
+			belowThreshold = true;
+		} else if (onHand >= threshold && belowThresholdAt !== null) {
+			belowThresholdAt = null;
+		}
+	}
+	return { belowThreshold, belowThresholdAt };
+}
+
+async function attemptSet(
+	levels: StockStore,
+	id: string,
+	input: SetLiveOnHandInput,
+): Promise<SetLiveOnHandResult | null> {
+	const row = (await levels.get(id)) ?? null;
+	const previousOnHand = availableOnHand(input.baseline, row) ?? input.baseline;
+	const now = new Date().toISOString();
+	const priorBelow =
+		row && row.baseline === input.baseline
+			? (row.belowThresholdAt ?? null)
+			: (input.previousBelowThresholdAt ?? null);
+	const { belowThreshold, belowThresholdAt } = thresholdState(
+		input.onHand,
+		input.lowStockThreshold,
+		priorBelow,
+		now,
+	);
+	const next: StockLevel = {
+		productId: input.productId,
+		...(input.variantId ? { variantId: input.variantId } : {}),
+		onHand: input.onHand,
+		baseline: input.baseline,
+		...(input.baselineAt ? { baselineAt: input.baselineAt } : {}),
+		belowThresholdAt,
+		rev: nextRev(row),
+		updatedAt: now,
+	};
+	if (!(await commitRow(levels, id, row, next))) return null;
+	return {
+		onHand: input.onHand,
+		previousOnHand,
+		delta: input.onHand - previousOnHand,
+		belowThreshold,
+		belowThresholdAt,
+	};
 }

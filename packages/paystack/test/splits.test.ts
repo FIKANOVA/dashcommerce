@@ -95,7 +95,7 @@ describe("split at checkout", () => {
 		expect(calls[0]?.body).not.toHaveProperty("split");
 	});
 
-	it("refuses shares that exceed the amount, a missing subaccount or a non-positive share, before calling Paystack", async () => {
+	it("refuses shares that take the whole amount, exceed it, miss a subaccount or aren't positive, before calling Paystack", async () => {
 		const { ctx, calls } = recorder(() => initialised());
 		const tryWith = (allocations: InitCheckoutInput["allocations"]) =>
 			paystackPaymentProvider.initCheckout(ctx, checkoutInput({ allocations }), credentials);
@@ -103,12 +103,70 @@ describe("split at checkout", () => {
 			tryWith([{ vendorId: "v1", accountReference: "ACCT_a", amountMinor: 450001 }]),
 		).rejects.toThrow(/exceed the checkout amount/);
 		await expect(
+			tryWith([
+				{ vendorId: "v1", accountReference: "ACCT_a", amountMinor: 300000 },
+				{ vendorId: "v2", accountReference: "ACCT_b", amountMinor: 150000 },
+			]),
+		).rejects.toThrow(/whole checkout amount/);
+		await expect(
 			tryWith([{ vendorId: "v1", accountReference: " ", amountMinor: 100 }]),
 		).rejects.toThrow(/no Paystack subaccount code/);
 		await expect(
 			tryWith([{ vendorId: "v1", accountReference: "ACCT_a", amountMinor: 0 }]),
 		).rejects.toThrow(/positive integer/);
 		expect(calls).toHaveLength(0);
+	});
+
+	it("marks a refused split so core can tell the shopper", async () => {
+		const { ctx } = recorder(() => initialised());
+		const err = await paystackPaymentProvider
+			.initCheckout(
+				ctx,
+				checkoutInput({
+					allocations: [{ vendorId: "v1", accountReference: "ACCT_a", amountMinor: 450000 }],
+				}),
+				credentials,
+			)
+			.catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(Error);
+		expect((err as { code?: string }).code).toBe("split_not_possible");
+	});
+
+	/** Paystack's answer, seen in test mode, to a shop share below its fee. */
+	const merchantShareRefused = () =>
+		new Response(
+			JSON.stringify({
+				status: false,
+				message: "Merchant share cannot be lower than zero",
+				meta: { nextStep: "Ensure that the value(s) you're passing are valid." },
+				type: "validation_error",
+				code: "invalid_params",
+			}),
+			{ status: 400, headers: { "Content-Type": "application/json" } },
+		);
+
+	it("marks Paystack's refusal of a shop share below its fee as a refused split", async () => {
+		const { ctx } = recorder(() => merchantShareRefused());
+		const err = await paystackPaymentProvider
+			.initCheckout(
+				ctx,
+				checkoutInput({
+					allocations: [{ vendorId: "v1", accountReference: "ACCT_a", amountMinor: 449000 }],
+				}),
+				credentials,
+			)
+			.catch((e: unknown) => e);
+		expect((err as { code?: string }).code).toBe("split_not_possible");
+		expect((err as Error).message).toMatch(/smaller than Paystack's fee/);
+	});
+
+	it("leaves other Paystack errors as they are, and the same error without a split", async () => {
+		const { ctx } = recorder(() => merchantShareRefused());
+		const err = await paystackPaymentProvider
+			.initCheckout(ctx, checkoutInput(), credentials)
+			.catch((e: unknown) => e);
+		expect((err as { code?: string }).code).toBeUndefined();
+		expect((err as Error).name).toBe("PaystackApiError");
 	});
 });
 
@@ -263,15 +321,33 @@ describe("vendor payout onboarding", () => {
 		expect(calls[0]?.url.searchParams.get("bank_code")).toBe("03");
 	});
 
+	it("sends a mobile number typed in international form as Paystack's local digits", async () => {
+		const { ctx, calls } = recorder(() => paystackOk({ account_name: "VENDOR ONE" }));
+		for (const typed of ["+254 712 345-678", "+254712345678", "0712 345 678"]) {
+			await paystackPaymentProvider.resolvePayoutAccount?.(
+				ctx,
+				{ accountNumber: typed, bankCode: "MPESA" },
+				credentials,
+			);
+		}
+		expect(calls.map((c) => c.url.searchParams.get("account_number"))).toEqual([
+			"0712345678",
+			"0712345678",
+			"0712345678",
+		]);
+	});
+
 	it("creates a subaccount and returns only a masked account number", async () => {
 		const { ctx, calls } = recorder((url) =>
 			url.pathname === "/balance"
 				? balanceIn("KES")
-				: paystackOk({
-						subaccount_code: "ACCT_vendorone",
-						account_name: "VENDOR ONE LTD",
-						settlement_bank: "Absa Bank Kenya Plc",
-					}),
+				: url.search
+					? paystackOk([], { pageCount: 1 })
+					: paystackOk({
+							subaccount_code: "ACCT_vendorone",
+							account_name: "VENDOR ONE LTD",
+							settlement_bank: "Absa Bank Kenya Plc",
+						}),
 		);
 		const created = await paystackPaymentProvider.createPayoutAccount?.(
 			ctx,
@@ -287,8 +363,12 @@ describe("vendor payout onboarding", () => {
 			},
 			credentials,
 		);
-		expect(calls.map((c) => c.url.pathname)).toEqual(["/balance", "/subaccount"]);
-		expect(calls[1]?.body).toEqual({
+		expect(calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([
+			"GET /balance",
+			"GET /subaccount",
+			"POST /subaccount",
+		]);
+		expect(calls[2]?.body).toEqual({
 			business_name: "Vendor One",
 			settlement_bank: "03",
 			account_number: "0123456789",
@@ -349,6 +429,82 @@ describe("vendor payout onboarding", () => {
 			),
 		).rejects.toThrow(/pays vendors in Kenya only/);
 		expect(calls.map((c) => c.url.pathname)).toEqual(["/balance"]);
+	});
+
+	describe("a retry after the subaccount was created", () => {
+		const existingRow = {
+			subaccount_code: "ACCT_existing",
+			business_name: "Vendor One",
+			settlement_bank: "M-PESA",
+			account_number: "0712345678",
+			active: 1,
+			is_verified: false,
+		};
+		const setUp = (input: { businessName?: string; list?: () => Response } = {}) => {
+			const { ctx, calls } = recorder((url) => {
+				if (url.pathname === "/balance") return balanceIn("KES");
+				if (url.search)
+					return input.list ? input.list() : paystackOk([existingRow], { pageCount: 1 });
+				return paystackOk({ subaccount_code: "ACCT_new" });
+			});
+			const created = paystackPaymentProvider.createPayoutAccount?.(
+				ctx,
+				{
+					accountNumber: "+254712345678",
+					bankCode: "MPESA",
+					country: "KE",
+					businessName: input.businessName ?? "vendor one",
+					splitType: "percentage",
+					splitValue: 0.1,
+				},
+				credentials,
+			);
+			return { created, calls };
+		};
+
+		it("reuses the subaccount already set up for the account, without creating another", async () => {
+			const { created, calls } = setUp();
+			expect(await created).toEqual({
+				accountReference: "ACCT_existing",
+				accountName: "Vendor One",
+				bankName: "M-PESA",
+				bankCode: "MPESA",
+				country: "KE",
+				maskedAccountNumber: "****5678",
+				verified: false,
+			});
+			expect(calls.some((c) => c.method === "POST")).toBe(false);
+		});
+
+		it("creates a new one for another business on the same account", async () => {
+			const { created, calls } = setUp({ businessName: "Vendor Two" });
+			expect((await created)?.accountReference).toBe("ACCT_new");
+			expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+		});
+
+		it("looks through later pages of subaccounts", async () => {
+			let page = 0;
+			const filler = Array.from({ length: 100 }, (_, i) => ({
+				...existingRow,
+				subaccount_code: `ACCT_other${i}`,
+				account_number: "0700000000",
+			}));
+			const { created } = setUp({
+				list: () => {
+					page += 1;
+					return paystackOk(page === 1 ? filler : [existingRow], { pageCount: 2 });
+				},
+			});
+			expect((await created)?.accountReference).toBe("ACCT_existing");
+		});
+
+		it("creates one when the look-up fails", async () => {
+			const { created } = setUp({
+				list: () =>
+					new Response(JSON.stringify({ status: false, message: "down" }), { status: 500 }),
+			});
+			expect((await created)?.accountReference).toBe("ACCT_new");
+		});
 	});
 
 	it("refuses a flat default split, since Paystack subaccounts take a percentage", async () => {

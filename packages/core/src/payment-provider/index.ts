@@ -24,6 +24,8 @@ export {
 	isCurrencyNotSupportedError,
 	isRefundRefusedError,
 	isSubscriptionActionRefusedError,
+	isSplitNotPossibleError,
+	SplitNotPossibleError,
 } from "./errors";
 export { createMockPaymentProvider } from "./mock-provider";
 export type { MockPaymentProviderOptions } from "./mock-provider";

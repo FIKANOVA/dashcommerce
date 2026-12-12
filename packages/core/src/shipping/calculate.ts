@@ -19,6 +19,11 @@ import type {
 	ShippingZone,
 } from "../types";
 
+/** Country and region codes match whatever their case or surrounding spaces. */
+function normaliseCode(value: string | undefined): string {
+	return (value ?? "").trim().toUpperCase();
+}
+
 /** Why a zone matched an address, from the closest match down. */
 export type ZoneMatchReason = "area" | "postcode" | "region" | "country";
 
@@ -35,11 +40,11 @@ const REASONS: readonly ZoneMatchReason[] = ["country", "region", "postcode", "a
 function matchLevel(address: Address, zone: ShippingZone): 0 | 1 | 2 | 3 | 4 {
 	let level: 0 | 1 | 2 | 3 | 4 = 0;
 	for (const loc of zone.locations) {
-		if (loc.country !== address.country) continue;
+		if (normaliseCode(loc.country) !== normaliseCode(address.country)) continue;
 		const regions = loc.regions ?? [];
 		const postcodes = loc.postcodes ?? [];
 		const areas = loc.areas ?? [];
-		if (regions.length > 0 && !regions.includes(address.region)) continue;
+		if (regions.length > 0 && !regions.some((r) => normaliseCode(r) === normaliseCode(address.region))) continue;
 		if (postcodes.length > 0 && !postcodeMatches(address.postalCode, postcodes)) continue;
 		if (areas.length > 0 && !areaMatches(address.city, areas)) continue;
 		const here =
