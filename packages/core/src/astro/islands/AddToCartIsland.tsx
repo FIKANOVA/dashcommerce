@@ -126,6 +126,10 @@ export default function AddToCartIsland({
 					cartCurrency?: string;
 					switchableCurrencies?: string[];
 				};
+				if (body.code === "insufficient_stock") {
+					setError(body.error ?? "Not enough stock");
+					return;
+				}
 				if (
 					body.code === "currency_not_priced" &&
 					body.cartCurrency &&

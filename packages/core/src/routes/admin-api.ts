@@ -1,4 +1,3 @@
-import { outstandingStock, restoreForOrderItem } from "../inventory/restore";
 import { orderItemFromStorage } from "../orders/order-item-storage";
 /**
  * Admin backend API — every page + widget in `admin/entry.tsx` calls
@@ -32,6 +31,20 @@ import type {
 	VendorPaymentAccount,
 	VendorPayout,
 } from "../types";
+import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
+import { putLedgerEntry } from "../inventory/ledger";
+import { restoreOrderItems } from "../inventory/restore";
+import {
+	availableOnHand,
+	getStockLevels,
+	isTrackedProduct,
+	loadTrackedBaseline,
+	observePublishedQuantity,
+	recordStamp,
+	setLiveOnHand,
+	stockLevelId,
+} from "../inventory/stock";
+import { issueGrantsForOrder } from "../downloads/grant";
 import { refundOrder } from "../orders/refund";
 import {
 	type UnconfirmedRefund,
@@ -39,7 +52,6 @@ import {
 	loadUnconfirmedRefund,
 	markRefundUnconfirmed,
 } from "../orders/refund-unconfirmed";
-import { lowStockRows } from "./stock-admin";
 import { sendReviewRequest } from "../emails";
 import { normalizeProductFields } from "../products/normalize";
 import { isPlausiblePostcode, parsePostcodeEntry, POSTCODE_MAX_ENTRIES } from "../shipping/postcodes";
@@ -582,6 +594,10 @@ function refundUnconfirmed(marker: UnconfirmedRefund): Response {
 		409,
 	);
 }
+const REFUNDED_STATUSES: ReadonlySet<Order["status"]> = new Set<Order["status"]>([
+	"refunded",
+	"partially-refunded",
+]);
 
 async function postOrderStatus(
 	ctx: PluginContext,
@@ -590,6 +606,11 @@ async function postOrderStatus(
 ): Promise<Response> {
 	const body = (routeCtx.input ?? {}) as { status?: Order["status"] };
 	if (!body.status) return json({ error: "status required" }, 400);
+	// A refunded status should come from a real refund. Only an admin can
+	// set one by hand (for a refund made in the provider's dashboard).
+	if (REFUNDED_STATUSES.has(body.status) && !isAdmin(routeCtx)) {
+		return adminOnly("Only an admin can mark an order refunded.");
+	}
 	const order = await storeOf<Order>(ctx, "orders").get(orderId);
 	if (!order) return json({ error: "Order not found" }, 404);
 	try {
@@ -597,8 +618,45 @@ async function postOrderStatus(
 	} catch (err) {
 		return json({ error: err instanceof Error ? err.message : "Invalid transition" }, 400);
 	}
+
+	let working = order;
+	if (order.status === "on-hold" && body.status === "processing" && order.metadata?.stockOversold) {
+		const items = await loadOrderItems(ctx, orderId);
+		let blocked: "oversold" | "uncertain" | null = null;
+		for (const item of items) {
+			try {
+				await decrementForOrderItem(ctx, item);
+			} catch (err) {
+				blocked = err instanceof OversoldError ? "oversold" : "uncertain";
+				ctx.log.warn("Staff retry could not debit remaining stock", {
+					orderId,
+					orderItemId: item.id,
+					productId: item.productId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+		if (blocked === "oversold") {
+			return json({ error: "Stock is still insufficient. Replenish and try again." }, 409);
+		}
+		if (blocked === "uncertain") {
+			return json({ error: "Could not debit remaining stock. Leave the order on hold." }, 409);
+		}
+		const metadata = { ...order.metadata };
+		delete metadata.stockOversold;
+		working = { ...order, metadata };
+		try {
+			await issueGrantsForOrder(ctx, { ...working, status: "processing" }, items);
+		} catch (err) {
+			ctx.log.warn("Download grant issuance failed on stock-hold retry", {
+				orderId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
 	const updated: Order = {
-		...order,
+		...working,
 		status: body.status,
 		updatedAt: new Date().toISOString(),
 		...(body.status === "completed" ? { completedAt: new Date().toISOString() } : {}),
@@ -606,16 +664,26 @@ async function postOrderStatus(
 	};
 	await storeOf<Order>(ctx, "orders").put(orderId, updated);
 
-	// A cancelled order gives back the stock it still holds (a refund with
-	// "Restock items" may already have put some back).
-	if (order.status !== "cancelled" && body.status === "cancelled") {
-		await putBackCancelledStock(ctx, orderId);
+	const wasPaid =
+		Boolean(order.paidAt) ||
+		order.paymentStatus === "paid" ||
+		order.paymentStatus === "partially-refunded";
+	if (working.status !== "cancelled" && body.status === "cancelled" && wasPaid) {
+		try {
+			const items = await loadOrderItems(ctx, orderId);
+			await restoreOrderItems(ctx, items, "order_cancelled");
+		} catch (err) {
+			ctx.log.warn("Stock restore on cancel skipped", {
+				orderId,
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
 	}
 
 	// On fulfilment flip, queue a post-purchase review request. Best-effort
 	// and rate-limited inside `sendReviewRequest` via a KV marker, so a
 	// merchant flipping statuses back and forth won't cause duplicate sends.
-	if (order.status !== "completed" && body.status === "completed") {
+	if (working.status !== "completed" && body.status === "completed") {
 		try {
 			const items = await loadOrderItems(ctx, orderId);
 			// Best guess at product permalinks — the host site decides the
@@ -634,21 +702,6 @@ async function postOrderStatus(
 	}
 
 	return json({ order: updated });
-}
-
-async function putBackCancelledStock(ctx: PluginContext, orderId: string): Promise<void> {
-	const items = await loadOrderItems(ctx, orderId);
-	for (const { orderItem, quantity } of await outstandingStock(ctx, orderId, items)) {
-		try {
-			await restoreForOrderItem(ctx, { orderItem, quantity, reason: "order_cancelled" });
-		} catch (err) {
-			ctx.log.warn("Stock restore failed when cancelling an order", {
-				orderId,
-				orderItemId: orderItem.id,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
 }
 
 async function loadOrderItems(
@@ -2391,14 +2444,42 @@ async function widgetRevenue(ctx: PluginContext): Promise<Response> {
 }
 
 async function widgetLowStock(ctx: PluginContext): Promise<Response> {
-	// Live stock (inventory/stock.ts) below each product's threshold.
-	// Scans at most 200 products; for larger catalogues we'd need an index.
-	const items = (await lowStockRows(ctx)).slice(0, 10).map((r) => ({
-		productId: r.productId,
-		title: r.title,
-		stockQuantity: r.onHand,
-		lowStockThreshold: r.lowStockThreshold,
-	}));
+	// Scan at most 200 products; for larger catalogues we'd need an index.
+	if (!ctx.content) return json({ items: [] });
+	const result = await ctx.content.list("products", { limit: 200 });
+	for (const it of result.items) {
+		const data = normalizeProductFields(it.data as Record<string, unknown>);
+		if (!isTrackedProduct(data) || data.stockQuantity === null) continue;
+		const stamp = recordStamp(it);
+		await observePublishedQuantity(ctx, it.id, {
+			contentQuantity: data.stockQuantity,
+			...(stamp ? { baselineAt: stamp } : {}),
+		});
+	}
+	const ids = result.items.map((it) => stockLevelId(it.id));
+	const rows = await getStockLevels(ctx, ids);
+	const items = result.items
+		.map((it) => {
+			const data = normalizeProductFields(it.data as Record<string, unknown>);
+			if (!isTrackedProduct(data)) return null;
+			const row = rows.get(stockLevelId(it.id));
+			const live = availableOnHand(data.stockQuantity, row);
+			const belowThresholdAt = row?.belowThresholdAt ?? data.belowThresholdAt ?? null;
+			const threshold = data.lowStockThreshold;
+			const low =
+				(threshold != null && live != null && live < threshold) ||
+				belowThresholdAt != null;
+			if (!low) return null;
+			return {
+				productId: it.id,
+				title: data.title,
+				stockQuantity: live,
+				lowStockThreshold: threshold,
+				belowThresholdAt,
+			};
+		})
+		.filter((p): p is NonNullable<typeof p> => p != null)
+		.slice(0, 10);
 	return json({ items });
 }
 
@@ -2439,6 +2520,77 @@ async function widgetFailedSubscriptions(ctx: PluginContext): Promise<Response> 
 		items: result.items.map(({ data, id }) => adminSubscriptionRow({ ...data, id })),
 	});
 }
+
+/**
+ * Set live on-hand for a tracked product or variant.
+ *
+ * Writes the `stock_levels` row and an `admin_adjustment` ledger entry.
+ * Publishing the same `stock_quantity` again is a no-op in EmDash, so
+ * this is how a merchant restocks back to the published baseline
+ * (sold 3 of 10, restock to 10).
+ */
+async function postSetStock(
+	ctx: PluginContext,
+	routeCtx: RouteContext,
+): Promise<Response> {
+	const body = (routeCtx.input ?? {}) as {
+		productId?: string;
+		variantId?: string;
+		quantity?: number;
+	};
+	if (!body.productId) return json({ error: "productId required" }, 400);
+	if (
+		typeof body.quantity !== "number" ||
+		!Number.isInteger(body.quantity) ||
+		body.quantity < 0
+	) {
+		return json({ error: "quantity must be a non-negative integer" }, 400);
+	}
+
+	const tracked = await loadTrackedBaseline(ctx, body.productId, body.variantId);
+	if (!tracked) {
+		return json({ error: "Product or variant is not tracking stock" }, 400);
+	}
+
+	try {
+		const result = await setLiveOnHand(ctx, {
+			productId: body.productId,
+			...(body.variantId ? { variantId: body.variantId } : {}),
+			baseline: tracked.baseline,
+			...(tracked.baselineAt ? { baselineAt: tracked.baselineAt } : {}),
+			onHand: body.quantity,
+			...(tracked.lowStockThreshold !== undefined
+				? { lowStockThreshold: tracked.lowStockThreshold }
+				: {}),
+			...(tracked.previousBelowThresholdAt !== undefined
+				? { previousBelowThresholdAt: tracked.previousBelowThresholdAt }
+				: {}),
+		});
+		if (result.delta !== 0) {
+			await putLedgerEntry(ctx, {
+				productId: body.productId,
+				...(body.variantId ? { variantId: body.variantId } : {}),
+				delta: result.delta,
+				newStockLevel: result.onHand,
+				reason: "admin_adjustment",
+				...(routeCtx.user?.id ? { userId: routeCtx.user.id } : {}),
+			});
+		}
+		return json({
+			productId: body.productId,
+			...(body.variantId ? { variantId: body.variantId } : {}),
+			onHand: result.onHand,
+			previousOnHand: result.previousOnHand,
+			delta: result.delta,
+		});
+	} catch (err) {
+		return json(
+			{ error: err instanceof Error ? err.message : "Could not set stock" },
+			400,
+		);
+	}
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Route map
 // ────────────────────────────────────────────────────────────────────────────
@@ -2476,6 +2628,11 @@ export const adminApiRoutes = {
 			if (!id) return json({ error: "Missing order id" }, 400);
 			return postOrderStatus(ctx, id, routeCtx);
 		},
+	},
+	"admin/stock/set": {
+		permission: EDITOR_ROUTE_PERMISSION,
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) =>
+			postSetStock(getCtx(routeCtx, _c), routeCtx),
 	},
 
 	// Customers

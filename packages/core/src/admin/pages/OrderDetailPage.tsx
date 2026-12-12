@@ -153,7 +153,7 @@ export function OrderDetailPage() {
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<BackToOrdersLink />
-			<OrderHeader order={order} onChanged={reload} />
+			<OrderHeader order={order} canMarkRefunded={canRefund !== false} onChanged={reload} />
 			<HoldNotice order={order} {...(duplicateOf ? { duplicateOf } : {})} />
 			<DisputeCard order={order} />
 			<ItemsCard items={items} />
@@ -205,15 +205,20 @@ function BackToOrdersLink() {
 
 function OrderHeader({
 	order,
+	canMarkRefunded,
 	onChanged,
 }: {
 	order: Order;
+	/** False for non-admins: a refunded status should come from a real refund. */
+	canMarkRefunded: boolean;
 	onChanged: () => Promise<void> | void;
 }) {
 	const api = usePluginAPI();
 	const [pending, setPending] = useState<OrderStatus | null>(null);
 
-	const targets = ALLOWED_TRANSITIONS[order.status] ?? [];
+	const targets = (ALLOWED_TRANSITIONS[order.status] ?? []).filter(
+		(s) => canMarkRefunded || (s !== "refunded" && s !== "partially-refunded"),
+	);
 
 	async function transition(next: OrderStatus): Promise<void> {
 		if (DESTRUCTIVE_STATUSES.has(next)) {
@@ -221,7 +226,7 @@ function OrderHeader({
 				title: `Mark order ${order.orderNumber} as ${STATUS_LABEL[next].toLowerCase()}?`,
 				description:
 					next === "cancelled"
-						? "Cancelling a paid order does not refund the customer. Issue a refund separately if required."
+						? "Cancelling a paid order puts the units back in stock. It does not refund the customer. Issue a refund separately if required."
 						: next === "refunded"
 							? "This only updates the order status. Use the refund panel below to actually return funds."
 							: "Marking failed is final for the customer facing status.",

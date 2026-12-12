@@ -118,17 +118,20 @@ describe("table tax on the cart", () => {
 
 		const inRegion = await call("cart/contact", {
 			shippingAddress: address({ region: "Nairobi" }),
+			billingAddress: address({ region: "Nairobi" }),
 		});
 		expect(inRegion.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT", "County levy"]);
 		expect(inRegion.body.cart.taxTotal.amount).toBe(24000 + 3000);
 
 		const typedLoosely = await call("cart/contact", {
 			shippingAddress: address({ region: " nairobi " }),
+			billingAddress: address({ region: " nairobi " }),
 		});
 		expect(typedLoosely.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT", "County levy"]);
 
 		const elsewhere = await call("cart/contact", {
 			shippingAddress: address({ region: "Kisumu" }),
+			billingAddress: address({ region: "Kisumu" }),
 		});
 		expect(elsewhere.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT"]);
 	});
@@ -164,6 +167,7 @@ describe("table tax on the cart", () => {
 
 		const inNairobi = await call("cart/contact", {
 			shippingAddress: address({ region: "Nairobi" }),
+			billingAddress: address({ region: "Nairobi" }),
 		});
 		expect(inNairobi.body.cart.taxLines).toEqual([
 			{ label: "Nairobi", amount: { amount: 15000, currency: "KES" }, rate: 10 },
@@ -171,6 +175,7 @@ describe("table tax on the cart", () => {
 
 		const elsewhere = await call("cart/contact", {
 			shippingAddress: address({ region: "Kisumu" }),
+			billingAddress: address({ region: "Kisumu" }),
 		});
 		expect(elsewhere.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT"]);
 	});
@@ -181,6 +186,7 @@ describe("table tax on the cart", () => {
 		const { call } = await shop([KE_VAT, county, westlands]);
 		const { body } = await call("cart/contact", {
 			shippingAddress: address({ region: "Nairobi", postalCode: "00800" }),
+			billingAddress: address({ region: "Nairobi", postalCode: "00800" }),
 		});
 		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["Westlands"]);
 	});
@@ -197,9 +203,49 @@ describe("table tax on the cart", () => {
 		const { call } = await shop([KE_VAT, nairobi]);
 		const { body } = await call("cart/contact", {
 			shippingAddress: address({ region: "Nairobi" }),
+			billingAddress: address({ region: "Nairobi" }),
 		});
 		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["VAT", "Nairobi"]);
 		expect(body.cart.taxTotal.amount).toBe(24000 + 15000);
+	});
+
+	it("matches country and region whatever their case", async () => {
+		const caTax = rate({ id: "us-ca", country: "US", region: "CA", rate: 7.25, name: "CA tax" });
+		const { call } = await shop([caTax]);
+		const { body } = await call("cart/contact", {
+			shippingAddress: address({ city: "Oakland", country: "us", region: "ca" }),
+			billingAddress: address({ city: "Oakland", country: "us", region: "ca" }),
+		});
+		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["CA tax"]);
+	});
+
+	it("takes the state from the hosted checkout's location step", async () => {
+		const caTax = rate({ id: "us-ca", country: "US", region: "CA", rate: 7.25, name: "CA tax" });
+		const physical = ticketCart("sess_physical").items.map((item) => ({
+			...item,
+			isDigital: false,
+		}));
+		const { call } = await shop([caTax], {
+			items: physical,
+			shippingAddress: undefined,
+			billingAddress: undefined,
+		});
+
+		const withState = await call("cart/shipping-location", { country: "US", region: "CA" });
+		expect(withState.status).toBe(200);
+		expect(withState.body.cart.taxLines.map((l) => l.label)).toEqual(["CA tax"]);
+
+		const noState = await call("cart/shipping-location", { country: "US", region: "" });
+		expect(noState.body.cart.taxLines).toEqual([]);
+	});
+
+	it("uses the billing address for a digital cart with an old shipping address", async () => {
+		const gbVat = rate({ id: "gb-vat", country: "GB", rate: 20, name: "UK VAT" });
+		const { call } = await shop([KE_VAT, gbVat], {
+			shippingAddress: address({ city: "London", country: "GB" }),
+		});
+		const { body } = await call("cart/contact", { billingAddress: address() });
+		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["VAT"]);
 	});
 
 	it("adds no tax until the cart has an address", async () => {

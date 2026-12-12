@@ -151,7 +151,7 @@ POST   /reviews/item                      Submit a review (moderation queue)
 
 GET    /config-check                      Read-only health check (Stripe keys present, etc.)
 
-GET    /stock?ids={a,b}                   Live stock: { items: { id: { inStock, available, variants? } } } (up to 24 ids; Cache-Control: public, max-age=15)
+GET    /stock?ids={id,id}                 Live on-hand for product cards (plugin `stock_levels`, not published `stock_quantity`)
 ```
 
 Regions are ISO 3166-2 subdivision parts (`30` for Nairobi City). `cart/shipping-location`, `cart/shipping-address` and `cart/contact` take `KE-30` as `30` and a county or state name the shop knows ("Nairobi") as its code. In a country where a shipping zone names regions, a region the zones don't name is kept only if it is a real region (Mombasa stays `28`, priced as elsewhere); anything else is stored as no region, which gets the country-wide rate. Table tax rates match regions the same way, so a rate saved as "Nairobi" still applies to `30`. After a hosted Stripe payment the order keeps the cart's region rather than Stripe's free-text state.
@@ -192,6 +192,7 @@ POST   /admin/payments/check-connection   Same check for another provider ({ pro
 GET    /admin/orders, /admin/orders/:id   Order list + detail
 POST   /admin/orders/:id/refund           Full or partial refund
 PATCH  /admin/orders/:id/status           Transition order status (triggers review-request etc.)
+POST   /admin/stock/set                   Set live on-hand for a product or variant `{ productId, variantId?, quantity }`
 GET    /admin/customers …                 Customer CRUD
 GET    /admin/reports/revenue             Range-sliced revenue with comparison
 GET    /admin/reports/top-products        Best sellers by qty or revenue
@@ -214,13 +215,15 @@ GET    /admin/stock/drafts                Stock-only drafts dry run (admin only,
 
 ### Plugin storage collections
 
-20 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
+24 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
 
 ```
-orders · order_items · order_refunds · customers · customer_addresses
-product_variants · inventory_ledger · stock_levels · stock_locks
-coupons · coupon_usages · shipping_zones · shipping_methods · shipping_classes
-tax_rates · reviews · subscriptions · vendors · vendor_payouts · download_grants
+orders · order_items · refunds · refund_dispatches · abandoned_cart_reminders
+customers · customer_addresses · product_variants
+coupons · coupon_usage · shipping_zones · shipping_methods · shipping_classes
+tax_rates · subscriptions · subscription_invoices · reviews · review_summaries
+vendors · vendor_payouts · inventory_ledger · stock_levels · download_grants
+stripe_events
 ```
 
 Plus one *content* collection declared by the host via `defineProductsCollection()`:
@@ -260,8 +263,6 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Settings (all `settings:*` keys with per-key validation)
 - Dashboard widgets: Revenue, Low Stock, Recent Orders, Pending Reviews, Failed Renewals
 
-Stock comes back when an order is cancelled, and when it is refunded with "Restock items". Both read the inventory ledger, so stock already put back is never put back twice. "Restock items" without chosen lines (the admin's toggle) needs a refund of the whole remaining balance; a partial refund must send `lineItemRefunds` saying which items come back, or it is refused with 422 `REFUND_REFUSED`.
-
 Editors run the shop day to day; refunds and payment settings are for EmDash Admins only.
 
 EmDash refuses a private plugin route to anyone without the route's `permission`, and a route that declares none needs `plugins:manage`, which only Admins hold. The admin routes behind the Orders, Customers, Coupons, Shipping, Tax, Subscriptions, Reviews, Vendors, Reports, Settings and Counter sale pages, and the dashboard widgets, declare `plugins:read` (Editors and up), the permission EmDash's admin uses to show plugins and their pages. EmDash checks one permission per route, not per method, so DashCommerce checks the caller's role (`ctx.user.role`) itself on the money actions:
@@ -270,11 +271,14 @@ EmDash refuses a private plugin route to anyone without the route's `permission`
 - `POST /admin/settings` with the payment provider, checkout mode, Stripe keys or a provider's keys — 403 "Only an admin can change payment settings." Other settings save as before.
 - `POST /admin/settings` with the marketplace switch (`connectEnabled`) or the platform fee (`connectPlatformFeePercent`) — 403 "Only an admin can change vendor payout settings."
 - `POST /admin/settings` with counter sales on or off, the counter's idle time or the store email — 403 "Only an admin can change counter sale settings."
+- `POST /admin/orders/status` to Refunded or Partially refunded — 403 "Only an admin can mark an order refunded." A refunded status should come from a real refund; an admin can still set one by hand for a refund made in the provider's dashboard. The order page hides those two statuses from non-admins.
 - `POST /admin/stripe/ping` and `POST /admin/payments/check-connection` — admin-only, since only an admin can set the keys they test.
 - `POST /admin/subscriptions/action` (cancel, resume) — 403 "Only an admin can change a subscription."
 - Vendor payout changes: `POST`/`PATCH /admin/vendors/item`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve` — 403 "Only an admin can manage vendor payouts." Listing vendors stays open.
 
-Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/shipping/check`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping`, `/admin/payments/check-connection` and the `/admin/stock` routes. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
+Editors can still change things that affect what customers pay: they create and edit coupons, shipping rates and tax rates, change the tax mode, flat tax rate and currencies in Settings, and set an order to processing, on hold, completed or cancelled. None of these moves money at the provider; cancelling changes the order's status only. `POST /admin/stock/set` writes live on-hand in `stock_levels` plus a ledger entry. Publishing the same `stock_quantity` again is a no-op in EmDash, so this is how a merchant restocks back to the published baseline.
+
+Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/shipping/check`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping`, `/admin/payments/check-connection`, and the Stock page's `/admin/stock` list and `/admin/stock/drafts` check. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
 
 A call with no signed-in user is refused. The order detail and settings responses carry `canRefund` and `_canManagePayments`, so the admin shows non-admins a short note instead of the refund form and greys out the payment cards.
 

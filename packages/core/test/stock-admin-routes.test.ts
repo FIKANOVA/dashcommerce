@@ -2,12 +2,12 @@ import { describe, expect, it } from "bun:test";
 import type { PluginContext, RouteContext } from "emdash";
 import { decrementForOrderItem } from "../src/inventory/decrement";
 import { money } from "../src/money";
-import { lowStockRows, stockRoutes } from "../src/routes/stock-admin";
+import { stockAdminRoutes } from "../src/routes/stock-admin";
 import { ADMIN_USER, EDITOR_USER, makeRouteContext } from "./helpers/route-harness";
 
 async function call(
 	ctx: PluginContext,
-	route: keyof typeof stockRoutes,
+	route: keyof typeof stockAdminRoutes,
 	opts: { user?: unknown; query?: string; input?: unknown } = {},
 ) {
 	const routeCtx = {
@@ -16,7 +16,7 @@ async function call(
 		input: opts.input,
 		user: opts.user,
 	} as unknown as RouteContext;
-	const res = (await stockRoutes[route].handler(routeCtx, ctx)) as Response;
+	const res = (await stockAdminRoutes[route].handler(routeCtx, ctx)) as Response;
 	return { status: res.status, headers: res.headers, body: (await res.json()) as Record<string, unknown> };
 }
 
@@ -47,19 +47,12 @@ describe("stock routes", () => {
 		expect(admin.body.items).toEqual([expect.objectContaining({ productId: "prod_mug", onHand: 5 })]);
 	});
 
-	it("the public stock read may be cached briefly", async () => {
+	it("lists live stock after a sale, not the published number", async () => {
 		const { ctx } = makeRouteContext({});
-		const res = await call(ctx, "stock", { query: "?ids=prod_mug" });
-		expect(res.status).toBe(200);
-		expect(res.headers.get("Cache-Control")).toBe("public, max-age=15");
-		expect(res.body.items).toEqual({ prod_mug: { inStock: true, available: 5 } });
-	});
-
-	it("stock below zero shows as an alert", async () => {
-		const { ctx } = makeRouteContext({});
-		// Two orders for the last units paid at once both pass the check.
-		await Promise.all([decrementForOrderItem(ctx, mugSale("o1", 3)), decrementForOrderItem(ctx, mugSale("o2", 3))]);
-		const rows = await lowStockRows(ctx);
-		expect(rows).toEqual([expect.objectContaining({ productId: "prod_mug", onHand: -1 })]);
+		await decrementForOrderItem(ctx, mugSale("o1", 3));
+		const admin = await call(ctx, "admin/stock", { user: ADMIN_USER });
+		expect(admin.body.items).toEqual([
+			expect.objectContaining({ productId: "prod_mug", onHand: 2, merchantQuantity: 5 }),
+		]);
 	});
 });

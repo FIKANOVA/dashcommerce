@@ -12,7 +12,7 @@
  * Critical: we re-price the cart server-side against current product &
  * variant data. The `unit_price` + `lineSubtotal` on the client-submitted
  * cart are recomputed from source. Inventory availability is checked
- * against live stock (`inventory/stock.ts`) − `sumActiveLocksForProduct`.
+ * against live plugin stock − `sumActiveLocksForProduct`.
  */
 
 import type { PluginContext, RouteContext } from "emdash";
@@ -24,10 +24,10 @@ import {
 	recordHoldCheckoutSession,
 	rememberHostedSession,
 	recordHoldPaymentIntent,
+	releaseLock,
 	sumActiveLocksForProduct,
 } from "../cart/lock";
 import { getCart, save } from "../cart/store";
-import { readStock, stockTarget } from "../inventory/stock";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { money, zero } from "../money";
 import {
@@ -37,6 +37,7 @@ import {
 	getPaymentProvider,
 	isCurrencyNotSupportedError,
 	type PaymentProviderSplitAllocation,
+	isSplitNotPossibleError,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
 	resolveProvider,
@@ -45,6 +46,7 @@ import {
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
+import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { getVariant } from "../products/variants";
 import { type CheckoutMode, DEFAULT_CHECKOUT_MODE } from "../settings/schema";
 import { requoteShipping } from "../shipping/requote";
@@ -72,6 +74,22 @@ import { resolveSessionId } from "./cart";
 const DRAFT_PREFIX = "draft:";
 const DRAFT_TTL_MS = 15 * 60 * 1000;
 const LOCK_TTL_MS = 15 * 60 * 1000;
+
+async function releaseCheckoutReservation(
+	ctx: PluginContext,
+	orderDraftId: string,
+): Promise<void> {
+	try {
+		await releaseLock(ctx, orderDraftId);
+	} catch {
+		/* lock may already be gone */
+	}
+	try {
+		await ctx.kv.delete(`${DRAFT_PREFIX}${orderDraftId}`);
+	} catch {
+		/* draft may already be gone */
+	}
+}
 
 export async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
 	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
@@ -233,12 +251,24 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 			continue;
 		}
 
-		// Stock quantity check: subtract active locks (excluding this session's own soft-hold).
-		// Live stock is DashCommerce's own count (inventory/stock.ts), not the
-		// product's stock_quantity field.
-		const onHand = await readStock(ctx, stockTarget(line.productId, fields, variant));
-		const tracked = onHand !== null;
-		if (onHand !== null) {
+		// Stock quantity check: live plugin stock minus active locks
+		// (excluding this session's own soft-hold). Content stock_quantity
+		// is the merchant baseline, not the live count.
+		const contentQuantity =
+			variant && variant.stockQuantity !== null
+				? variant.stockQuantity
+				: fields.manageStock
+					? fields.stockQuantity
+					: null;
+		const tracked = contentQuantity !== null;
+		if (tracked) {
+			const baselineAt = variant?.updatedAt ?? recordStamp(record);
+			const onHand =
+				(await readLiveOnHand(ctx, line.productId, {
+					variantId: line.variantId,
+					contentQuantity,
+					...(baselineAt ? { baselineAt } : {}),
+				})) ?? 0;
 			const locked = await sumActiveLocksForProduct(
 				ctx,
 				line.productId,
@@ -456,9 +486,12 @@ export const checkoutRoutes = {
 			}
 
 			const orderDraftId = randomId();
+			let reserved = false;
 
+			try {
 			// Stock soft-lock (replaces this shopper's earlier hold).
 			await holdStock(ctx, orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS });
+			reserved = stockEntries.length > 0;
 
 			// Snapshot for webhook replay.
 			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
@@ -466,6 +499,7 @@ export const checkoutRoutes = {
 				ttlMs: DRAFT_TTL_MS,
 				createdAt: new Date().toISOString(),
 			});
+			reserved = true;
 
 			// Vendor split (Connect). When enabled and cart has vendor items,
 			// route the PI to the connected account with an application fee.
@@ -529,6 +563,7 @@ export const checkoutRoutes = {
 			);
 			await recordHoldPaymentIntent(ctx, orderDraftId, pi.id);
 
+			reserved = false;
 			// Return a raw Response to match the wire shape of every other
 			// storefront route (cart/*, orders/*, etc.). Returning a plain
 			// object would trigger emdash's default `apiSuccess(data)`
@@ -547,6 +582,9 @@ export const checkoutRoutes = {
 				}),
 				{ status: 200, headers: { "Content-Type": "application/json" } },
 			);
+			} finally {
+				if (reserved) await releaseCheckoutReservation(ctx, orderDraftId);
+			}
 		},
 	},
 
@@ -762,8 +800,12 @@ export const checkoutRoutes = {
 			}
 
 			const orderDraftId = randomId();
+			let reserved = false;
 
+			try {
+			// Stock soft-lock (replaces this shopper's earlier hold).
 			await holdStock(ctx, orderDraftId, sessionId, stockEntries, { ttlMs: LOCK_TTL_MS });
+			reserved = stockEntries.length > 0;
 
 			await ctx.kv.set(`${DRAFT_PREFIX}${orderDraftId}`, {
 				cart: recalculated,
@@ -771,6 +813,7 @@ export const checkoutRoutes = {
 				createdAt: new Date().toISOString(),
 				providerId: provider.id,
 			});
+			reserved = true;
 
 			// Decide session mode. Stripe Checkout requires a session to
 			// be entirely one-off (`payment`) or entirely recurring
@@ -1133,6 +1176,20 @@ export const checkoutRoutes = {
 						headers: { "Content-Type": "application/json" },
 					});
 				}
+				if (isSplitNotPossibleError(err)) {
+					ctx.log.warn("Payment provider could not send the vendor split", {
+						providerId: provider.id,
+						reason: err instanceof Error ? err.message : String(err),
+					});
+					return new Response(
+						JSON.stringify({
+							error:
+								"This order can't be paid in one checkout right now. Try buying the items separately, or contact the shop.",
+							code: "split_not_possible",
+						}),
+						{ status: 409, headers: { "Content-Type": "application/json" } },
+					);
+				}
 				if (!isCurrencyNotSupportedError(err)) throw err;
 				ctx.log.warn("Payment provider refused the cart's currency", {
 					providerId: provider.id,
@@ -1163,6 +1220,7 @@ export const checkoutRoutes = {
 					);
 				}
 				await ctx.kv.set(draftKey(orderDraftId), snapshot);
+				reserved = false;
 				return new Response(
 					JSON.stringify({
 						kind: "on_page",
@@ -1194,6 +1252,7 @@ export const checkoutRoutes = {
 				await recordHoldCheckoutSession(ctx, orderDraftId, checkoutResult.checkoutReference);
 				await rememberHostedSession(ctx, sessionId, orderDraftId, checkoutResult.checkoutReference);
 			}
+			reserved = false;
 
 			return new Response(
 				JSON.stringify({
@@ -1206,6 +1265,9 @@ export const checkoutRoutes = {
 				}),
 				{ status: 200, headers: { "Content-Type": "application/json" } },
 			);
+			} finally {
+				if (reserved) await releaseCheckoutReservation(ctx, orderDraftId);
+			}
 		},
 	},
 
