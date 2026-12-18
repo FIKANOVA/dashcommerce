@@ -78,7 +78,12 @@ const LAYOUTS = ["standard", "terminal", "grid", "specimen", "merch"] as const;
 const TONES = ["auto", "light", "dark"] as const;
 type Layout = (typeof LAYOUTS)[number];
 type Tone = (typeof TONES)[number];
-const design = d as typeof d & { layout?: unknown; tone?: unknown; spec_line?: unknown; story?: unknown };
+const design = d as typeof d & {
+  layout?: unknown; tone?: unknown; spec_line?: unknown; story?: unknown;
+  includes?: unknown; steps?: unknown; faq?: unknown;
+  enquiry_label?: unknown; enquiry_url?: unknown;
+  batch_size?: unknown; batch_filled?: unknown; coming_soon?: unknown;
+};
 const layout: Layout = (LAYOUTS as readonly string[]).includes(String(design.layout))
   ? (design.layout as Layout)
   : "standard";
@@ -87,6 +92,30 @@ const tone: Tone = (TONES as readonly string[]).includes(String(design.tone))
   : "auto";
 const specLine = typeof design.spec_line === "string" ? design.spec_line.trim() : "";
 const storySlug = typeof design.story === "string" ? design.story.trim().replace(/^\/+|\/+$/g, "").replace(/^blog\//, "") : "";
+// Detail fields (optional): plain text, one item per line. FAQ pairs are a
+// question line then an answer line, with a blank line between pairs.
+const lines = (v: unknown) =>
+  typeof v === "string" ? v.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+const includes = lines(design.includes);
+const steps = lines(design.steps);
+const faq =
+  typeof design.faq === "string"
+    ? design.faq
+        .split(/\r?\n\s*\r?\n/)
+        .map((pair) => lines(pair))
+        .filter((pair) => pair.length >= 2)
+        .map(([q, ...a]) => ({ q, a: a.join(" ") }))
+    : [];
+const enquiryLabel = typeof design.enquiry_label === "string" ? design.enquiry_label.trim() : "";
+const enquiryRaw = typeof design.enquiry_url === "string" ? design.enquiry_url.trim() : "";
+// Only web and mail links: never javascript: or data: URLs from the admin.
+const enquiryUrl = /^(https?:\/\/|mailto:|\/)/i.test(enquiryRaw) ? enquiryRaw : "";
+const enquiryExternal = /^https?:\/\//i.test(enquiryUrl);
+const comingSoon = design.coming_soon === true;
+const batchSize = typeof design.batch_size === "number" && design.batch_size > 0 ? Math.floor(design.batch_size) : 0;
+const batchFilled =
+  typeof design.batch_filled === "number" && design.batch_filled > 0 ? Math.floor(design.batch_filled) : 0;
+const batchPct = batchSize ? Math.min(100, Math.round((batchFilled / batchSize) * 100)) : 0;
 // Pre-order: the product takes back-orders. Merch prints only once paid.
 const isPreorder =
   d.stock_status === "onbackorder" ||
@@ -270,18 +299,66 @@ const metaDescription = descStr.length > 0
 
     <!-- Right: details from core -->
     <div class="pdp-info">
-      {(isPreorder || specLine) && (
+      {(isPreorder || specLine || comingSoon) && (
         <div class="pdp-design-meta">
-          {isPreorder && (
+          {comingSoon && <span class="preorder-badge">Coming later</span>}
+          {isPreorder && !comingSoon && (
             <span class="preorder-badge">Pre-order{layout === "merch" ? " · prints when paid" : ""}</span>
           )}
           {specLine && <p class="pdp-specline">{specLine}</p>}
         </div>
       )}
-      {SANDBOXED ? (
+      {comingSoon ? (
+        <div class="pdp-coming">
+          <h1 class="pdp-coming-title">{d.title}</h1>
+          <p class="pdp-coming-note">Not on sale yet.</p>
+        </div>
+      ) : SANDBOXED ? (
         <SandboxedProductInfo id={productDbId} data={d as unknown as Record<string, unknown>} />
       ) : (
         <ProductDetails product={record as unknown as ProductDetailsProduct} currency={currency} />
+      )}
+      {isPreorder && !comingSoon && batchSize > 0 && (
+        <div class="pdp-batch">
+          <div class="pdp-batch-row">
+            <span class="tag-label">Pre-order batch</span>
+            <span class="pdp-batch-count">{batchFilled} of {batchSize}</span>
+          </div>
+          <div class="pdp-batch-bar" role="progressbar" aria-valuemin="0" aria-valuemax={batchSize} aria-valuenow={Math.min(batchFilled, batchSize)} aria-label="Pre-orders so far">
+            <span style={`width: ${batchPct}%`}></span>
+          </div>
+          <p class="pdp-batch-note">We print when the batch fills.</p>
+        </div>
+      )}
+      {enquiryLabel && enquiryUrl && (
+        <a href={enquiryUrl} class="btn-ghost pdp-enquiry" {...(enquiryExternal ? { rel: "noopener", target: "_blank" } : {})}>{enquiryLabel}</a>
+      )}
+      {includes.length > 0 && (
+        <section class="pdp-extra" aria-labelledby="pdp-includes">
+          <h2 id="pdp-includes" class="tag-label">What you get</h2>
+          <ol class="pdp-numbered">
+            {includes.map((item, i) => (<li><span class="pdp-num">{String(i + 1).padStart(2, "0")}</span><span>{item}</span></li>))}
+          </ol>
+        </section>
+      )}
+      {steps.length > 0 && (
+        <section class="pdp-extra" aria-labelledby="pdp-steps">
+          <h2 id="pdp-steps" class="tag-label">How it works</h2>
+          <ol class="pdp-steps">
+            {steps.map((step, i) => (<li><span class="pdp-step-n">{String(i + 1).padStart(2, "0")}</span><span>{step}</span></li>))}
+          </ol>
+        </section>
+      )}
+      {faq.length > 0 && (
+        <section class="pdp-extra" aria-labelledby="pdp-faq">
+          <h2 id="pdp-faq" class="tag-label">Questions</h2>
+          {faq.map((f) => (
+            <details class="pdp-faq">
+              <summary>{f.q}</summary>
+              <p>{f.a}</p>
+            </details>
+          ))}
+        </section>
       )}
       {storySlug && (
         <a href={`/blog/${storySlug}`} class="pdp-story-link tag-label">Read the story</a>
@@ -532,6 +609,30 @@ const metaDescription = descStr.length > 0
     letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted);
   }
   .pdp-story-link { margin: 0 1.5rem; text-decoration: none; }
+
+  /* ── Detail fields: coming soon, batch, enquiry, lists, FAQ ── */
+  .pdp-coming { padding: 0 1.5rem; }
+  .pdp-coming-title { font-family: var(--font-display); font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.05; letter-spacing: -.03em; margin: 0 0 .5rem; }
+  .pdp-coming-note { color: var(--text-muted); margin: 0; }
+  .pdp-batch { margin: 1.25rem 1.5rem 0; padding: .9rem 1rem; border: 1px solid var(--border); display: grid; gap: .6rem; }
+  .pdp-batch-row { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
+  .pdp-batch-count { font-family: var(--font-mono); font-size: .8rem; }
+  .pdp-batch-bar { height: 6px; background: var(--border); overflow: hidden; }
+  .pdp-batch-bar span { display: block; height: 100%; background: var(--text); }
+  .pdp-batch-note { margin: 0; font-size: .85rem; color: var(--text-muted); }
+  .pdp-enquiry { display: flex; align-items: center; justify-content: center; min-height: 48px; margin: 1rem 1.5rem 0; text-decoration: none; }
+  .pdp-extra { margin: 2rem 1.5rem 0; }
+  .pdp-extra h2 { margin: 0 0 .5rem; color: var(--text-muted); font-weight: 400; }
+  .pdp-numbered, .pdp-steps { list-style: none; margin: 0; padding: 0; }
+  .pdp-numbered li, .pdp-steps li { display: flex; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--border); font-size: .92rem; }
+  .pdp-num { font-family: var(--font-mono); font-size: .75rem; color: var(--text-muted); padding-top: .15rem; }
+  .pdp-step-n { flex: 0 0 26px; height: 26px; border: 1px solid var(--text); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: .7rem; }
+  .pdp-faq { border-bottom: 1px solid var(--border); }
+  .pdp-faq summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; cursor: pointer; font-weight: 600; list-style: none; }
+  .pdp-faq summary::-webkit-details-marker { display: none; }
+  .pdp-faq summary::after { content: "+"; font-family: var(--font-mono); }
+  .pdp-faq[open] summary::after { content: "\2212"; }
+  .pdp-faq p { margin: 0 0 1rem; color: var(--text-mid); font-size: .92rem; }
   .pdp-story-link:hover { color: var(--text); }
 
   .pdp-vis { display: flex; flex-direction: column; background: var(--bg-2); }
