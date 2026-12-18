@@ -148,6 +148,7 @@ function isActive(href: string | undefined): boolean {
 
     <!-- Actions -->
     <div class="header-actions">
+      <button id="theme-toggle" class="icon-btn theme-toggle" type="button" aria-label="Switch theme" title="Switch theme (System · Dark · Light)"></button>
       {SANDBOXED ? (
         <a href="/cart" class="icon-btn sbx-cart" aria-label="Cart">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -253,27 +254,24 @@ function isActive(href: string | undefined): boolean {
 <style>
   /* Category gradient definitions */
   :global(:root) {
-    --grad-amber:  linear-gradient(135deg, #2d1800, #4a2c0a);
-    --grad-blue:   linear-gradient(135deg, #00122d, #0a1f4a);
-    --grad-green:  linear-gradient(135deg, #001a0a, #0a2d18);
-    --grad-purple: linear-gradient(135deg, #1a001f, #2d0a38);
+    --grad-amber:  linear-gradient(135deg, var(--bg-3), var(--surface-2));
+    --grad-blue:   linear-gradient(135deg, var(--bg-3), var(--surface-2));
+    --grad-green:  linear-gradient(135deg, var(--bg-3), var(--surface-2));
+    --grad-purple: linear-gradient(135deg, var(--bg-3), var(--surface-2));
   }
 
   .site-header {
     position: sticky;
     top: 0; z-index: 200;
-    background: #0b0b0b;
-    background: rgba(11, 11, 11, 0.82);
+    background: var(--nav-bg);
     backdrop-filter: blur(16px) saturate(180%);
     -webkit-backdrop-filter: blur(16px) saturate(180%);
-    border-bottom: 1px solid rgba(255,255,255,0.07);
     border-bottom: 1px solid var(--border);
     transition: background .3s, border-color .3s;
   }
   .site-header.scrolled {
-    background: #0b0b0b;
-    background: rgba(11, 11, 11, 0.97);
-    border-color: rgba(255,255,255,0.12);
+    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 97%, transparent);
     border-color: var(--border-mid);
   }
 
@@ -318,12 +316,10 @@ function isActive(href: string | undefined): boolean {
   }
   .logo-mark { color: var(--gold); font-size: 1rem; line-height: 1; }
   .logo-text {
-    font-family: "Fraunces", Georgia, serif;
     font-family: var(--font-display);
     font-size: 1.15rem;
     font-weight: 600;
     letter-spacing: -.01em;
-    color: #f0ece3;
     color: var(--text);
   }
 
@@ -340,11 +336,12 @@ function isActive(href: string | undefined): boolean {
   .nav-link {
     display: inline-flex; align-items: center; gap: .3rem;
     padding: .5rem .875rem;
-    font-size: .88rem;
+    font-family: var(--font-mono);
+    font-size: 12px;
     font-weight: 500;
-    color: #b5b0a7;
-    color: var(--text-mid);
-    border-radius: 6px;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--text-muted);
     border-radius: var(--radius);
     transition: color .2s, background .2s;
     text-decoration: none;
@@ -356,13 +353,13 @@ function isActive(href: string | undefined): boolean {
     content: "";
     position: absolute;
     left: .875rem; right: .875rem; bottom: -2px;
-    height: 2px; border-radius: 2px;
+    height: 1px; border-radius: 0;
     background: var(--gold);
   }
   .nav-link.is-accent {
     color: var(--gold);
   }
-  .nav-link.is-accent:hover { color: var(--gold-light, var(--gold)); background: rgba(212, 175, 55, 0.08); }
+  .nav-link.is-accent:hover { color: var(--gold-light, var(--gold)); background: color-mix(in srgb, var(--gold) 8%, transparent); }
 
   .nav-link svg { transition: transform .2s; opacity: .6; }
   .nav-item.has-mega:hover .nav-link svg,
@@ -385,7 +382,7 @@ function isActive(href: string | undefined): boolean {
     border: 1px solid var(--border-mid);
     border-radius: var(--radius-lg);
     padding: 1.5rem;
-    box-shadow: 0 24px 64px rgba(0,0,0,.7);
+    box-shadow: 0 24px 64px rgba(0,0,0,.14);
     opacity: 0;
     visibility: hidden;
     /* `--mega-shift` is set per nav-item by the viewport-clamping
@@ -547,11 +544,17 @@ function isActive(href: string | undefined): boolean {
     transition: color .2s, background .2s;
   }
   .icon-btn:hover { color: var(--text); background: var(--surface); }
+  .theme-toggle {
+    padding: 0; background: transparent; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 0;
+  }
+  .theme-toggle:hover { border-color: var(--text); background: transparent; }
+  .theme-toggle :global(svg) { display: block; pointer-events: none; }
   .sbx-cart { position: relative; }
   .sbx-cart :global(.dc-cart-count) {
     position: absolute; top: -2px; right: -4px;
     min-width: 1.1rem; height: 1.1rem; padding: 0 .25rem;
-    border-radius: 999px; background: var(--gold); color: #0b0b0b;
+    border-radius: 999px; background: var(--gold); color: var(--accent-on);
     font-size: .65rem; font-weight: 700; line-height: 1.1rem; text-align: center;
   }
 
@@ -576,7 +579,7 @@ function isActive(href: string | undefined): boolean {
     position: absolute;
     top: 0; left: 0; bottom: 0;
     width: min(88vw, 360px);
-    background: var(--bg-2, #111);
+    background: var(--bg-2);
     border-right: 1px solid var(--border-mid);
     display: flex;
     flex-direction: column;
@@ -733,6 +736,50 @@ function isActive(href: string | undefined): boolean {
 </style>
 
 <script>
+  // Light/dark toggle, as on fikanova.com: cycles System → Dark → Light.
+  // An explicit choice is pinned with a class on <html> and kept in a
+  // cookie that the inline script in Shop.astro applies before paint.
+  {
+    const toggle = document.getElementById("theme-toggle");
+    const root = document.documentElement;
+    const ORDER = ["auto", "dark", "light"] as const;
+    type Theme = (typeof ORDER)[number];
+    const current = (): Theme =>
+      root.classList.contains("dark") ? "dark" : root.classList.contains("light") ? "light" : "auto";
+    const svg = (body: string) =>
+      `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+    const ICONS: Record<Theme, string> = {
+      auto: svg('<rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line>'),
+      dark: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>'),
+      light: svg('<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>'),
+    };
+    const LABELS: Record<Theme, string> = {
+      auto: "Theme: System",
+      dark: "Theme: Dark",
+      light: "Theme: Light",
+    };
+    const apply = (theme: Theme) => {
+      const secure = location.protocol === "https:" ? "; Secure" : "";
+      root.classList.remove("light", "dark");
+      if (theme === "auto") {
+        document.cookie = `theme=; path=/; max-age=0; SameSite=Lax${secure}`;
+      } else {
+        root.classList.add(theme);
+        document.cookie = `theme=${theme}; path=/; max-age=31536000; SameSite=Lax${secure}`;
+      }
+      if (toggle) {
+        toggle.innerHTML = ICONS[theme];
+        toggle.setAttribute("aria-label", LABELS[theme]);
+        toggle.setAttribute("title", LABELS[theme]);
+      }
+    };
+    apply(current());
+    toggle?.addEventListener("click", () => {
+      const next = ORDER[(ORDER.indexOf(current()) + 1) % ORDER.length];
+      apply(next);
+    });
+  }
+
   // Scroll shadow
   const header = document.getElementById("site-header");
   if (header) {

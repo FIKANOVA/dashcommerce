@@ -23,7 +23,7 @@ const excerpt = post.data.excerpt ?? "";
 const coverImage = post.data.cover_image ?? null;
 const coverGradient =
   post.data.cover_gradient ??
-  "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)";
+  "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)";
 const author = post.data.author_name ?? "";
 const minutes = post.data.reading_minutes ?? 0;
 // `body` is a portable-text array, but depending on how the entry was saved
@@ -109,7 +109,7 @@ for (const c of categories) {
       excerpt: peerData.excerpt ?? "",
       gradient:
         peerData.cover_gradient ??
-        "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+        "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
       cover: peerData.cover_image ?? null,
       date: fmtDate(peerData.published_date ?? peerData.publishedAt),
       minutes: peerData.reading_minutes ?? 0,
@@ -254,7 +254,7 @@ const primaryTerm = primaryCategory
   }
   .article-hero-overlay {
     position: absolute; inset: 0;
-    background: linear-gradient(180deg, rgba(11,11,11,.55) 0%, rgba(11,11,11,.85) 100%);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 55%, transparent) 0%, color-mix(in srgb, var(--bg) 85%, transparent) 100%);
   }
   .article-hero-inner {
     position: relative;
@@ -320,7 +320,7 @@ const primaryTerm = primaryCategory
     width: 24px;
     height: 24px;
     border-radius: 50%;
-    background: linear-gradient(135deg, var(--gold) 0%, #8b6520 100%);
+    background: linear-gradient(135deg, var(--gold) 0%, var(--text-muted) 100%);
     display: inline-block;
     flex-shrink: 0;
   }

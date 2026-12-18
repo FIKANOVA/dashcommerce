@@ -56,13 +56,20 @@ const bgType: "gradient" | "image" | "video" = bgVideoUrl
 	: hasImage
 		? "image"
 		: "gradient";
+// Defaults follow the theme: "dark" (default) uses the page's own colours,
+// so it flips with light/dark mode; "light" is a fixed paper panel.
 const bgCss = String(
-	d.bg_css ?? "linear-gradient(135deg, #1a1000 0%, #0b0b0b 100%)",
+	d.bg_css ??
+		(theme === "light"
+			? "var(--paper-bg)"
+			: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)"),
 );
 const bgFocal = String(d.bg_focal_point ?? "center");
 const bgOverlay = String(
 	d.bg_overlay ??
-		"linear-gradient(180deg, rgba(11,11,11,.55) 0%, rgba(11,11,11,.8) 100%)",
+		(theme === "light"
+			? "linear-gradient(180deg, color-mix(in srgb, var(--paper-bg) 55%, transparent) 0%, color-mix(in srgb, var(--paper-bg) 80%, transparent) 100%)"
+			: "linear-gradient(180deg, color-mix(in srgb, var(--bg) 55%, transparent) 0%, color-mix(in srgb, var(--bg) 80%, transparent) 100%)"),
 );
 const bgVideoPoster = (d.bg_video_poster ?? null) as string | MediaValue | null;
 
@@ -280,29 +287,32 @@ const video = bgType === "video" ? parseVideo(bgVideoUrl) : { kind: null, src: "
 		display: inline-flex;
 		align-items: center;
 		gap: .4rem;
-		padding: .85rem 1.5rem;
-		border-radius: 100px;
-		font-size: .9rem;
+		padding: 1rem 1.6rem;
+		border-radius: 0;
+		font-family: var(--font-mono);
+		font-size: 12px;
 		font-weight: 600;
-		letter-spacing: .02em;
+		letter-spacing: .12em;
+		text-transform: uppercase;
 		text-decoration: none;
-		transition: background .2s, color .2s, border-color .2s, transform .2s var(--ease);
+		transition: background .2s, color .2s, border-color .2s;
 		border: 1px solid transparent;
 	}
-	.cc-banner-cta:hover { transform: translateY(-1px); }
 	.cc-banner-cta-primary {
 		background: var(--gold);
-		color: #0b0b0b;
+		border-color: var(--gold);
+		color: var(--accent-on);
 	}
-	.cc-banner-cta-primary:hover { background: var(--gold-light, var(--gold)); }
+	.cc-banner-cta-primary:hover { background: transparent; color: var(--gold); }
 	.cc-banner-cta-secondary {
 		background: transparent;
 		color: var(--text);
-		border-color: var(--border-mid);
+		border-color: var(--border-strong);
 	}
 	.cc-banner-cta-secondary:hover {
-		border-color: var(--gold);
-		color: var(--gold);
+		background: var(--text);
+		border-color: var(--text);
+		color: var(--accent-on);
 	}
 
 	/* Dark theme (default): lighter text on dark bg */
@@ -311,19 +321,21 @@ const video = bgType === "video" ? parseVideo(bgVideoUrl) : { kind: null, src: "
 	.cc-banner-dark .cc-banner-cta-secondary { color: var(--text); }
 
 	/* Light theme: dark text on light bg */
-	.cc-banner-light { color: #0b0b0b; }
-	.cc-banner-light .cc-banner-eyebrow { color: #8b6520; }
-	.cc-banner-light .cc-banner-title { color: #0b0b0b; }
-	.cc-banner-light .cc-banner-body { color: #3c3a36; }
-	.cc-banner-light .cc-banner-body :global(a) { color: #8b6520; }
-	.cc-banner-light .cc-banner-cta-primary { background: #0b0b0b; color: var(--gold); }
+	.cc-banner-light { color: var(--paper-text); }
+	.cc-banner-light .cc-banner-eyebrow { color: var(--paper-muted); }
+	.cc-banner-light .cc-banner-title { color: var(--paper-text); }
+	.cc-banner-light .cc-banner-body { color: var(--paper-muted); }
+	.cc-banner-light .cc-banner-body :global(a) { color: var(--paper-text); }
+	.cc-banner-light .cc-banner-cta-primary { background: var(--paper-text); border-color: var(--paper-text); color: var(--paper-bg); }
+	.cc-banner-light .cc-banner-cta-primary:hover { background: transparent; color: var(--paper-text); }
 	.cc-banner-light .cc-banner-cta-secondary {
-		color: #0b0b0b;
-		border-color: rgba(0,0,0,.15);
+		color: var(--paper-text);
+		border-color: var(--paper-rule);
 	}
 	.cc-banner-light .cc-banner-cta-secondary:hover {
-		border-color: #0b0b0b;
-		color: #0b0b0b;
+		background: var(--paper-text);
+		border-color: var(--paper-text);
+		color: var(--paper-bg);
 	}
 
 	@media (max-width: 700px) {

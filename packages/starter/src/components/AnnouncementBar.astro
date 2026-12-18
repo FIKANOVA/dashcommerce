@@ -79,10 +79,9 @@ const all = [...items, ...items];
 
 <style>
   .ann-bar {
-    background: #111111;
-    background: var(--bg-2);
-    border-bottom: 1px solid rgba(255,255,255,0.07);
-    border-bottom: 1px solid var(--border);
+    /* Ink band, as on fikanova.com: dark in both modes. */
+    background: var(--band-bg);
+    border-bottom: 1px solid var(--band-rule);
     height: 36px;
     overflow: hidden;
     position: relative;
@@ -98,19 +97,18 @@ const all = [...items, ...items];
   }
   .ann-bar:hover .ann-track { animation-play-state: paused; }
   .ann-msg {
-    font-size: .78rem;
-    letter-spacing: .06em;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: .14em;
     text-transform: uppercase;
-    color: #b5b0a7;
-    color: var(--text-mid);
+    color: var(--band-muted);
     font-weight: 500;
     text-decoration: none;
   }
   .ann-msg-link { transition: color .2s; }
-  .ann-msg-link:hover { color: var(--gold); }
+  .ann-msg-link:hover { color: var(--band-text); }
   .ann-sep {
-    color: #c8a46e;
-    color: var(--gold);
+    color: var(--band-text);
     font-size: .6rem;
     opacity: .7;
     flex-shrink: 0;

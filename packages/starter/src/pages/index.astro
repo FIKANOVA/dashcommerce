@@ -63,7 +63,7 @@ try {
         cover: p.data.cover_image ?? null,
         gradient:
           p.data.cover_gradient ??
-          "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+          "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
         date: jfmtDate(p.data.published_date ?? p.data.publishedAt),
         minutes: p.data.reading_minutes ?? 0,
         category: categoryLabel,
@@ -80,11 +80,11 @@ const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 // Product type → gradient for placeholder images
 const typeGrad: Record<string, string> = {
-  simple:       "linear-gradient(135deg,#2d1800,#4a2c0a)",
-  variable:     "linear-gradient(135deg,#1a0f00,#3d2200)",
-  grouped:      "linear-gradient(135deg,#1f1400,#3a2800)",
-  subscription: "linear-gradient(135deg,#001a0a,#0a2d18)",
-  external:     "linear-gradient(135deg,#1a001f,#2d0a38)",
+  simple:       "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  variable:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  grouped:      "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  subscription: "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  external:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
 };
 const getGrad = (type?: string) =>
   (type && typeGrad[type]) ?? typeGrad.simple;
@@ -194,14 +194,14 @@ const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     sub: "Curated physical goods, digital downloads and monthly boxes — all in one place.",
     cta: { label: "Shop now", href: "/shop" },
     bgType: "gradient",
-    bgCss: "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
+    bgCss: "radial-gradient(ellipse at 70% 50%, var(--bg-3) 0%, var(--bg) 70%)",
     bgImage: null,
     bgFocal: "center",
-    bgOverlay: "linear-gradient(90deg, rgba(11,11,11,.78) 0%, rgba(11,11,11,.35) 100%)",
+    bgOverlay: "linear-gradient(90deg, color-mix(in srgb, var(--bg) 78%, transparent) 0%, color-mix(in srgb, var(--bg) 35%, transparent) 100%)",
     videoUrl: "",
     videoKind: null,
     videoPoster: null,
-    accent: "linear-gradient(90deg, #c8a46e, #8b6520)",
+    accent: "linear-gradient(90deg, var(--gold), var(--text-muted))",
   },
 ];
 
@@ -251,19 +251,19 @@ try {
         },
         bgType,
         bgCss: String(
-          e.data.bg_css ?? "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
+          e.data.bg_css ?? "radial-gradient(ellipse at 70% 50%, var(--bg-3) 0%, var(--bg) 70%)",
         ),
         bgImage: e.data.bg_image ?? null,
         bgFocal: String(e.data.bg_focal_point ?? "center"),
         bgOverlay: String(
           e.data.bg_overlay ??
-            "linear-gradient(90deg, rgba(11,11,11,.78) 0%, rgba(11,11,11,.35) 100%)",
+            "linear-gradient(90deg, color-mix(in srgb, var(--bg) 78%, transparent) 0%, color-mix(in srgb, var(--bg) 35%, transparent) 100%)",
         ),
         videoUrl: video.src,
         videoKind: video.kind,
         videoPoster: e.data.bg_video_poster ?? null,
         accent: String(
-          e.data.accent_css ?? "linear-gradient(90deg, #c8a46e, #8b6520)",
+          e.data.accent_css ?? "linear-gradient(90deg, var(--gold), var(--text-muted))",
         ),
       };
     })
@@ -301,7 +301,7 @@ try {
       desc: e.data.description ?? "",
       href: e.data.href ?? "#",
       bg:
-        e.data.bg_css ?? "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+        e.data.bg_css ?? "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
       size: (e.data.size === "small" ? "small" : "large") as "small" | "large",
       image: (e.data.image ?? null) as string | MediaValue | null,
     }));
@@ -650,7 +650,7 @@ const marqueeLoop = marqueeItems.length
     transition: opacity .8s var(--ease);
     pointer-events: none;
     overflow: hidden;
-    background-color: #0b0b0b;
+    background-color: var(--bg);
   }
   .hero-slide.active {
     opacity: 1;
@@ -799,7 +799,7 @@ const marqueeLoop = marqueeItems.length
     overflow: hidden;
     text-decoration: none;
     transition: transform .3s var(--ease);
-    box-shadow: 0 20px 60px rgba(0,0,0,.6);
+    box-shadow: 0 20px 60px rgba(0,0,0,.14);
   }
   .hero-product-card:hover { transform: translateY(-4px); }
   .hero-product-img { height: 120px; }
@@ -994,7 +994,7 @@ const marqueeLoop = marqueeItems.length
     margin-top: .5rem;
     transition: background .2s, border-color .2s;
   }
-  .bento-tile:hover .bento-arrow { background: var(--gold); color: #0b0b0b; border-color: var(--gold); }
+  .bento-tile:hover .bento-arrow { background: var(--gold); color: var(--accent-on); border-color: var(--gold); }
 
   /* ── Product grid ── */
   .product-grid {
@@ -1016,7 +1016,7 @@ const marqueeLoop = marqueeItems.length
   .product-card:hover {
     border-color: var(--border-mid);
     transform: translateY(-4px);
-    box-shadow: 0 20px 60px rgba(0,0,0,.4);
+    box-shadow: 0 20px 60px rgba(0,0,0,.14);
   }
 
   .product-card-img {
@@ -1042,8 +1042,8 @@ const marqueeLoop = marqueeItems.length
     border-radius: 3px;
     z-index: 2;
   }
-  .product-badge-out { background: var(--ember); color: #fff; }
-  .product-badge-feat { background: var(--gold); color: #0b0b0b; }
+  .product-badge-out { background: var(--ember); color: var(--accent-on); }
+  .product-badge-feat { background: var(--gold); color: var(--accent-on); }
 
   .product-card-body {
     padding: 1rem 1.125rem 1.25rem;
@@ -1079,7 +1079,7 @@ const marqueeLoop = marqueeItems.length
     position: absolute;
     inset: 0;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(11, 11, 11, .85);
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
     opacity: 0;
     transition: opacity .25s;
     border-radius: var(--radius-lg);
@@ -1217,7 +1217,7 @@ const marqueeLoop = marqueeItems.length
   }
   .journal-all:hover {
     background: var(--gold);
-    color: #0b0b0b;
+    color: var(--accent-on);
     transform: translateY(-1px);
   }
   .journal-all span { transition: transform .2s var(--ease); }

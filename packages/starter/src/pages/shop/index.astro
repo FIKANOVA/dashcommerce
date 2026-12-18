@@ -29,11 +29,11 @@ const currency = await shopperCurrency(Astro.cookies);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 const typeGrad: Record<string, string> = {
-  simple:       "linear-gradient(135deg,#2d1800,#4a2c0a)",
-  variable:     "linear-gradient(135deg,#1a0f00,#3d2200)",
-  grouped:      "linear-gradient(135deg,#1f1400,#3a2800)",
-  subscription: "linear-gradient(135deg,#001a0a,#0a2d18)",
-  external:     "linear-gradient(135deg,#1a001f,#2d0a38)",
+  simple:       "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  variable:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  grouped:      "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  subscription: "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  external:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
 };
 const getGrad = (type?: string) => (type && typeGrad[type]) ?? typeGrad.simple;
 
@@ -178,7 +178,7 @@ const tabs = ["all", ...availableTypes];
   .filter-tab.active {
     background: var(--gold);
     border-color: var(--gold);
-    color: #0b0b0b;
+    color: var(--accent-on);
   }
   .filter-count {
     font-size: .72rem;
@@ -217,7 +217,7 @@ const tabs = ["all", ...availableTypes];
   .pcard:hover {
     border-color: var(--border-mid);
     transform: translateY(-4px);
-    box-shadow: 0 16px 48px rgba(0,0,0,.4);
+    box-shadow: 0 16px 48px rgba(0,0,0,.14);
   }
   .pcard-img {
     aspect-ratio: 4 / 3;
@@ -233,7 +233,7 @@ const tabs = ["all", ...availableTypes];
   .pcard-view {
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(11,11,11,.82);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
     font-size: .875rem; font-weight: 600;
     color: var(--gold); letter-spacing: .04em;
     opacity: 0;
@@ -248,8 +248,8 @@ const tabs = ["all", ...availableTypes];
     padding: .25rem .625rem;
     border-radius: 3px; z-index: 2;
   }
-  .pcard-badge-out  { background: var(--ember);  color: #fff; }
-  .pcard-badge-feat { background: var(--gold); color: #0b0b0b; }
+  .pcard-badge-out  { background: var(--ember);  color: var(--accent-on); }
+  .pcard-badge-feat { background: var(--gold); color: var(--accent-on); }
 
   .pcard-body {
     padding: 1rem 1.125rem 1.25rem;
