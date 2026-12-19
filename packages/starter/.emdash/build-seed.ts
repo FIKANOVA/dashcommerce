@@ -16,9 +16,8 @@ import {
 	DEMO_PRODUCTS,
 	DEMO_PRODUCT_CATEGORY_TERMS,
 	DEMO_PRODUCT_TAG_TERMS,
-	type DemoProductEntry,
-	defineProductsCollection,
 	defineProductTaxonomies,
+	defineProductsCollection,
 } from "@dashcommerce/core";
 
 // Pull the shared demo catalog from @dashcommerce/core so the starter and the
@@ -110,7 +109,7 @@ const heroSlidesCollection = {
 			label: "Gradient / CSS (fallback background)",
 			type: "string",
 			required: false,
-			defaultValue: "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
+			defaultValue: "radial-gradient(ellipse at 70% 50%, var(--bg-3) 0%, var(--bg) 70%)",
 			help: "Used when no image or video is set. Any valid CSS background — paste a gradient, solid colour, or image() function. Also shows behind a video while it loads.",
 		},
 		{
@@ -147,7 +146,8 @@ const heroSlidesCollection = {
 			label: "Overlay (over image/video)",
 			type: "string",
 			required: false,
-			defaultValue: "linear-gradient(90deg, rgba(11,11,11,.78) 0%, rgba(11,11,11,.35) 100%)",
+			defaultValue:
+				"linear-gradient(90deg, color-mix(in srgb, var(--bg) 78%, transparent) 0%, color-mix(in srgb, var(--bg) 35%, transparent) 100%)",
 			help: "CSS background layered over image/video backgrounds to keep the text legible. Use e.g. 'rgba(0,0,0,.45)' for a flat dim, or a gradient for directional shading.",
 		},
 		{
@@ -155,7 +155,7 @@ const heroSlidesCollection = {
 			label: "Accent bar",
 			type: "string",
 			required: false,
-			defaultValue: "linear-gradient(90deg, #c8a46e, #8b6520)",
+			defaultValue: "linear-gradient(90deg, var(--gold), var(--text-muted))",
 			help: "CSS background for the thin bar at the bottom of the slide.",
 		},
 		{
@@ -214,7 +214,7 @@ const postsCollection = {
 			label: "Cover fallback gradient",
 			type: "string",
 			required: false,
-			defaultValue: "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+			defaultValue: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			help: "Shown when no cover image is set. Any valid CSS background.",
 		},
 		{
@@ -314,6 +314,104 @@ function ptList(style: "bullet" | "number", items: string[]) {
 	}));
 }
 
+// ── Product design fields (Fikanova) ────────────────────────────────────────
+// Four optional fields give each product its own look on its page, on top of
+// core's product schema. Core is untouched: the starter adds them here.
+const productDesignFields = [
+	{
+		slug: "layout",
+		label: "Design: layout",
+		type: "select",
+		default: "standard",
+		help: "The visual shown when the product has no photos. Terminal suits agent-ready and software products, grid suits websites, specimen suits brand work, merch suits print-on-demand items.",
+		options: [
+			{ value: "standard", label: "Standard" },
+			{ value: "terminal", label: "Terminal" },
+			{ value: "grid", label: "Grid" },
+			{ value: "specimen", label: "Specimen" },
+			{ value: "merch", label: "Merch" },
+		],
+	},
+	{
+		slug: "tone",
+		label: "Design: tone",
+		type: "select",
+		default: "auto",
+		help: "Auto follows the visitor's light or dark setting. Light or dark fixes this product's page to one.",
+		options: [
+			{ value: "auto", label: "Auto" },
+			{ value: "light", label: "Light" },
+			{ value: "dark", label: "Dark" },
+		],
+	},
+	{
+		slug: "spec_line",
+		label: "Design: spec line",
+		type: "string",
+		help: "A short line shown in small capitals under the title, such as DASHCOMMERCE · WEBMCP · MULTI-CURRENCY.",
+	},
+	{
+		slug: "story",
+		label: "Design: story post",
+		type: "string",
+		help: "The slug of the journal post that tells this product's story. Adds a Read the story link.",
+	},
+	{
+		slug: "includes",
+		label: "Details: what you get",
+		type: "text",
+		help: "One item per line. Shown as a numbered What you get list.",
+	},
+	{
+		slug: "steps",
+		label: "Details: how it works",
+		type: "text",
+		help: "One step per line, in order. Shown as How it works. Suits service packages.",
+	},
+	{
+		slug: "faq",
+		label: "Details: questions",
+		type: "text",
+		help: "Each question on its own line, its answer on the next line, and a blank line between pairs.",
+	},
+	{
+		slug: "enquiry_label",
+		label: "Enquiry: button label",
+		type: "string",
+		help: "Label for a second button under the price, such as Book a call or Notify me. Needs an enquiry link.",
+	},
+	{
+		slug: "enquiry_url",
+		label: "Enquiry: link",
+		type: "url",
+		help: "Where the second button goes: a booking page, an enquiry form or a mailto: link.",
+	},
+	{
+		slug: "batch_size",
+		label: "Pre-order: batch size",
+		type: "integer",
+		help: "How many pre-orders a print run needs. Shows a progress bar on pre-order items.",
+	},
+	{
+		slug: "batch_filled",
+		label: "Pre-order: orders so far",
+		type: "integer",
+		help: "How many of the batch are ordered so far. Update it as orders come in.",
+	},
+	{
+		slug: "coming_soon",
+		label: "Coming soon",
+		type: "boolean",
+		help: "Show the product without a price or Add to cart, as Coming later. Pair it with a Notify me enquiry link.",
+	},
+];
+
+const baseProducts = defineProductsCollection();
+const productsCollection = {
+	...baseProducts,
+	fields: [...baseProducts.fields, ...productDesignFields],
+};
+
 // ── Demo posts ───────────────────────────────────────────────────────────────
 interface DemoPost {
 	id: string;
@@ -332,7 +430,7 @@ const demoPosts: DemoPost[] = [
 			title: "The Craft of Enamel: Behind Our Signature Mugs",
 			excerpt:
 				"Every enamel mug in The Edit is dipped and fired by hand. Here's what goes into one.",
-			cover_gradient: "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+			cover_gradient: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			author_name: "Maren Osei",
 			published_date: "2026-03-12T09:00:00.000Z",
 			reading_minutes: 5,
@@ -377,7 +475,7 @@ const demoPosts: DemoPost[] = [
 			title: "Why We Ship Monthly Boxes Instead of Bigger Catalogues",
 			excerpt:
 				"Three years in, subscription boxes are still our favourite product. Here's why constraint beats abundance.",
-			cover_gradient: "linear-gradient(135deg, #001a0a 0%, #0b0b0b 100%)",
+			cover_gradient: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			author_name: "Theo Park",
 			published_date: "2026-03-04T09:00:00.000Z",
 			reading_minutes: 6,
@@ -418,7 +516,7 @@ const demoPosts: DemoPost[] = [
 			title: "In Defence of the Logo Tee",
 			excerpt:
 				"The plain T-shirt is having a moment again. We make the case for putting a small mark back on it.",
-			cover_gradient: "linear-gradient(135deg, #1a0f00 0%, #0b0b0b 100%)",
+			cover_gradient: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			author_name: "Priya Nair",
 			published_date: "2026-02-22T09:00:00.000Z",
 			reading_minutes: 4,
@@ -454,7 +552,7 @@ const demoPosts: DemoPost[] = [
 			title: "How to Pick the Right Subscription Box",
 			excerpt:
 				"Four questions we ask any customer who's on the fence between our Monthly, Quarterly, and Annual plans.",
-			cover_gradient: "linear-gradient(135deg, #001433 0%, #0b0b0b 100%)",
+			cover_gradient: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			author_name: "Theo Park",
 			published_date: "2026-02-14T09:00:00.000Z",
 			reading_minutes: 3,
@@ -495,7 +593,7 @@ const demoPosts: DemoPost[] = [
 			title: "The Quiet Return of the Digital Download",
 			excerpt:
 				"Streaming was meant to be the end of ownership. Our digital download numbers have tripled. Here's what's going on.",
-			cover_gradient: "linear-gradient(135deg, #00102a 0%, #0b0b0b 100%)",
+			cover_gradient: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			author_name: "Maren Osei",
 			published_date: "2026-02-02T09:00:00.000Z",
 			reading_minutes: 5,
@@ -532,7 +630,7 @@ const demoPosts: DemoPost[] = [
 			title: "The Gifting Guide for People Who Don't Do Gifts",
 			excerpt:
 				"Seven quietly excellent things from The Edit, picked for the hardest person on your list: the one who says they don't want anything.",
-			cover_gradient: "linear-gradient(135deg, #1a001f 0%, #0b0b0b 100%)",
+			cover_gradient: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			author_name: "Priya Nair",
 			published_date: "2026-01-20T09:00:00.000Z",
 			reading_minutes: 4,
@@ -680,7 +778,7 @@ const bannersCollection = {
 			label: "Gradient / CSS (fallback background)",
 			type: "string",
 			required: false,
-			defaultValue: "linear-gradient(135deg, #1a1000 0%, #0b0b0b 100%)",
+			defaultValue: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			help: "Used when no image or video is set. Any valid CSS background.",
 		},
 		{
@@ -823,7 +921,7 @@ const categoryTilesCollection = {
 			label: "Background gradient / CSS",
 			type: "string",
 			required: false,
-			defaultValue: "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+			defaultValue: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			help: "Any valid CSS background. Used as a fallback behind the image.",
 		},
 		{
@@ -943,8 +1041,7 @@ const siteTextCollection = {
 			slug: "footer_newsletter_body",
 			label: "Footer newsletter body",
 			type: "text",
-			defaultValue:
-				"New arrivals, exclusive offers, and carefully chosen recommendations.",
+			defaultValue: "New arrivals, exclusive offers, and carefully chosen recommendations.",
 		},
 		{
 			slug: "footer_newsletter_placeholder",
@@ -1099,7 +1196,7 @@ const sectionHeadersCollection = {
 			label: "Gradient / CSS",
 			type: "string",
 			required: false,
-			defaultValue: "linear-gradient(135deg, #1a1000 0%, #0b0b0b 100%)",
+			defaultValue: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 		},
 		{
 			slug: "bg_image",
@@ -1134,7 +1231,7 @@ const sectionHeadersCollection = {
 			type: "string",
 			required: false,
 			defaultValue:
-				"linear-gradient(180deg, rgba(11,11,11,.55) 0%, rgba(11,11,11,.8) 100%)",
+				"linear-gradient(180deg, color-mix(in srgb, var(--bg) 55%, transparent) 0%, color-mix(in srgb, var(--bg) 80%, transparent) 100%)",
 			help: "CSS layer placed over image/video backgrounds to keep the text legible.",
 		},
 	],
@@ -1183,7 +1280,7 @@ const demoBanners: GenericEntry[] = [
 			theme: "dark",
 			alignment: "left",
 			bg_type: "gradient",
-			bg_css: "linear-gradient(135deg, #1a1000 0%, #0b0b0b 100%)",
+			bg_css: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 		},
 	},
 ];
@@ -1245,7 +1342,7 @@ const demoCategoryTiles: GenericEntry[] = [
 			description: "Everyday objects, made well",
 			href: "/category/physical-goods",
 			size: "large",
-			bg_css: "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+			bg_css: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			sort_order: 10,
 		},
 	},
@@ -1258,7 +1355,7 @@ const demoCategoryTiles: GenericEntry[] = [
 			description: "Instant access, no shipping",
 			href: "/category/digital-downloads",
 			size: "small",
-			bg_css: "linear-gradient(135deg, #001433 0%, #0b0b0b 100%)",
+			bg_css: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			sort_order: 20,
 		},
 	},
@@ -1271,7 +1368,7 @@ const demoCategoryTiles: GenericEntry[] = [
 			description: "Curated and delivered",
 			href: "/category/subscriptions",
 			size: "small",
-			bg_css: "linear-gradient(135deg, #001a0a 0%, #0b0b0b 100%)",
+			bg_css: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			sort_order: 30,
 		},
 	},
@@ -1284,7 +1381,7 @@ const demoCategoryTiles: GenericEntry[] = [
 			description: "More value, less friction",
 			href: "/category/bundles",
 			size: "large",
-			bg_css: "linear-gradient(135deg, #1a001f 0%, #0b0b0b 100%)",
+			bg_css: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
 			sort_order: 40,
 		},
 	},
@@ -1448,10 +1545,9 @@ const demoSectionHeaders: GenericEntry[] = [
 			theme: "light",
 			alignment: "left",
 			bg_type: "gradient",
-			bg_css:
-				"radial-gradient(ellipse at 20% 0%, #1a1000 0%, #0b0b0b 55%, #000 100%)",
-			bg_overlay:
-				"linear-gradient(180deg, rgba(11,11,11,0) 0%, rgba(11,11,11,.25) 100%)",
+			// Ink band: stays black in both modes, so the light text reads.
+			bg_css: "var(--band-bg)",
+			bg_overlay: "none",
 		},
 	},
 	{
@@ -1477,8 +1573,7 @@ const demoSectionHeaders: GenericEntry[] = [
 			label: "Homepage · Journal (posts)",
 			eyebrow: "The Journal",
 			title: "From the editors",
-			subtitle:
-				"Product stories, buying guides, and notes from the workshop.",
+			subtitle: "Product stories, buying guides, and notes from the workshop.",
 			render_mode: "compact",
 			theme: "dark",
 			alignment: "left",
@@ -1496,13 +1591,12 @@ const demoHeroSlides: HeroSlideEntry[] = [
 		data: {
 			eyebrow: "New arrivals",
 			headline: "Discover\nThe Collection",
-			subtitle:
-				"Curated physical goods, digital downloads and monthly boxes — all in one place.",
+			subtitle: "Curated physical goods, digital downloads and monthly boxes — all in one place.",
 			cta_label: "Shop now",
 			cta_href: "/shop",
 			bg_type: "gradient",
-			bg_css: "radial-gradient(ellipse at 70% 50%, #1a1000 0%, #0b0b0b 70%)",
-			accent_css: "linear-gradient(90deg, #c8a46e, #8b6520)",
+			bg_css: "radial-gradient(ellipse at 70% 50%, var(--bg-3) 0%, var(--bg) 70%)",
+			accent_css: "linear-gradient(90deg, var(--gold), var(--text-muted))",
 			sort_order: 10,
 		},
 	},
@@ -1513,13 +1607,12 @@ const demoHeroSlides: HeroSlideEntry[] = [
 		data: {
 			eyebrow: "Digital goods",
 			headline: "Instant\nAccess, Always",
-			subtitle:
-				"Download premium design assets, templates, and tools the moment you purchase.",
+			subtitle: "Download premium design assets, templates, and tools the moment you purchase.",
 			cta_label: "Browse digital",
 			cta_href: "/category/digital-downloads",
 			bg_type: "gradient",
-			bg_css: "radial-gradient(ellipse at 30% 60%, #00102a 0%, #0b0b0b 70%)",
-			accent_css: "linear-gradient(90deg, #5b9bd5, #1a4a8a)",
+			bg_css: "radial-gradient(ellipse at 30% 60%, var(--bg-3) 0%, var(--bg) 70%)",
+			accent_css: "linear-gradient(90deg, var(--gold), var(--text-muted))",
 			sort_order: 20,
 		},
 	},
@@ -1530,13 +1623,12 @@ const demoHeroSlides: HeroSlideEntry[] = [
 		data: {
 			eyebrow: "Subscriptions",
 			headline: "Curated Monthly,\nFor You",
-			subtitle:
-				"A thoughtfully assembled box of goods, delivered to your door every month.",
+			subtitle: "A thoughtfully assembled box of goods, delivered to your door every month.",
 			cta_label: "Explore boxes",
 			cta_href: "/category/subscriptions",
 			bg_type: "gradient",
-			bg_css: "radial-gradient(ellipse at 60% 40%, #001a0a 0%, #0b0b0b 70%)",
-			accent_css: "linear-gradient(90deg, #4caf78, #1a5c35)",
+			bg_css: "radial-gradient(ellipse at 60% 40%, var(--bg-3) 0%, var(--bg) 70%)",
+			accent_css: "linear-gradient(90deg, var(--success), var(--text-muted))",
 			sort_order: 30,
 		},
 	},
@@ -1681,8 +1773,7 @@ const seed = {
 	version: "1",
 	meta: {
 		name: "DashCommerce starter",
-		description:
-			"A storefront with 6 demo products spanning every DashCommerce product type.",
+		description: "A storefront with 6 demo products spanning every DashCommerce product type.",
 		author: "DashCommerce",
 	},
 	// Native Site Settings — the starter's first-class identity store.
@@ -1709,7 +1800,7 @@ const seed = {
 		},
 	},
 	collections: [
-		defineProductsCollection(),
+		productsCollection,
 		heroSlidesCollection,
 		postsCollection,
 		bannersCollection,
@@ -1720,13 +1811,7 @@ const seed = {
 		sectionHeadersCollection,
 	],
 	taxonomies: [...productTaxonomies, postTaxonomy],
-	menus: [
-		primaryMenu,
-		footerShopMenu,
-		footerAccountMenu,
-		footerHelpMenu,
-		footerLegalMenu,
-	],
+	menus: [primaryMenu, footerShopMenu, footerAccountMenu, footerHelpMenu, footerLegalMenu],
 	// emdash expects `content` as `{ [collection]: entries[] }`.
 	// Each entry has `id` + `slug` + `status` + `data`; the collection
 	// key on the wrapper tells emdash which collection to insert into.

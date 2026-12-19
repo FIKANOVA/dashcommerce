@@ -38,9 +38,9 @@ const meta = await getSiteMeta();
 // Accessible label: prefer explicit, else "<title> — Home"
 const label = ariaLabel ?? `${meta.title} — Home`;
 
-// If the admin has uploaded a logo, use it. Otherwise fall back to the
-// starter's original star-glyph + wordmark so a fresh install still looks
-// branded rather than empty.
+// If the admin has uploaded a logo, use it. Otherwise fall back to a
+// spaced capitals wordmark (the fikanova.com brandmark style) so a fresh
+// install still looks branded rather than empty.
 const hasImageLogo = meta.logo?.url;
 ---
 
@@ -59,10 +59,7 @@ const hasImageLogo = meta.logo?.url;
       height="36"
     />
   ) : (
-    <>
-      <span class="site-logo-mark" aria-hidden="true">✦</span>
-      <span class="site-logo-text">{meta.title}</span>
-    </>
+    <span class="site-logo-text">{meta.title}</span>
   )}
 </a>
 
@@ -81,32 +78,25 @@ const hasImageLogo = meta.logo?.url;
     max-width: 180px;
     object-fit: contain;
   }
-  .site-logo-mark {
-    color: var(--gold);
-    font-size: 1rem;
-    line-height: 1;
-  }
   .site-logo-text {
-    font-family: var(--font-display, "Fraunces", Georgia, serif);
-    font-weight: 600;
-    letter-spacing: -.01em;
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: .3em;
+    text-transform: uppercase;
     color: var(--text);
   }
 
-  /* Header variant (matches old .logo-text size) */
+  /* Header variant */
   .site-logo--header .site-logo-text {
-    font-size: 1.15rem;
+    font-size: 15px;
   }
 
   /* Footer variant — tighter wordmark, muted mark */
   .site-logo--footer {
     gap: .35rem;
   }
-  .site-logo--footer .site-logo-mark {
-    font-size: .9rem;
-  }
   .site-logo--footer .site-logo-text {
-    font-size: 1rem;
+    font-size: 14px;
   }
   .site-logo--footer .site-logo-img {
     height: 24px;

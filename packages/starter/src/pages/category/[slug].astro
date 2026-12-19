@@ -14,10 +14,10 @@ if (!slug) return new Response("Category not found", { status: 404 });
 // be edited from the admin. Any category slug not mapped here falls back
 // to a neutral tint.
 const categoryBg: Record<string, string> = {
-  "physical-goods":    "radial-gradient(ellipse at 60% 50%, #2d1800 0%, #0b0b0b 70%)",
-  "digital-downloads": "radial-gradient(ellipse at 40% 50%, #001433 0%, #0b0b0b 70%)",
-  subscriptions:       "radial-gradient(ellipse at 60% 50%, #001a0a 0%, #0b0b0b 70%)",
-  bundles:             "radial-gradient(ellipse at 40% 50%, #1a001f 0%, #0b0b0b 70%)",
+  "physical-goods":    "radial-gradient(ellipse at 60% 50%, var(--bg-3) 0%, var(--bg) 70%)",
+  "digital-downloads": "radial-gradient(ellipse at 40% 50%, var(--bg-3) 0%, var(--bg) 70%)",
+  subscriptions:       "radial-gradient(ellipse at 60% 50%, var(--bg-3) 0%, var(--bg) 70%)",
+  bundles:             "radial-gradient(ellipse at 40% 50%, var(--bg-3) 0%, var(--bg) 70%)",
 };
 
 const term = await getTerm("product_category", slug);
@@ -25,7 +25,7 @@ if (!term) return Astro.redirect("/shop", 302);
 
 const bg =
   categoryBg[slug] ??
-  "radial-gradient(ellipse at 50% 50%, #1a1a1a 0%, #0b0b0b 70%)";
+  "radial-gradient(ellipse at 50% 50%, var(--bg-3) 0%, var(--bg) 70%)";
 
 const products = await getEntriesByTerm("products", "product_category", slug);
 
@@ -34,11 +34,11 @@ const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 
 const typeGrad: Record<string, string> = {
-  simple:       "linear-gradient(135deg,#2d1800,#4a2c0a)",
-  variable:     "linear-gradient(135deg,#1a0f00,#3d2200)",
-  grouped:      "linear-gradient(135deg,#1f1400,#3a2800)",
-  subscription: "linear-gradient(135deg,#001a0a,#0a2d18)",
-  external:     "linear-gradient(135deg,#1a001f,#2d0a38)",
+  simple:       "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  variable:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  grouped:      "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  subscription: "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+  external:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
 };
 const getGrad = (type?: string) => (type && typeGrad[type]) ?? typeGrad.simple;
 
@@ -223,7 +223,7 @@ const otherCategories = allTerms
   .cat-card:hover {
     border-color: var(--border-mid);
     transform: translateY(-4px);
-    box-shadow: 0 16px 48px rgba(0,0,0,.4);
+    box-shadow: 0 16px 48px rgba(0,0,0,.14);
   }
   .cat-card-img {
     aspect-ratio: 4/3;
@@ -232,7 +232,7 @@ const otherCategories = allTerms
   .cat-card-view {
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(11,11,11,.82);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
     font-size: .875rem; font-weight: 600;
     color: var(--gold); letter-spacing: .04em;
     opacity: 0; transition: opacity .25s;
@@ -244,8 +244,8 @@ const otherCategories = allTerms
     letter-spacing: .06em; text-transform: uppercase;
     padding: .25rem .625rem; border-radius: 3px; z-index: 2;
   }
-  .cat-badge-out  { background: var(--ember); color: #fff; }
-  .cat-badge-feat { background: var(--gold); color: #0b0b0b; }
+  .cat-badge-out  { background: var(--ember); color: var(--accent-on); }
+  .cat-badge-feat { background: var(--gold); color: var(--accent-on); }
   .cat-card-body {
     padding: 1rem 1.125rem 1.25rem;
     display: flex; flex-direction: column; gap: .35rem; flex: 1;

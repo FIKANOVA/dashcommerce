@@ -36,11 +36,11 @@ const currency = await shopperCurrency(Astro.cookies);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 const typeGrad: Record<string, string> = {
-	simple:       "linear-gradient(135deg,#2d1800,#4a2c0a)",
-	variable:     "linear-gradient(135deg,#1a0f00,#3d2200)",
-	grouped:      "linear-gradient(135deg,#1f1400,#3a2800)",
-	subscription: "linear-gradient(135deg,#001a0a,#0a2d18)",
-	external:     "linear-gradient(135deg,#1a001f,#2d0a38)",
+	simple:       "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+	variable:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+	grouped:      "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+	subscription: "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
+	external:     "linear-gradient(135deg,var(--bg-3),var(--surface-2))",
 };
 const getGrad = (type?: string) =>
 	(type && typeGrad[type]) ?? typeGrad.simple;
@@ -188,7 +188,7 @@ function pickImage(d: unknown): ProductImage | null {
 		padding: 4rem 0 2.5rem;
 		border-bottom: 1px solid var(--border);
 		background:
-			radial-gradient(ellipse at 80% 20%, rgba(200, 164, 110, .08) 0%, transparent 55%),
+			radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--gold) 8%, transparent) 0%, transparent 55%),
 			var(--bg-2);
 	}
 	.tag-hero-inner { width: 100%; }
@@ -312,7 +312,7 @@ function pickImage(d: unknown): ProductImage | null {
 	.tag-card:hover {
 		border-color: var(--border-mid);
 		transform: translateY(-4px);
-		box-shadow: 0 16px 48px rgba(0,0,0,.4);
+		box-shadow: 0 16px 48px rgba(0,0,0,.14);
 	}
 	.tag-card-img {
 		aspect-ratio: 4/3;
@@ -328,7 +328,7 @@ function pickImage(d: unknown): ProductImage | null {
 	.tag-card-view {
 		position: absolute; inset: 0;
 		display: flex; align-items: center; justify-content: center;
-		background: rgba(11,11,11,.82);
+		background: color-mix(in srgb, var(--bg) 82%, transparent);
 		font-size: .875rem; font-weight: 600;
 		color: var(--gold); letter-spacing: .04em;
 		opacity: 0; transition: opacity .25s;
@@ -341,8 +341,8 @@ function pickImage(d: unknown): ProductImage | null {
 		letter-spacing: .06em; text-transform: uppercase;
 		padding: .25rem .625rem; border-radius: 3px; z-index: 2;
 	}
-	.tag-badge-out  { background: var(--ember); color: #fff; }
-	.tag-badge-feat { background: var(--gold); color: #0b0b0b; }
+	.tag-badge-out  { background: var(--ember); color: var(--accent-on); }
+	.tag-badge-feat { background: var(--gold); color: var(--accent-on); }
 	.tag-card-body {
 		padding: 1rem 1.125rem 1.25rem;
 		display: flex; flex-direction: column; gap: .35rem; flex: 1;

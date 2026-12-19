@@ -65,6 +65,14 @@ const ogImage = image ?? "/og-default.png";
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script is:inline>
+      // Apply a saved light/dark choice before first paint (no flash).
+      // With no cookie, color-scheme: light dark follows the OS.
+      (function () {
+        var m = document.cookie.match(/(?:^|;\s*)theme=(light|dark)/);
+        if (m) document.documentElement.classList.add(m[1]);
+      })();
+    </script>
     <title>{fullTitle}</title>
     <meta name="description" content={metaDescription} />
     <link rel="canonical" href={canonical} />
@@ -72,11 +80,11 @@ const ogImage = image ?? "/og-default.png";
       <link rel="icon" href={meta.favicon.url} />
     )}
 
-    <!-- Fonts: Fraunces (display) · DM Sans (body) · DM Mono (prices) -->
+    <!-- Fonts (as fikanova.com): Inter Tight (display) · Inter (body) · JetBrains Mono (labels, prices) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,400;1,9..144,700&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&family=DM+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Inter+Tight:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
 
@@ -111,7 +119,7 @@ const ogImage = image ?? "/og-default.png";
     position: absolute;
     top: -40px; left: 0;
     padding: 8px 14px;
-    background: var(--gold); color: #0b0b0b;
+    background: var(--gold); color: var(--accent-on);
     font-weight: 600; font-size: .875rem;
     z-index: 9999;
     transition: top .15s;

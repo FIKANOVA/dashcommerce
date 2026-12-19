@@ -91,13 +91,20 @@ const bgType: "gradient" | "image" | "video" = bgVideoUrl
 	: hasImage
 		? "image"
 		: "gradient";
+// Defaults follow the theme: "light" (light text) sits on the ink band,
+// which stays black in both modes; "dark" uses the page's own colours.
 const bgCss = String(
-	d.bg_css ?? "linear-gradient(135deg, #1a1000 0%, #0b0b0b 100%)",
+	d.bg_css ??
+		(theme === "light"
+			? "var(--band-bg)"
+			: "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)"),
 );
 const bgFocal = String(d.bg_focal_point ?? "center");
 const bgOverlay = String(
 	d.bg_overlay ??
-		"linear-gradient(180deg, rgba(11,11,11,.55) 0%, rgba(11,11,11,.8) 100%)",
+		(theme === "light"
+			? "linear-gradient(180deg, color-mix(in srgb, var(--band-bg) 55%, transparent) 0%, color-mix(in srgb, var(--band-bg) 80%, transparent) 100%)"
+			: "linear-gradient(180deg, color-mix(in srgb, var(--bg) 55%, transparent) 0%, color-mix(in srgb, var(--bg) 80%, transparent) 100%)"),
 );
 const bgVideoPoster = (d.bg_video_poster ?? null) as string | MediaValue | null;
 
@@ -325,11 +332,11 @@ const hasAnything = Boolean(titleRaw || eyebrow || subtitle);
 
 	/* Themes: only "light" (light text on dark) really cares about
 	   forcing colors — "dark" theme inherits page vars for natural mix. */
-	.sh-band.sh-theme-light .sh-eyebrow { color: #ffd28c; }
-	.sh-band.sh-theme-light .sh-title    { color: #fff; }
-	.sh-band.sh-theme-light .sh-title em { color: #ffd28c; }
-	.sh-band.sh-theme-light .sh-sub      { color: rgba(255,255,255,.8); }
-	.sh-band.sh-theme-light .sh-cta      { color: #ffd28c; }
+	.sh-band.sh-theme-light .sh-eyebrow { color: var(--band-muted); }
+	.sh-band.sh-theme-light .sh-title    { color: var(--band-text); }
+	.sh-band.sh-theme-light .sh-title em { color: var(--band-text); }
+	.sh-band.sh-theme-light .sh-sub      { color: color-mix(in srgb, var(--band-text) 80%, transparent); }
+	.sh-band.sh-theme-light .sh-cta      { color: var(--band-text); }
 
 	.sh-band .sh-title {
 		font-size: clamp(2rem, 4vw, 3.2rem);

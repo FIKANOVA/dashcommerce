@@ -168,9 +168,7 @@ const { instagram, twitter, pinterest } = meta.social;
 <style>
   .site-footer {
     margin-top: 6rem;
-    border-top: 1px solid rgba(255,255,255,0.07);
     border-top: 1px solid var(--border);
-    background: #111111;
     background: var(--bg-2);
   }
 
@@ -188,16 +186,13 @@ const { instagram, twitter, pinterest } = meta.social;
   }
   .footer-logo-mark { color: var(--gold); font-size: .9rem; }
   .footer-logo-text {
-    font-family: "Fraunces", Georgia, serif;
     font-family: var(--font-display);
     font-size: 1.05rem; font-weight: 600;
     letter-spacing: -.01em;
-    color: #f0ece3;
     color: var(--text);
   }
   .footer-tagline {
     font-size: .85rem;
-    color: #76736b;
     color: var(--text-muted);
     line-height: 1.7;
     margin-bottom: 1.25rem;
@@ -217,13 +212,11 @@ const { instagram, twitter, pinterest } = meta.social;
 
   .footer-col { display: flex; flex-direction: column; gap: .5rem; }
   .footer-col-heading {
-    font-family: "DM Sans", Helvetica, Arial, sans-serif;
     font-family: var(--font-sans);
     font-size: .72rem;
     font-weight: 600;
     letter-spacing: .1em;
     text-transform: uppercase;
-    color: #3c3a36;
     color: var(--text-subtle);
     margin-bottom: .75rem;
   }
@@ -233,11 +226,10 @@ const { instagram, twitter, pinterest } = meta.social;
   }
   .footer-col a {
     font-size: .875rem;
-    color: #76736b;
     color: var(--text-muted);
     transition: color .2s;
   }
-  .footer-col a:hover { color: #f0ece3; color: var(--text); }
+  .footer-col a:hover { color: var(--text); }
 
   .footer-newsletter { display: flex; flex-direction: column; gap: 0; }
   .footer-newsletter p {
@@ -268,7 +260,7 @@ const { instagram, twitter, pinterest } = meta.social;
   }
   .newsletter-form button {
     padding: .7rem 1rem;
-    background: var(--gold); color: #0b0b0b;
+    background: var(--gold); color: var(--accent-on);
     border: none; border-radius: var(--radius);
     font-family: var(--font-sans); font-size: .875rem; font-weight: 600;
     cursor: pointer;

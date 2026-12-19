@@ -298,8 +298,8 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
   .co-misconfig {
     padding: 1.25rem 1.5rem;
     margin-bottom: 2rem;
-    background: rgba(217, 79, 61, .08);
-    border: 1px solid rgba(217, 79, 61, .3);
+    background: color-mix(in srgb, var(--ember) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ember) 30%, transparent);
     border-radius: var(--radius-lg);
     color: var(--text);
   }
@@ -334,7 +334,7 @@ const canceled = Astro.url.searchParams.get("canceled") === "1";
     display: inline-flex; align-items: center; justify-content: center;
     width: 28px; height: 28px;
     border-radius: 50%;
-    background: var(--gold); color: #0b0b0b;
+    background: var(--gold); color: var(--accent-on);
     font-size: .8rem; font-weight: 700;
     flex-shrink: 0;
   }

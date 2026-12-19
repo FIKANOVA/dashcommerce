@@ -94,7 +94,7 @@ const toCard = (p: (typeof sorted)[number]): PostCard => {
     cover: p.data.cover_image ?? null,
     gradient:
       p.data.cover_gradient ??
-      "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+      "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
     author: p.data.author_name ?? "",
     date: fmtDate(p.data.published_date ?? p.data.publishedAt),
     minutes: p.data.reading_minutes ?? 0,
@@ -218,7 +218,7 @@ const restCards = rest.map(toCard);
   /* Hero */
   .blog-hero {
     padding: 5rem 0 3.5rem;
-    background: radial-gradient(ellipse at 30% 50%, #1a1000 0%, #0b0b0b 70%);
+    background: radial-gradient(ellipse at 30% 50%, var(--bg-3) 0%, var(--bg) 70%);
     border-bottom: 1px solid var(--border);
   }
   .blog-eyebrow {
@@ -287,7 +287,7 @@ const restCards = rest.map(toCard);
   }
   .blog-chip:hover { color: var(--text); border-color: var(--border-mid); }
   .blog-chip.is-active { color: var(--text); background: var(--surface); border-color: var(--border-mid); }
-  .blog-chip.is-active em { background: var(--gold); color: #0b0b0b; }
+  .blog-chip.is-active em { background: var(--gold); color: var(--accent-on); }
 
   /* Body */
   .blog-body { padding-top: 3rem; padding-bottom: 6rem; }
@@ -331,7 +331,7 @@ const restCards = rest.map(toCard);
     padding: .3rem .7rem;
     border-radius: 100px;
     background: var(--gold);
-    color: #0b0b0b;
+    color: var(--accent-on);
     z-index: 2;
   }
   .blog-featured-body { display: flex; flex-direction: column; gap: 1rem; }
@@ -391,7 +391,7 @@ const restCards = rest.map(toCard);
   .blog-card-view {
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(11,11,11,.7);
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
     font-size: .875rem; font-weight: 600;
     color: var(--gold); letter-spacing: .04em;
     opacity: 0;

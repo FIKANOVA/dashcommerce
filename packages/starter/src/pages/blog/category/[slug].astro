@@ -41,11 +41,11 @@ const fmtDate = (raw: string | Date | undefined | null) => {
 
 // Per-category background tint. Falls back to a neutral radial.
 const catBg: Record<string, string> = {
-  "behind-the-scenes": "radial-gradient(ellipse at 40% 50%, #2d1800 0%, #0b0b0b 70%)",
-  "product-stories":   "radial-gradient(ellipse at 60% 50%, #1a001f 0%, #0b0b0b 70%)",
-  "buying-guides":     "radial-gradient(ellipse at 50% 50%, #001433 0%, #0b0b0b 70%)",
+  "behind-the-scenes": "radial-gradient(ellipse at 40% 50%, var(--bg-3) 0%, var(--bg) 70%)",
+  "product-stories":   "radial-gradient(ellipse at 60% 50%, var(--bg-3) 0%, var(--bg) 70%)",
+  "buying-guides":     "radial-gradient(ellipse at 50% 50%, var(--bg-3) 0%, var(--bg) 70%)",
 };
-const bg = catBg[slug] ?? "radial-gradient(ellipse at 50% 50%, #1a1a1a 0%, #0b0b0b 70%)";
+const bg = catBg[slug] ?? "radial-gradient(ellipse at 50% 50%, var(--bg-3) 0%, var(--bg) 70%)";
 
 type Card = {
   href: string;
@@ -71,7 +71,7 @@ const cards: Card[] = sorted.map((p) => ({
   cover: p.data.cover_image ?? null,
   gradient:
     p.data.cover_gradient ??
-    "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)",
+    "linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%)",
   date: fmtDate(p.data.published_date ?? p.data.publishedAt),
   minutes: p.data.reading_minutes ?? 0,
   author: p.data.author_name ?? "",
@@ -229,7 +229,7 @@ const cards: Card[] = sorted.map((p) => ({
     text-decoration: none;
   }
   .blog-chip:hover { color: var(--text); border-color: var(--border-mid); }
-  .blog-chip.is-active { color: #0b0b0b; background: var(--gold); border-color: var(--gold); }
+  .blog-chip.is-active { color: var(--accent-on); background: var(--gold); border-color: var(--gold); }
 
   .blog-body { padding: 3rem 0 6rem; }
   .blog-grid {
@@ -259,7 +259,7 @@ const cards: Card[] = sorted.map((p) => ({
   .blog-card-view {
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
-    background: rgba(11,11,11,.7);
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
     font-size: .875rem; font-weight: 600;
     color: var(--gold); letter-spacing: .04em;
     opacity: 0;

@@ -1,61 +1,125 @@
 /* ══════════════════════════════════════════════════════════════
    DashCommerce Starter — Global Design System
-   Theme  : Obsidian Market (dark luxury)
-   Fonts  : Fraunces (display) · DM Sans (body) · DM Mono (prices)
+   Theme  : Fikanova (black and white, Swiss/terminal), after fikanova.com
+   Fonts  : Inter Tight (display) · Inter (body) · JetBrains Mono (labels, prices)
+   Modes  : light and dark via light-dark(). With no class on <html> the
+            OS setting wins; the header toggle pins .light or .dark.
    ══════════════════════════════════════════════════════════════ */
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  /* Core palette */
-  --bg:          #0b0b0b;
-  --bg-2:        #111111;
-  --bg-3:        #191919;
-  --surface:     #1e1e1e;
-  --surface-2:   #272727;
+  /* Light fallback values (browsers without light-dark() support). */
+  --bg:          #ffffff;
+  --bg-2:        #fafafa;
+  --bg-3:        #f4f4f5;
+  --surface:     #f4f4f5;
+  --surface-2:   #e4e4e7;
 
-  /* Text */
-  --text:        #f0ece3;
-  --text-mid:    #b5b0a7;
-  --text-muted:  #76736b;
-  --text-subtle: #3c3a36;
+  --text:        #09090b;
+  --text-mid:    #3f3f46;
+  --text-muted:  #71717a;
+  --text-subtle: #a1a1aa;
 
-  /* Accent — warm gold */
-  --gold:        #c8a46e;
-  --gold-light:  #d4b483;
-  --gold-dim:    rgba(200, 164, 110, 0.13);
+  /* The Obsidian theme's "gold" names are kept because DashCommerce core
+     components read them; they now point at ink (black on light, white on
+     dark). */
+  --gold:        #09090b;
+  --gold-light:  #27272a;
 
-  /* Alert */
-  --ember:       #d94f3d;
-  --success:     #4caf78;
+  --ember:       #b91c1c;
+  --success:     #10b981;
+  /* Live signals only: in stock, agent connected. */
+  --live:        #10b981;
 
-  /* Borders */
-  --border:        rgba(255, 255, 255, 0.07);
-  --border-mid:    rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --border:        #e4e4e7;
+  --border-mid:    #d4d4d8;
+  --border-strong: #a1a1aa;
 
-  /* Compat aliases (core components read these) */
-  --accent:        var(--gold);
-  --accent-on:     #0b0b0b;
-  --hero-bg:       linear-gradient(135deg, #0b0b0b, #1a1200);
-  --border-subtle: var(--border);
+  --accent-on:   #fafafa;
+  --nav-bg:      rgba(255, 255, 255, 0.94);
+  /* Ink band (announcement bar, black bands): stays dark in both modes. */
+  --band-bg:     #09090b;
+  --band-text:   #fafafa;
+  --band-muted:  #a1a1aa;
+  --band-rule:   #27272a;
+  /* Paper panel: stays light in both modes (light banners over photos). */
+  --paper-bg:    #ffffff;
+  --paper-text:  #09090b;
+  --paper-muted: #52525b;
+  --paper-rule:  rgba(9, 9, 11, 0.15);
 
   /* Typography */
-  --font-display: "Fraunces", "Georgia", "Times New Roman", serif;
-  --font-sans:    "DM Sans", "Helvetica Neue", Arial, sans-serif;
-  --font-mono:    "DM Mono", "Courier New", monospace;
+  --font-display: "Inter Tight", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-sans:    "Inter", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono:    "JetBrains Mono", ui-monospace, "Courier New", monospace;
 
   /* Layout */
   --wide:   84rem;
   --narrow: 48rem;
+  /* Cards keep a small corner; buttons are square. */
   --radius:    6px;
-  --radius-lg: 12px;
-  --radius-xl: 24px;
+  --radius-lg: 6px;
+  --radius-xl: 6px;
 
   /* Motion */
   --ease:    cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
-  --dur:     0.28s;
+  --dur:     0.2s;
+}
+
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: light dark;
+
+    --bg:          light-dark(#ffffff, #09090b);
+    --bg-2:        light-dark(#fafafa, #111113);
+    --bg-3:        light-dark(#f4f4f5, #18181b);
+    --surface:     light-dark(#f4f4f5, #18181b);
+    --surface-2:   light-dark(#e4e4e7, #27272a);
+
+    --text:        light-dark(#09090b, #fafafa);
+    --text-mid:    light-dark(#3f3f46, #d4d4d8);
+    --text-muted:  light-dark(#71717a, #a1a1aa);
+    --text-subtle: light-dark(#a1a1aa, #52525b);
+
+    --gold:        light-dark(#09090b, #fafafa);
+    --gold-light:  light-dark(#27272a, #e4e4e7);
+
+    --ember:       light-dark(#b91c1c, #f87171);
+
+    --border:        light-dark(#e4e4e7, #27272a);
+    --border-mid:    light-dark(#d4d4d8, #3f3f46);
+    --border-strong: light-dark(#a1a1aa, #52525b);
+
+    --accent-on:   light-dark(#fafafa, #09090b);
+    --nav-bg:      light-dark(rgba(255, 255, 255, 0.94), rgba(9, 9, 11, 0.88));
+    --band-bg:     light-dark(#09090b, #0e0e11);
+  }
+  :root.light { color-scheme: light; }
+  :root.dark  { color-scheme: dark; }
+}
+
+:root {
+  --gold-dim:      color-mix(in srgb, var(--gold) 8%, transparent);
+
+  /* Compat aliases (core components read these) */
+  --accent:        var(--gold);
+  --hero-bg:       var(--bg-2);
+  --border-subtle: var(--border);
+
+  /* Image placeholders and covers: black and white only. Products are told
+     apart by layout, not colour. */
+  --cover:         linear-gradient(135deg, var(--bg-3) 0%, var(--bg) 100%);
+  --cover-band:    linear-gradient(135deg, var(--band-bg) 0%, var(--band-bg) 100%);
+  --cover-radial:  radial-gradient(ellipse at 60% 50%, var(--surface-2) 0%, var(--bg) 70%);
+  --cover-hatch:   repeating-linear-gradient(45deg, transparent 0 12px, rgba(127, 127, 127, 0.07) 12px 24px), var(--bg-3);
+  --accent-line:   linear-gradient(90deg, var(--gold), var(--text-muted));
+
+  /* Scrims over photos follow the page, so text on them stays readable. */
+  --scrim-weak:    color-mix(in srgb, var(--bg) 35%, transparent);
+  --scrim:         color-mix(in srgb, var(--bg) 70%, transparent);
+  --scrim-strong:  color-mix(in srgb, var(--bg) 85%, transparent);
 }
 
 /* ── Reset ── */
@@ -63,11 +127,8 @@
 html { scroll-behavior: smooth; }
 html, body {
   margin: 0; padding: 0;
-  background: #0b0b0b;
   background: var(--bg);
-  color: #f0ece3;
   color: var(--text);
-  font-family: "DM Sans", "Helvetica Neue", Arial, sans-serif;
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.65;
@@ -94,45 +155,73 @@ p { margin: 0 0 1rem; }
 .container        { max-width: var(--wide);   margin: 0 auto; padding: 0 2rem; }
 .container-narrow { max-width: var(--narrow); margin: 0 auto; padding: 0 2rem; }
 
-/* ── Buttons ── */
-.btn-primary {
+/* ── Labels (fikanova.com tag style: a short rule, then mono capitals) ── */
+.mono-label {
+  font-family: var(--font-mono); font-size: 12px; font-weight: 500;
+  letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted);
+}
+.tag-label {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 500;
+  letter-spacing: .16em; text-transform: uppercase; color: var(--text-muted);
+}
+.tag-label::before { content: ""; width: 24px; height: 1px; background: var(--text); }
+
+/* Pre-order badge for merch that takes back-orders. */
+.preorder-badge {
   display: inline-flex; align-items: center; gap: .4rem;
-  padding: .8rem 2rem;
-  background: var(--gold); color: #0b0b0b;
-  border: none; border-radius: var(--radius);
-  font-family: var(--font-sans); font-size: .9rem; font-weight: 600;
-  letter-spacing: .025em; cursor: pointer;
-  transition: background var(--dur) var(--ease), transform .15s;
+  padding: .3rem .6rem;
+  border: 1px solid var(--text); color: var(--text); background: transparent;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase; line-height: 1.2;
+}
+
+/* Live dot: the only colour in the brand, for live signals. */
+.live-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 25%, transparent);
+}
+
+/* ── Buttons (fikanova.com style: square, mono, capitals, ink fill) ── */
+.btn-primary {
+  display: inline-flex; align-items: center; gap: .6rem;
+  padding: 1rem 1.6rem;
+  background: var(--gold); color: var(--accent-on);
+  border: 1px solid var(--gold); border-radius: 0;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase; cursor: pointer;
+  transition: background var(--dur), color var(--dur);
   text-decoration: none;
   white-space: nowrap;
 }
-.btn-primary:hover { background: var(--gold-light); transform: translateY(-1px); text-decoration: none; }
-.btn-primary:active { transform: translateY(0); }
-.btn-primary[disabled], .btn-primary:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.btn-primary:hover { background: transparent; color: var(--gold); text-decoration: none; }
+.btn-primary[disabled], .btn-primary:disabled { opacity: .4; cursor: not-allowed; }
 
 .btn-ghost {
-  display: inline-flex; align-items: center; gap: .4rem;
-  padding: .75rem 1.5rem;
+  display: inline-flex; align-items: center; gap: .6rem;
+  padding: 1rem 1.6rem;
   background: transparent; color: var(--text);
-  border: 1px solid var(--border-mid); border-radius: var(--radius);
-  font-family: var(--font-sans); font-size: .9rem; font-weight: 500;
+  border: 1px solid var(--text); border-radius: 0;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase;
   cursor: pointer;
-  transition: border-color var(--dur), color var(--dur);
+  transition: background var(--dur), color var(--dur);
   text-decoration: none;
 }
-.btn-ghost:hover { border-color: var(--gold); color: var(--gold); text-decoration: none; }
+.btn-ghost:hover { background: var(--text); color: var(--accent-on); text-decoration: none; }
 
 .btn-secondary {
-  display: inline-flex; align-items: center; gap: .4rem;
-  padding: .75rem 1.5rem;
+  display: inline-flex; align-items: center; gap: .6rem;
+  padding: 1rem 1.6rem;
   background: transparent; color: var(--text);
-  border: 1px solid var(--border-strong); border-radius: var(--radius);
-  font-family: var(--font-sans); font-size: .9rem; font-weight: 500;
+  border: 1px solid var(--border-strong); border-radius: 0;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+  letter-spacing: .12em; text-transform: uppercase;
   cursor: pointer;
-  transition: background var(--dur);
+  transition: background var(--dur), border-color var(--dur);
   text-decoration: none;
 }
-.btn-secondary:hover { background: var(--surface); text-decoration: none; }
+.btn-secondary:hover { background: var(--surface); border-color: var(--text); text-decoration: none; }
 
 /* ══════════════════════════════════════════════
    Core Component Overrides
@@ -151,18 +240,18 @@ p { margin: 0 0 1rem; }
 .dc-qty-row input[type="number"] {
   width: 5rem; padding: .65rem; text-align: center;
   background: var(--bg-3); color: var(--text);
-  border: 1px solid var(--border-mid); border-radius: var(--radius);
+  border: 1px solid var(--border-mid); border-radius: 0;
   font-family: var(--font-mono); font-size: 1rem;
 }
 .dc-qty-row > button {
-  flex: 1; min-width: 12rem; padding: .85rem 2rem;
-  background: var(--gold); color: #0b0b0b;
-  border: none; border-radius: var(--radius);
-  font-family: var(--font-sans); font-weight: 600; font-size: .95rem;
-  letter-spacing: .025em;
-  transition: background var(--dur) var(--ease), transform .15s;
+  flex: 1; min-width: 12rem; padding: 1rem 2rem;
+  background: var(--gold); color: var(--accent-on);
+  border: 1px solid var(--gold); border-radius: 0;
+  font-family: var(--font-mono); font-weight: 600; font-size: 12px;
+  letter-spacing: .12em; text-transform: uppercase;
+  transition: background var(--dur), color var(--dur);
 }
-.dc-qty-row > button:hover:not(:disabled) { background: var(--gold-light); transform: translateY(-1px); }
+.dc-qty-row > button:hover:not(:disabled) { background: transparent; color: var(--gold); }
 .dc-qty-row > button:disabled { opacity: .4; cursor: not-allowed; }
 .dc-variant-picker { margin-bottom: 1.25rem; }
 .dc-variant-picker label {
@@ -176,7 +265,7 @@ p { margin: 0 0 1rem; }
   font-family: var(--font-sans); font-size: .9rem;
 }
 
-/* ── CartPageIsland dark overrides ── */
+/* ── CartPageIsland overrides ── */
 .dc-cart-page { max-width: 56rem; }
 .dc-cart-error { color: var(--ember) !important; }
 .dc-cart-empty h2 { font-family: var(--font-display); }
@@ -223,15 +312,18 @@ p { margin: 0 0 1rem; }
 }
 .dc-cart-actions { border-color: var(--border-mid) !important; }
 .dc-btn-primary {
-  background: var(--gold) !important; color: #0b0b0b !important;
-  border-radius: var(--radius) !important; font-weight: 600 !important;
+  background: var(--gold) !important; color: var(--accent-on) !important;
+  border: 1px solid var(--gold) !important;
+  border-radius: 0 !important; font-weight: 600 !important;
+  font-family: var(--font-mono) !important; font-size: 12px !important;
+  letter-spacing: .12em !important; text-transform: uppercase !important;
 }
-.dc-btn-primary:hover { background: var(--gold-light) !important; }
+.dc-btn-primary:hover { background: transparent !important; color: var(--gold) !important; }
 .dc-remove { color: var(--text-subtle) !important; }
 .dc-remove:hover:not(:disabled) { color: var(--ember) !important; }
 .dc-line-unit { color: var(--text-muted) !important; }
 
-/* ── ProductDetails dark overrides ── */
+/* ── ProductDetails overrides ── */
 .dc-product-details { padding: 3rem 1.5rem !important; }
 .dc-product-details h1 {
   font-family: var(--font-display);
@@ -253,13 +345,16 @@ p { margin: 0 0 1rem; }
 .dc-rating { color: var(--gold) !important; }
 .dc-rating-count { color: var(--text-muted) !important; }
 .dc-external-cta {
-  background: var(--gold) !important; color: #0b0b0b !important;
-  border-radius: var(--radius) !important; font-weight: 600 !important;
-  padding: .85rem 2rem !important;
+  background: var(--gold) !important; color: var(--accent-on) !important;
+  border: 1px solid var(--gold) !important;
+  border-radius: 0 !important; font-weight: 600 !important;
+  padding: 1rem 2rem !important;
+  font-family: var(--font-mono) !important; font-size: 12px !important;
+  letter-spacing: .12em !important; text-transform: uppercase !important;
 }
-.dc-external-cta:hover { background: var(--gold-light) !important; }
+.dc-external-cta:hover { background: transparent !important; color: var(--gold) !important; }
 
-/* ── CheckoutSidebar dark overrides ── */
+/* ── CheckoutSidebar overrides ── */
 .dc-checkout-sidebar {
   background: var(--surface) !important;
   border-color: var(--border-mid) !important;
