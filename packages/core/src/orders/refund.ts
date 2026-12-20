@@ -19,7 +19,11 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import { restoreForOrderItem, restoreOrderItems, reverseRestockForRefund } from "../inventory/restore";
+import {
+	restoreForOrderItem,
+	restoreOrderItems,
+	reverseRestockForRefund,
+} from "../inventory/restore";
 import { CurrencyMismatchError, type Money, add, money } from "../money";
 import {
 	RefundRefusedError,
@@ -32,6 +36,7 @@ import type { Order, OrderStatus, Refund } from "../types";
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
 import { loadOrder, loadOrderItems, refundsStore } from "./create";
+import { emitOrderRefunded } from "./integration-events";
 import { sendRefundReceipt } from "./receipt";
 import { deriveOrderStatusFromRefunds, derivePaymentStatus } from "./status";
 
@@ -44,8 +49,6 @@ export interface LineItemRefund {
 	orderItemId: string;
 	quantity: number;
 	amount: Money;
-	/** Set by `refundOrder` when it restocks: the units actually put back. */
-	restockedQuantity?: number;
 }
 
 export interface RefundOrderInput {
@@ -112,7 +115,7 @@ export async function refundOrder(ctx: PluginContext, input: RefundOrderInput): 
 			orderId: order.id,
 			refundRequestId,
 		});
-		return existing;
+		return restockRecordedRefund(ctx, existing, input);
 	}
 
 	if (order.providerId !== "flutterwave") return applyOrderRefund(ctx, order, input);
@@ -177,7 +180,7 @@ async function refundFlutterwaveOrder(
 		if (recorded) {
 			if (recorded.orderId !== order.id)
 				throw new RefundRefusedError("Refund request id belongs to a different order");
-			return recorded;
+			return restockRecordedRefund(ctx, recorded, input);
 		}
 		const refund = await applyOrderRefund(ctx, current, input, async () => {
 			const known = await ctx.kv.get<StripeRefund>(resultKey);
@@ -210,6 +213,85 @@ async function refundFlutterwaveOrder(
 			ctx.log.warn("Could not release Flutterwave refund reservation", { orderId: order.id });
 		}
 	}
+}
+
+/**
+ * Optional restock. Line quantities win when present. With none, a full
+ * remaining-balance refund restores every line the order actually debited.
+ * A partial refund without quantities leaves stock unchanged (the admin
+ * form does not send line lists).
+ */
+async function restockRefund(
+	ctx: PluginContext,
+	orderId: string,
+	refund: Refund,
+	input: RefundOrderInput,
+	fullRefund: boolean,
+): Promise<void> {
+	const items = await loadOrderItems(ctx, orderId);
+	if (input.lineItemRefunds?.length) {
+		const byId = new Map(items.map((it) => [it.id, it]));
+		for (const li of input.lineItemRefunds) {
+			const orderItem = byId.get(li.orderItemId);
+			if (!orderItem) continue;
+			if (li.quantity <= 0) continue;
+			try {
+				await restoreForOrderItem(ctx, {
+					orderItem,
+					quantity: li.quantity,
+					reason: "refund",
+					refundId: refund.id,
+				});
+			} catch (err) {
+				ctx.log.warn("Stock restore failed during refund", {
+					refundId: refund.id,
+					orderItemId: li.orderItemId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+			}
+		}
+	} else if (fullRefund) {
+		await restoreOrderItems(ctx, items, "refund", { refundId: refund.id });
+	} else {
+		ctx.log.warn("Partial refund with Restock and no line quantities; stock unchanged", {
+			refundId: refund.id,
+			orderId,
+			amount: refund.amount.amount,
+		});
+	}
+}
+
+/**
+ * A refund the webhook recorded first is written with `restocked: false`,
+ * because the webhook can't know what the admin asked for. When the admin's
+ * own request (or its retry) comes back to that record with Restock ticked,
+ * restock it once here and mark it.
+ */
+async function restockRecordedRefund(
+	ctx: PluginContext,
+	recorded: Refund,
+	input: RefundOrderInput,
+): Promise<Refund> {
+	if (!input.restock || recorded.restocked || recorded.status === "failed") return recorded;
+	const order = await loadOrder(ctx, recorded.orderId);
+	if (!order) return recorded;
+	const marked: Refund = {
+		...recorded,
+		restocked: true,
+		...(input.lineItemRefunds && !recorded.lineItemRefunds
+			? { lineItemRefunds: input.lineItemRefunds }
+			: {}),
+	};
+	// Mark first, so a second retry can't restock the same refund again.
+	await refundsStore(ctx).put(recorded.id, marked);
+	await restockRefund(
+		ctx,
+		order.id,
+		marked,
+		input,
+		order.refundedTotal.amount >= order.paidTotal.amount,
+	);
+	return marked;
 }
 
 async function reloadRefundOrder(ctx: PluginContext, order: Order): Promise<Order> {
@@ -251,7 +333,6 @@ async function applyOrderRefund(
 			`Refund ${input.amount.amount} exceeds remaining refundable ${remaining}`,
 		);
 	}
-	const lineItemRefunds = input.lineItemRefunds;
 
 	// Record a refund only after the provider confirms it exists.
 	const stripeRefund = await getProviderRefund();
@@ -264,10 +345,10 @@ async function applyOrderRefund(
 			throw new Error(`Provider refund ${stripeRefund.id} is recorded on another order`);
 		}
 		const refundRequestId = input.idempotencyKey.trim();
-		if (recorded.refundRequestId) return recorded;
+		if (recorded.refundRequestId) return restockRecordedRefund(ctx, recorded, input);
 		const linked = { ...recorded, refundRequestId };
 		await refundsStore(ctx).put(recorded.id, linked);
-		return linked;
+		return restockRecordedRefund(ctx, linked, input);
 	}
 
 	// Persist refund row (unique-indexed on stripeRefundId).
@@ -285,7 +366,7 @@ async function applyOrderRefund(
 					: "pending",
 		stripeRefundId: stripeRefund.id,
 		refundRequestId: input.idempotencyKey.trim(),
-		...(lineItemRefunds ? { lineItemRefunds } : {}),
+		...(input.lineItemRefunds ? { lineItemRefunds: input.lineItemRefunds } : {}),
 		restocked: Boolean(input.restock) && stripeRefund.status !== "failed",
 		orderStatusBefore: order.status,
 		createdAt: new Date().toISOString(),
@@ -303,45 +384,9 @@ async function applyOrderRefund(
 		return refund;
 	}
 
-	// Optional restock. Line quantities win when present. With none, a
-	// full remaining-balance refund restores every line the order
-	// actually debited. A partial refund without quantities leaves
-	// stock unchanged (the admin form does not send line lists).
 	if (input.restock) {
 		const remaining = order.paidTotal.amount - order.refundedTotal.amount;
-		const fullRefund = input.amount.amount >= remaining;
-		const items = await loadOrderItems(ctx, order.id);
-		if (input.lineItemRefunds?.length) {
-			const byId = new Map(items.map((it) => [it.id, it]));
-			for (const li of input.lineItemRefunds) {
-				const orderItem = byId.get(li.orderItemId);
-				if (!orderItem) continue;
-				if (li.quantity <= 0) continue;
-				try {
-					await restoreForOrderItem(ctx, {
-						orderItem,
-						quantity: li.quantity,
-						reason: "refund",
-						refundId: refund.id,
-					});
-				} catch (err) {
-					ctx.log.warn("Stock restore failed during refund", {
-						refundId: refund.id,
-						orderItemId: li.orderItemId,
-						error: err instanceof Error ? err.message : String(err),
-					});
-				}
-			}
-		} else if (fullRefund) {
-			await restoreOrderItems(ctx, items, "refund", { refundId: refund.id });
-		} else {
-			ctx.log.warn("Partial refund with Restock and no line quantities; stock unchanged", {
-				refundId: refund.id,
-				orderId: order.id,
-				amount: input.amount.amount,
-				remaining,
-			});
-		}
+		await restockRefund(ctx, order.id, refund, input, input.amount.amount >= remaining);
 	}
 
 	// Update order totals + status.
@@ -363,6 +408,11 @@ async function applyOrderRefund(
 
 	// Email.
 	await sendRefundReceipt(ctx, updatedOrder, refund);
+
+	await emitOrderRefunded(ctx, updatedOrder, refund.id, {
+		amount: refund.amount,
+		stripeRefundId: refund.stripeRefundId,
+	});
 
 	return refund;
 }
@@ -501,15 +551,20 @@ export async function recordRefundFromWebhook(
 		order.paidTotal.amount,
 		newRefundedTotal.amount,
 	);
-	await ordersStore(ctx).put(order.id, {
+	const updatedOrder: Order = {
 		...order,
 		refundedTotal: newRefundedTotal,
 		paymentStatus,
 		status,
 		updatedAt: new Date().toISOString(),
-	});
+	};
+	await ordersStore(ctx).put(order.id, updatedOrder);
 
 	await sendRefundReceipt(ctx, order, refund);
+	await emitOrderRefunded(ctx, updatedOrder, refund.id, {
+		amount: refund.amount,
+		stripeRefundId: refund.stripeRefundId,
+	});
 	return refund;
 }
 
@@ -518,8 +573,9 @@ export async function recordRefundFromWebhook(
  * to the customer. Stored as a succeeded refund row keyed
  * `dispute:<providerId>:<providerDisputeId>`, so the unique index on
  * `stripeRefundId` stops it counting twice and it shows with the order's
- * refunds. Capped at what is still refundable. No customer email: the
- * customer's bank, not the shop, returned the money.
+ * refunds. Capped at what is still refundable. Emits `order.refunded` for
+ * extensions. No customer email: the customer's bank, not the shop,
+ * returned the money.
  */
 export async function recordLostDispute(
 	ctx: PluginContext,
@@ -529,17 +585,51 @@ export async function recordLostDispute(
 	const key = `dispute:${dispute.providerId}:${dispute.providerDisputeId}`;
 	const existing = await refundsStore(ctx).query({ where: { stripeRefundId: key }, limit: 1 });
 	if (existing.items[0]) return null;
-	if (dispute.amount.currency !== order.currency) {
-		ctx.log.error("Lost dispute currency differs from the order; not counted", {
-			orderId: order.id,
-			providerDisputeId: dispute.providerDisputeId,
-			disputeCurrency: dispute.amount.currency,
-			orderCurrency: order.currency,
+
+	// The order's totals are written first, recording the amount counted for
+	// this dispute in the same write. A retry after a failure before the
+	// refund row is written then adds the row without counting it again.
+	const counted = countedDisputeRefunds(order);
+	const already = counted[key];
+	let amount: Money;
+	let statusBefore: Order["status"];
+	if (already) {
+		amount = money(order.currency, already.amount);
+		statusBefore = already.statusBefore;
+	} else {
+		if (dispute.amount.currency !== order.currency) {
+			ctx.log.error("Lost dispute currency differs from the order; not counted", {
+				orderId: order.id,
+				providerDisputeId: dispute.providerDisputeId,
+				disputeCurrency: dispute.amount.currency,
+				orderCurrency: order.currency,
+			});
+			return null;
+		}
+		const remaining = Math.max(0, order.paidTotal.amount - order.refundedTotal.amount);
+		amount = money(order.currency, Math.min(dispute.amount.amount, remaining));
+		statusBefore = order.status;
+		const newRefundedTotal = add(order.refundedTotal, amount);
+		await ordersStore(ctx).put(order.id, {
+			...order,
+			refundedTotal: newRefundedTotal,
+			paymentStatus: derivePaymentStatus(order.paidTotal.amount, newRefundedTotal.amount),
+			status: deriveOrderStatusFromRefunds(
+				order.status,
+				order.paidTotal.amount,
+				newRefundedTotal.amount,
+			),
+			metadata: {
+				...order.metadata,
+				countedDisputeRefunds: {
+					...counted,
+					[key]: { amount: amount.amount, statusBefore },
+				},
+			},
+			updatedAt: new Date().toISOString(),
 		});
-		return null;
 	}
-	const remaining = Math.max(0, order.paidTotal.amount - order.refundedTotal.amount);
-	const amount = money(order.currency, Math.min(dispute.amount.amount, remaining));
+
 	const refund: Refund = {
 		id: randomId(),
 		orderId: order.id,
@@ -548,24 +638,37 @@ export async function recordLostDispute(
 		status: "succeeded",
 		stripeRefundId: key,
 		restocked: false,
-		orderStatusBefore: order.status,
+		orderStatusBefore: statusBefore,
 		createdAt: new Date().toISOString(),
 	};
 	await refundsStore(ctx).put(refund.id, refund);
-
-	const newRefundedTotal = add(order.refundedTotal, amount);
-	await ordersStore(ctx).put(order.id, {
-		...order,
-		refundedTotal: newRefundedTotal,
-		paymentStatus: derivePaymentStatus(order.paidTotal.amount, newRefundedTotal.amount),
-		status: deriveOrderStatusFromRefunds(
-			order.status,
-			order.paidTotal.amount,
-			newRefundedTotal.amount,
-		),
-		updatedAt: new Date().toISOString(),
+	// A succeeded refund row, so extensions hear of it like any other refund.
+	await emitOrderRefunded(ctx, (await loadOrder(ctx, order.id)) ?? order, refund.id, {
+		amount: refund.amount,
+		providerDisputeId: dispute.providerDisputeId,
 	});
 	return refund;
+}
+
+interface CountedDisputeRefund {
+	amount: number;
+	statusBefore: Order["status"];
+}
+
+/** Amounts counted for lost disputes, by refund key, as written with the order's totals. */
+function countedDisputeRefunds(order: Order): Record<string, CountedDisputeRefund> {
+	const raw = order.metadata?.countedDisputeRefunds;
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	return Object.fromEntries(
+		Object.entries(raw as Record<string, unknown>).filter(
+			(entry): entry is [string, CountedDisputeRefund] => {
+				const value = entry[1] as Partial<CountedDisputeRefund> | null;
+				return (
+					!!value && typeof value.amount === "number" && typeof value.statusBefore === "string"
+				);
+			},
+		),
+	);
 }
 
 /**
@@ -611,7 +714,7 @@ function reversedDisputeKeys(order: Order): string[] {
 	return Array.isArray(keys) ? keys.filter((k): k is string => typeof k === "string") : [];
 }
 
-export type ProviderRefundUpdateOutcome ="updated" | "unchanged" | "unknown" | "other-provider";
+export type ProviderRefundUpdateOutcome = "updated" | "unchanged" | "unknown" | "other-provider";
 
 /**
  * Apply a provider's report that one of its refunds changed status.

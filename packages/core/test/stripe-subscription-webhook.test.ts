@@ -101,7 +101,7 @@ async function planShop() {
 					title: "Supporter plan",
 					type: "subscription",
 					prices: { KES: { amount: 50000 } },
-					virtual: true,
+					is_virtual: true,
 					manage_stock: false,
 					subscription_config: { interval: "month", intervalCount: 1 },
 				},
@@ -334,7 +334,10 @@ async function deliverAll(ctx: PluginContext, events: unknown[]): Promise<void> 
 }
 
 function ordersOf(getCol: (name: string) => Map<string, Record<string, unknown>>) {
-	return [...getCol("orders").entries()].map(([id, data]) => ({ ...(data as unknown as Order), id }));
+	return [...getCol("orders").entries()].map(([id, data]) => ({
+		...(data as unknown as Order),
+		id,
+	}));
 }
 
 describe("the thank-you page after a Stripe subscription checkout", () => {
@@ -434,9 +437,7 @@ describe("a free-trial Stripe subscription checkout", () => {
 		expect(subs).toHaveLength(1);
 		expect(subs[0]?.customerId).toBe(customers[0]);
 	});
-});
 
-describe("a free trial that Stripe reports as paid", () => {
 	it("creates an order for 0 when Stripe says paid with an amount of 0", async () => {
 		// A trial that collected a card: Stripe sends payment_status "paid"
 		// and amount_total 0, not "no_payment_required".
@@ -467,70 +468,5 @@ describe("refunding a Stripe subscription's first order", () => {
 		// (Stripe refuses a refund against the subscription id).
 		expect(order?.stripePaymentIntentId).toBe("sub_test_plan");
 		expect(order?.paymentReference).toBe("pi_test_first");
-	});
-});
-
-describe("Stripe subscription invoices", () => {
-	/** An invoice as API version 2025-03-31 and later sends it. */
-	const currentApiInvoice = {
-		id: "evt_invoice_paid_current_api",
-		type: "invoice.paid",
-		data: {
-			object: {
-				id: "in_test_current",
-				customer: "cus_test_member",
-				status: "paid",
-				amount_paid: 50000,
-				amount_due: 50000,
-				currency: "kes",
-				attempt_count: 1,
-				attempted: true,
-				billing_reason: "subscription_cycle",
-				// The invoice's own period isn't the subscription period.
-				period_start: 1_767_225_600,
-				period_end: 1_767_225_600,
-				parent: {
-					type: "subscription_details",
-					subscription_details: { subscription: "sub_test_plan" },
-				},
-				lines: {
-					data: [
-						{
-							period: { start: 1_767_225_600, end: 1_769_904_000 },
-							parent: {
-								type: "subscription_item_details",
-								subscription_item_details: { subscription: "sub_test_plan" },
-							},
-						},
-					],
-				},
-			},
-		},
-	};
-
-	it("records an invoice that names its subscription under parent", async () => {
-		const { ctx, getCol, draftId } = await planShop();
-		await deliverAll(ctx, [
-			sessionCompleted("evt_session_completed", draftId),
-			subscriptionCreated,
-			currentApiInvoice,
-		]);
-
-		const invoices = [...getCol("subscription_invoices").values()];
-		expect(invoices).toHaveLength(1);
-		const sub = [...getCol("subscriptions").values()][0] as unknown as Subscription;
-		// The period comes from the invoice's subscription line.
-		expect(sub.currentPeriodStart).toBe(new Date(1_767_225_600 * 1000).toISOString());
-		expect(sub.currentPeriodEnd).toBe(new Date(1_769_904_000 * 1000).toISOString());
-	});
-
-	it("still records an invoice in the older shape", async () => {
-		const { ctx, getCol, draftId } = await planShop();
-		await deliverAll(ctx, [
-			sessionCompleted("evt_session_completed", draftId),
-			subscriptionCreated,
-			firstInvoicePaid,
-		]);
-		expect([...getCol("subscription_invoices").values()]).toHaveLength(1);
 	});
 });

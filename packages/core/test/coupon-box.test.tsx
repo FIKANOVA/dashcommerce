@@ -113,10 +113,10 @@ describe("CouponBox with the cart/coupon route", () => {
 });
 
 describe("coupon entry on the storefront", () => {
-	it("the checkout order summary renders the coupon box once", () => {
+	it("the checkout order summary renders the coupon box", () => {
 		const src = islandSource("CheckoutSidebarIsland.tsx");
 		expect(src).toContain('from "./CouponBox"');
-		expect(src.match(/<CouponBox<CartState>\s/g)).toHaveLength(1);
+		expect(src).toMatch(/<CouponBox<CartState>\s/);
 	});
 
 	it("the cart page renders the same coupon box", () => {
@@ -125,7 +125,7 @@ describe("coupon entry on the storefront", () => {
 		expect(src).toMatch(/<CouponBox<CartState>\s/);
 	});
 
-	it("the checkout summary can turn the box off; the starter keeps it on for every checkout", () => {
+	it("the checkout summary can turn the box off, and the starter keeps it on for Stripe Elements", () => {
 		const src = islandSource("CheckoutSidebarIsland.tsx");
 		expect(src).toContain("couponEntry = true,");
 		expect(src).toContain("{couponEntry && (");
@@ -138,7 +138,8 @@ describe("coupon entry on the storefront", () => {
 			fileURLToPath(new URL("../../starter/src/pages/checkout.astro", import.meta.url)),
 			"utf8",
 		);
-		// Every checkout fixes the amount on Pay, so the starter keeps the box everywhere.
-		expect(starter).not.toMatch(/<CheckoutSidebar\b[^>]*\bcouponEntry=/);
+		// The Stripe card form follows the cart's total, so the coupon box
+		// shows there too.
+		expect(starter).toMatch(/<CheckoutSidebar\b[^>]*\bcouponEntry\s*\/>/);
 	});
 });

@@ -6,13 +6,13 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdminApiError } from "../src/admin/response-error";
 import {
 	RefundCard,
 	holdFromError,
 	refundFailure,
 	refusedMessage,
 } from "../src/admin/pages/OrderDetailPage";
+import { AdminApiError } from "../src/admin/response-error";
 import type { Order, OrderItem } from "../src/types";
 
 const kes = (amount: number) => ({ amount, currency: "KES" });
@@ -60,6 +60,51 @@ describe("refund card", () => {
 			html.match(new RegExp(`<input[^>]*value="${value}"[^>]*>`))?.[0];
 		expect(input("100")).toContain('disabled=""');
 		expect(input("Damaged")).toContain('disabled=""');
+	});
+});
+
+describe("restock toggle", () => {
+	// The server restocks only when the refund covers the remaining balance.
+	const mug = [{ id: "item_1", isDigital: false }] as unknown as OrderItem[];
+	const withMug = (unconfirmedRefund: Parameters<typeof RefundCard>[0]["unconfirmedRefund"]) =>
+		renderToStaticMarkup(
+			<RefundCard
+				order={order}
+				items={mug}
+				unconfirmedRefund={unconfirmedRefund}
+				onRefunded={() => {}}
+			/>,
+		);
+
+	it("is hidden until an amount covers the balance", () => {
+		expect(withMug(null)).not.toContain("Restock items");
+	});
+
+	it("is hidden for a held partial refund", () => {
+		const html = withMug({ refundRequestId: "refund:held", amount: 10000, currency: "KES" });
+		expect(html).not.toContain("Restock items");
+	});
+
+	it("shows for a held refund of the whole balance", () => {
+		const html = withMug({
+			refundRequestId: "refund:held",
+			amount: 150000,
+			currency: "KES",
+			restock: true,
+		});
+		expect(html).toContain("Restock items");
+	});
+
+	it("never shows on a digital-only order", () => {
+		const html = renderToStaticMarkup(
+			<RefundCard
+				order={order}
+				items={[{ id: "item_2", isDigital: true }] as unknown as OrderItem[]}
+				unconfirmedRefund={{ refundRequestId: "refund:held", amount: 150000, currency: "KES" }}
+				onRefunded={() => {}}
+			/>,
+		);
+		expect(html).not.toContain("Restock items");
 	});
 });
 

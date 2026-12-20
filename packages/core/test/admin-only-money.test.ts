@@ -270,14 +270,11 @@ describe("payment settings are admin-only", () => {
 	});
 });
 
-describe("vendor payout and counter sale settings are admin-only", () => {
-	const writes: Array<[string, Record<string, unknown>, string]> = [
-		["the marketplace switch", { connectEnabled: true }, "vendor payout"],
-		["the platform fee", { connectPlatformFeePercent: 50 }, "vendor payout"],
-		["counter sales", { counterSalesEnabled: true }, "counter sale"],
-	];
-
-	for (const [what, input, kind] of writes) {
+describe("vendor payout settings are admin-only", () => {
+	for (const [what, input] of [
+		["the marketplace switch", { connectEnabled: true }],
+		["the platform fee", { connectPlatformFeePercent: 50 }],
+	] as const) {
 		it(`refuses an editor changing ${what}, and saves nothing`, async () => {
 			const { ctx, kvStore } = await paidOrder();
 			const before = new Map(kvStore);
@@ -285,7 +282,10 @@ describe("vendor payout and counter sale settings are admin-only", () => {
 			expect(res).toEqual({
 				status: 403,
 				body: {
-					error: { code: "ADMIN_ONLY", message: `Only an admin can change ${kind} settings.` },
+					error: {
+						code: "ADMIN_ONLY",
+						message: "Only an admin can change vendor payout settings.",
+					},
 				},
 			});
 			expect(new Map(kvStore)).toEqual(before);

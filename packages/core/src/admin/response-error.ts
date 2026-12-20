@@ -24,10 +24,13 @@ export async function responseErrorMessage(res: Response, fallback: string): Pro
 }
 
 /**
- * A failed admin request. Keeps the HTTP status and, for structured errors
+ * A failed admin request. Keeps the HTTP status, the JSON body (for per-field
+ * errors) and, for structured errors
  * (`{ "error": { "code": "…", "message": "…", … } }`), the code and the other
- * fields, so a page can act on them: the refund card unlocks after
- * `REFUND_REFUSED` and stays locked to the refund after `REFUND_UNCONFIRMED`.
+ * fields, so a page can act on them: the Counter sale page tells "counter
+ * sales are off" (404) from a sale it can't start (409), and the refund card
+ * unlocks after `REFUND_REFUSED` and stays locked to the refund after
+ * `REFUND_UNCONFIRMED`.
  */
 export class AdminApiError extends Error {
 	constructor(
@@ -35,27 +38,30 @@ export class AdminApiError extends Error {
 		readonly status: number,
 		readonly code?: string,
 		readonly details: Record<string, unknown> = {},
+		readonly body?: unknown,
 	) {
 		super(message);
 		this.name = "AdminApiError";
 	}
 }
 
-/** The {@link AdminApiError} for a failed response, with its message as {@link responseErrorMessage} reads it. */
-export async function adminApiError(res: Response, fallback: string): Promise<AdminApiError> {
+/** The {@link AdminApiError} to throw for a failed admin request, with its message as {@link responseErrorMessage} reads it. */
+export async function responseError(res: Response, fallback: string): Promise<AdminApiError> {
 	const message = await responseErrorMessage(res, fallback);
-	let error: unknown;
-	try {
-		error = ((await res.clone().json()) as { error?: unknown } | null)?.error;
-	} catch {
-		error = undefined;
+	const body: unknown = await res
+		.clone()
+		.json()
+		.catch(() => undefined);
+	const error = (body as { error?: unknown } | null | undefined)?.error;
+	if (!error || typeof error !== "object") {
+		return new AdminApiError(message, res.status, undefined, {}, body);
 	}
-	if (!error || typeof error !== "object") return new AdminApiError(message, res.status);
 	const { code, message: _message, ...details } = error as Record<string, unknown>;
 	return new AdminApiError(
 		message,
 		res.status,
 		typeof code === "string" ? code : undefined,
 		details,
+		body,
 	);
 }

@@ -10,6 +10,7 @@
 
 import type { PluginContext, StorageCollection } from "emdash";
 import { money } from "../money";
+import { sendSubscriptionStartedOnce, startsWithThisWrite } from "../emails/subscription-started";
 import type { NormalizedPaymentEvent } from "../payment-provider/types";
 import type {
 	CurrencyCode,
@@ -136,6 +137,20 @@ export async function findSubscriptionForEvent(
 }
 
 /**
+ * A trial still running. Some providers report a subscription whose first
+ * charge is still to come as active (Paystack does, for one created with a
+ * start date), so an `active` event leaves it trialing; the first paid
+ * invoice makes it active.
+ */
+export function inTrial(sub: Subscription): boolean {
+	return (
+		sub.status === "trialing" &&
+		sub.trialEndsAt !== undefined &&
+		Date.parse(sub.trialEndsAt) > Date.now()
+	);
+}
+
+/**
  * Store what a subscription event says on the local row. A cancelled
  * subscription stays cancelled (only an admin resume reopens it), and the
  * write retries when another update lands first.
@@ -150,11 +165,11 @@ export async function applyProviderSubscriptionEvent(
 		result = { ...current, id: sub.id };
 		if (current.status === "canceled") return;
 		const canceledAt =
-			event.canceledAt ?? (event.status === "canceled" ? new Date().toISOString() : undefined);
+			event.status === "canceled" ? (event.canceledAt ?? new Date().toISOString()) : undefined;
 		result = {
 			...current,
 			id: sub.id,
-			status: event.status,
+			status: inTrial(current) && event.status === "active" ? "trialing" : event.status,
 			...(event.currentPeriodStart ? { currentPeriodStart: event.currentPeriodStart } : {}),
 			...(event.currentPeriodEnd ? { currentPeriodEnd: event.currentPeriodEnd } : {}),
 			...(event.cancelAtPeriodEnd !== undefined
@@ -292,8 +307,6 @@ export interface UpsertProviderSubscriptionInput {
 	/** Integer minor units. */
 	unitAmount: number;
 	quantity: number;
-	/** Integer minor units: what each period charges, everything included. */
-	renewalAmount?: number;
 	interval: Subscription["interval"];
 	intervalCount: number;
 	currentPeriodStart?: IsoDateTime;
@@ -301,6 +314,11 @@ export interface UpsertProviderSubscriptionInput {
 	trialEndsAt?: IsoDateTime;
 	cancelAtPeriodEnd?: boolean;
 	canceledAt?: IsoDateTime;
+	/** Integer minor units: what each renewal charges, when known. */
+	renewalAmount?: number;
+	/** The provider's own id and token, when the caller already has them. */
+	providerSubscriptionRef?: string;
+	providerSubscriptionToken?: string;
 }
 
 export async function upsertProviderSubscription(
@@ -331,29 +349,47 @@ export async function upsertProviderSubscription(
 		currency: input.currency,
 		unitAmount: money(input.currency, input.unitAmount),
 		quantity: input.quantity,
+		interval: input.interval,
+		intervalCount: input.intervalCount,
 		...(input.renewalAmount !== undefined
 			? { renewalAmount: money(input.currency, input.renewalAmount) }
 			: existing?.renewalAmount
 				? { renewalAmount: existing.renewalAmount }
 				: {}),
-		interval: input.interval,
-		intervalCount: input.intervalCount,
 		...(input.trialEndsAt ? { trialEndsAt: input.trialEndsAt } : {}),
 		currentPeriodStart,
 		currentPeriodEnd,
 		cancelAtPeriodEnd: input.cancelAtPeriodEnd ?? existing?.cancelAtPeriodEnd ?? false,
 		...(input.canceledAt ? { canceledAt: input.canceledAt } : {}),
-		// Learnt from subscription events, not from the charge: keep them.
-		...(existing?.providerSubscriptionRef
-			? { providerSubscriptionRef: existing.providerSubscriptionRef }
+		// Usually learnt from subscription events, not from the charge: keep
+		// them. A card-check trial gets them when the provider creates it.
+		...((input.providerSubscriptionRef ?? existing?.providerSubscriptionRef)
+			? {
+					providerSubscriptionRef:
+						input.providerSubscriptionRef ?? existing?.providerSubscriptionRef,
+				}
 			: {}),
-		...(existing?.providerSubscriptionToken
-			? { providerSubscriptionToken: existing.providerSubscriptionToken }
+		...((input.providerSubscriptionToken ?? existing?.providerSubscriptionToken)
+			? {
+					providerSubscriptionToken:
+						input.providerSubscriptionToken ?? existing?.providerSubscriptionToken,
+				}
 			: {}),
 		createdAt: existing?.createdAt ?? now,
 		updatedAt: now,
 	};
 	await providerSubsStore(ctx).put(record.id, record);
+	if (startsWithThisWrite(existing, record)) {
+		await sendSubscriptionStartedOnce(ctx, record);
+	}
+	if (input.providerSubscriptionRef) {
+		await rememberProviderSubscriptionRef(
+			ctx,
+			input.providerId,
+			input.providerSubscriptionRef,
+			input.providerSubscriptionId,
+		);
+	}
 	return record;
 }
 

@@ -1,22 +1,22 @@
 /**
  * CheckoutFormIsland — Stripe Elements checkout.
  *
- * The amount is fixed when the customer presses Pay, as with every other
- * payment provider (Stripe's deferred-intent flow):
+ * The amount is fixed when the shopper presses Pay, as on hosted checkout
+ * (Stripe's deferred-intent flow):
  *   1. Wait until the cart has `customerEmail` + `shippingAddress` set
  *      (the contact form on /checkout saves those, then dispatches
  *      `dashcommerce:cart-updated`).
- *   2. Render <Elements> in `mode: "payment"` with the cart's current
- *      amount and currency. No PaymentIntent exists yet. The amount follows
- *      the cart: a coupon or shipping change at checkout updates it.
+ *   2. Render <Elements> in `mode: "payment"` with the cart's amount and
+ *      currency. No PaymentIntent exists yet. The amount follows the cart,
+ *      so a delivery option, location or coupon change updates it.
  *   3. On Pay: `elements.submit()` validates the card form, then
- *      POST /checkout/create-intent with the total the customer saw. The
+ *      POST /checkout/create-intent with the total the shopper saw. The
  *      server re-prices the cart and, if that total still stands, creates
- *      the PaymentIntent and holds the stock; otherwise it answers 409 with
- *      the new total for the customer to check. Every press of Pay gets a
- *      fresh intent and hold, so a retry after a decline is held again.
+ *      the PaymentIntent and holds the stock; otherwise it answers 409
+ *      `cart_totals_changed` with the new cart for the shopper to check.
+ *      Every press of Pay gets a fresh intent.
  *   4. `stripe.confirmPayment` with that client secret; Stripe handles 3DS
- *      and returns the customer to `returnUrl` with "{orderDraftId}"
+ *      and returns the shopper to `returnUrl` with "{orderDraftId}"
  *      substituted, where the thank-you page polls for the order.
  *
  * Peer-optional: @stripe/react-stripe-js + @stripe/stripe-js are lazy-
@@ -24,11 +24,15 @@
  * checkout don't need to install them.
  */
 
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { extractErrorMessage } from "../extract-error-message";
+import { minorUnitsFactor } from "../minor-units";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 export interface CheckoutFormIslandProps {
 	publishableKey: string;
 	returnUrl: string;
+	text?: StorefrontTextMap;
 }
 
 interface Money {
@@ -42,23 +46,19 @@ export interface PayableCart {
 	shippingAddress?: unknown;
 	total: Money;
 	currency: string;
-	updatedAt?: string;
 }
 
-/** A PaymentIntent created by checkout/create-intent. */
-export interface CreatedIntent {
+interface IntentResponse {
 	clientSecret: string;
 	orderDraftId: string;
 	paymentIntentId: string;
-	total: Money;
-	currency: string;
 }
 
 const API = "/_emdash/api/plugins/dashcommerce";
 
 /** The contact step is done: the cart has an email and a ship-to address. */
-export function cartReadyForPayment(cart: Partial<PayableCart> | undefined): boolean {
-	return Boolean(cart?.customerEmail?.includes("@") && cart.shippingAddress);
+export function cartReadyForPayment(cart: Partial<PayableCart> | null | undefined): boolean {
+	return Boolean(cart?.customerEmail?.includes("@") && cart.shippingAddress && cart.total);
 }
 
 /** Options for Stripe Elements before any PaymentIntent exists. */
@@ -67,16 +67,16 @@ export function deferredElementsOptions(cart: PayableCart): {
 	amount: number;
 	currency: string;
 } {
-	return { mode: "payment", amount: cart.total.amount, currency: cart.currency.toLowerCase() };
+	return { mode: "payment", amount: cart.total.amount, currency: cart.total.currency.toLowerCase() };
 }
 
 function formatMoney(m: Money): string {
 	try {
 		return new Intl.NumberFormat(undefined, { style: "currency", currency: m.currency }).format(
-			m.amount / 100,
+			m.amount / minorUnitsFactor(m.currency),
 		);
 	} catch {
-		return `${m.currency} ${(m.amount / 100).toFixed(2)}`;
+		return `${m.currency} ${m.amount / minorUnitsFactor(m.currency)}`;
 	}
 }
 
@@ -91,15 +91,18 @@ async function fetchCart(): Promise<PayableCart | null> {
 	}
 }
 
-export default function CheckoutFormIsland({ publishableKey, returnUrl }: CheckoutFormIslandProps) {
+export default function CheckoutFormIsland({
+	publishableKey,
+	returnUrl,
+	text,
+}: CheckoutFormIslandProps) {
 	const [cart, setCart] = useState<PayableCart | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [stripeModule, setStripeModule] = useState<typeof import("@stripe/react-stripe-js") | null>(
-		null,
-	);
-	const [stripePromise, setStripePromise] = useState<ReturnType<
-		typeof import("@stripe/stripe-js").loadStripe
-	> | null>(null);
+	const [stripeModule, setStripeModule] =
+		useState<typeof import("@stripe/react-stripe-js") | null>(null);
+	const [stripePromise, setStripePromise] = useState<
+		ReturnType<typeof import("@stripe/stripe-js").loadStripe> | null
+	>(null);
 	const loadingRef = useRef(false);
 
 	const loadStripe = useCallback(async () => {
@@ -114,18 +117,17 @@ export default function CheckoutFormIsland({ publishableKey, returnUrl }: Checko
 			setStripePromise(stripeJs.loadStripe(publishableKey));
 		} catch (err) {
 			loadingRef.current = false;
-			setError(err instanceof Error ? err.message : "Could not load the payment form");
+			setError(extractErrorMessage(err, t("checkout.couldNotStart", text)));
 		}
-	}, [publishableKey]);
+	}, [publishableKey, text]);
 
-	// Follow the cart: show the form once the contact step is done, and
-	// keep its amount in step with coupon or shipping changes.
+	// Follow the cart: show the form once the contact step is done, and keep
+	// its amount in step with delivery, location and coupon changes.
 	useEffect(() => {
 		let cancelled = false;
 		async function refresh() {
 			const next = await fetchCart();
-			if (cancelled || !next) return;
-			if (!cartReadyForPayment(next)) return;
+			if (cancelled || !cartReadyForPayment(next)) return;
 			setCart(next);
 			void loadStripe();
 		}
@@ -140,14 +142,29 @@ export default function CheckoutFormIsland({ publishableKey, returnUrl }: Checko
 		};
 	}, [loadStripe]);
 
-	if (error) return <div role="alert">Checkout unavailable: {error}</div>;
-	if (!cart || !stripeModule || !stripePromise) return <div>Loading checkout…</div>;
-	if (cart.total.amount <= 0) return <div role="alert">There's nothing to pay on this order.</div>;
+	if (error) return <div role="alert">{t("checkout.unavailable", text, { error })}</div>;
+	if (!cart || !stripeModule || !stripePromise) {
+		return <div>{t("checkout.loading", text)}</div>;
+	}
+	// Stripe can't take a payment of nothing, and create-intent refuses it.
+	if (cart.total.amount <= 0) {
+		return (
+			<div role="alert">
+				{t("checkout.unavailable", text, { error: "Order total must be positive" })}
+			</div>
+		);
+	}
 
 	const { Elements } = stripeModule;
 	return (
 		<Elements stripe={stripePromise} options={deferredElementsOptions(cart)}>
-			<InnerForm cart={cart} returnUrl={returnUrl} stripeModule={stripeModule} onCart={setCart} />
+			<InnerForm
+				cart={cart}
+				returnUrl={returnUrl}
+				stripeModule={stripeModule}
+				text={text}
+				onCart={setCart}
+			/>
 		</Elements>
 	);
 }
@@ -156,11 +173,13 @@ function InnerForm({
 	cart,
 	returnUrl,
 	stripeModule,
+	text,
 	onCart,
 }: {
 	cart: PayableCart;
 	returnUrl: string;
 	stripeModule: typeof import("@stripe/react-stripe-js");
+	text?: StorefrontTextMap;
 	onCart: (cart: PayableCart) => void;
 }) {
 	const { PaymentElement, useStripe, useElements } = stripeModule;
@@ -168,52 +187,50 @@ function InnerForm({
 	const elements = useElements();
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	// <Elements options> keeps the card form's amount in step with `cart`.
+	// State updates land a render later; the ref stops a double tap from
+	// making two intents.
+	const busyRef = useRef(false);
 
-	async function createIntent(shown: Money): Promise<CreatedIntent | null> {
+	async function createIntent(shown: Money): Promise<IntentResponse | null> {
 		const res = await fetch(`${API}/checkout/create-intent`, {
 			method: "POST",
 			credentials: "include",
 			headers: { "Content-Type": "application/json" },
 			// The server refuses if its re-priced total differs from what the
-			// customer saw, so they're never charged an amount they didn't see.
+			// shopper saw, so they're never charged an amount they didn't see.
 			body: JSON.stringify({ expectedTotal: shown }),
 		});
-		const body = (await res.json().catch(() => ({}))) as Partial<CreatedIntent> & {
+		const body = (await res.json().catch(() => ({}))) as Partial<IntentResponse> & {
 			error?: unknown;
 			code?: string;
 			cart?: PayableCart;
 		};
 		if (res.status === 409 && body.code === "cart_totals_changed" && body.cart) {
-			// The server re-priced the cart: show the new total and let the
-			// customer confirm it before paying.
+			// Show the new total and let the shopper check it before paying.
 			onCart(body.cart);
 			window.dispatchEvent(
 				new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
 			);
-			setError(
-				`Your total is now ${formatMoney(body.cart.total)}. Check your order, then press Pay again.`,
-			);
+			setError(t("checkout.totalChanged", text, { total: formatMoney(body.cart.total) }));
 			return null;
 		}
 		if (!res.ok || !body.clientSecret || !body.orderDraftId) {
-			setError(
-				typeof body.error === "string" && body.error ? body.error : "Payment couldn't start.",
-			);
+			setError(extractErrorMessage(body, t("checkout.couldNotStart", text)));
 			return null;
 		}
-		return body as CreatedIntent;
+		return body as IntentResponse;
 	}
 
 	async function onSubmit(e: FormEvent) {
 		e.preventDefault();
-		if (!stripe || !elements) return;
+		if (!stripe || !elements || busyRef.current) return;
+		busyRef.current = true;
 		setSubmitting(true);
 		setError(null);
 		try {
 			const { error: submitError } = await elements.submit();
 			if (submitError) {
-				setError(submitError.message ?? "Check your payment details.");
+				setError(extractErrorMessage(submitError, t("checkout.paymentFailed", text)));
 				return;
 			}
 			const intent = await createIntent(cart.total);
@@ -223,10 +240,13 @@ function InnerForm({
 				clientSecret: intent.clientSecret,
 				confirmParams: { return_url: returnUrl.replace("{orderDraftId}", intent.orderDraftId) },
 			});
-			if (confirmError) setError(confirmError.message ?? "Payment failed");
+			if (confirmError) {
+				setError(extractErrorMessage(confirmError, t("checkout.paymentFailed", text)));
+			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Payment failed");
+			setError(extractErrorMessage(err, t("checkout.couldNotStart", text)));
 		} finally {
+			busyRef.current = false;
 			setSubmitting(false);
 		}
 	}
@@ -234,8 +254,12 @@ function InnerForm({
 	return (
 		<form onSubmit={onSubmit} className="dc-checkout-form">
 			<PaymentElement />
-			<button type="submit" className="dc-checkout-form__submit" disabled={!stripe || submitting}>
-				{submitting ? "Processing…" : `Pay ${formatMoney(cart.total)}`}
+			<button
+				type="submit"
+				className="dc-checkout-form__submit"
+				disabled={!stripe || submitting}
+			>
+				{submitting ? t("checkout.processing", text) : t("checkout.payNow", text)}
 			</button>
 			{error && (
 				<p role="alert" className="dc-checkout-form__error">

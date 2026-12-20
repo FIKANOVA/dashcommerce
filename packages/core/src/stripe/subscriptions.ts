@@ -12,7 +12,7 @@
  */
 
 import type { PluginContext } from "emdash";
-import { call, type StripeClientOptions } from "./client";
+import { call, StripeApiError, type StripeClientOptions } from "./client";
 
 export interface StripeSubscription {
 	id: string;
@@ -47,7 +47,12 @@ export interface StripeSubscription {
 			/** Unix seconds, on API versions from 2025-03-31. */
 			current_period_start?: number;
 			current_period_end?: number;
-			price: { id: string; currency: string; unit_amount: number; recurring?: { interval: string; interval_count: number } };
+			price: {
+				id: string;
+				currency: string;
+				unit_amount: number;
+				recurring?: { interval: string; interval_count: number };
+			};
 		}>;
 	};
 	latest_invoice?: string;
@@ -55,23 +60,8 @@ export interface StripeSubscription {
 
 export interface StripeInvoice {
 	id: string;
-	/** Before API version 2025-03-31. Read it with `invoiceSubscriptionId`. */
+	payment_intent?: string | null;
 	subscription?: string;
-	/** From API version 2025-03-31, a subscription invoice names its subscription here. */
-	parent?: {
-		type?: string;
-		subscription_details?: { subscription?: string | null } | null;
-	} | null;
-	/** The invoice's lines; a subscription line carries the period it bills. */
-	lines?: {
-		data?: Array<{
-			period?: { start?: number; end?: number };
-			parent?: {
-				type?: string;
-				subscription_item_details?: { subscription?: string | null } | null;
-			} | null;
-		}>;
-	};
 	customer?: string;
 	status: "draft" | "open" | "paid" | "uncollectible" | "void";
 	amount_paid: number;
@@ -102,38 +92,21 @@ export interface StripeInvoice {
 	period_end?: number;
 	paid?: boolean;
 	hosted_invoice_url?: string | null;
-}
-
-/** The subscription an invoice belongs to, on any Stripe API version. */
-export function invoiceSubscriptionId(inv: StripeInvoice): string | undefined {
-	return inv.subscription ?? inv.parent?.subscription_details?.subscription ?? undefined;
-}
-
-/**
- * The subscription period an invoice bills, from its subscription lines. The
- * invoice's own `period_start`/`period_end` aren't that: on the first invoice
- * they're both the creation time. Older payloads without line periods fall
- * back to them.
- */
-export function invoiceSubscriptionPeriod(
-	inv: StripeInvoice,
-): { start: number; end: number } | undefined {
-	const periods = (inv.lines?.data ?? [])
-		.map((line) => line.period)
-		.filter(
-			(p): p is { start: number; end: number } =>
-				typeof p?.start === "number" && typeof p?.end === "number" && p.end > p.start,
-		);
-	if (periods.length > 0) {
-		return {
-			start: Math.min(...periods.map((p) => p.start)),
-			end: Math.max(...periods.map((p) => p.end)),
-		};
-	}
-	if (inv.period_start && inv.period_end && inv.period_end > inv.period_start) {
-		return { start: inv.period_start, end: inv.period_end };
-	}
-	return undefined;
+	/** From API version 2025-03-31, a subscription invoice names its subscription here. */
+	parent?: {
+		type?: string;
+		subscription_details?: { subscription?: string | null } | null;
+	} | null;
+	/** The invoice's lines; a subscription line carries the period it bills. */
+	lines?: {
+		data?: Array<{
+			period?: { start?: number; end?: number };
+			parent?: {
+				type?: string;
+				subscription_item_details?: { subscription?: string | null } | null;
+			} | null;
+		}>;
+	};
 }
 
 /**
@@ -162,15 +135,78 @@ export async function invoicePaymentIntentId(
 		const payments = (list.data ?? []).filter((p) => p.payment?.payment_intent);
 		const paid = payments.find((p) => p.status === "paid") ?? payments[0];
 		if (paid?.payment?.payment_intent) return paid.payment.payment_intent;
-	} catch {
+	} catch (error) {
+		if (!(error instanceof StripeApiError)) throw error;
+		if (error.status === 429 || error.status >= 500) throw error;
+		if (error.status !== 400 && error.status !== 404) return undefined;
 		// Older API versions have no invoice payments list; read the invoice.
 	}
-	const invoice = await call<{ payment_intent?: string | null }>(ctx, {
-		method: "GET",
-		path: `/invoices/${encodeURIComponent(invoiceId)}`,
-		client,
-	});
-	return invoice.payment_intent ?? undefined;
+	try {
+		const invoice = await call<{ payment_intent?: string | null }>(ctx, {
+			method: "GET",
+			path: `/invoices/${encodeURIComponent(invoiceId)}`,
+			client,
+		});
+		return invoice.payment_intent ?? undefined;
+	} catch (error) {
+		if (error instanceof StripeApiError && error.status !== 429 && error.status < 500) {
+			return undefined;
+		}
+		throw error;
+	}
+}
+
+/** The subscription invoice a PaymentIntent paid: a renewal, or a first payment. */
+export type SubscriptionPayment =
+	| { kind: "renewal"; invoiceId: string }
+	| { kind: "first-payment"; subscriptionId: string };
+
+/**
+ * The subscription invoice a PaymentIntent paid, so a dispute on it can be
+ * found. From API version 2025-03-31 that is `/v1/invoice_payments` filtered
+ * by the PaymentIntent; older versions put `invoice` on the PaymentIntent.
+ * A subscription's first invoice is reported with its subscription, which
+ * its checkout order is stored under. Undefined for a payment with no invoice.
+ */
+export async function subscriptionPaymentForIntent(
+	ctx: PluginContext,
+	paymentIntentId: string,
+	client: StripeClientOptions,
+): Promise<SubscriptionPayment | undefined> {
+	let invoiceId: string | undefined;
+	try {
+		const list = await call<{ data?: Array<{ invoice?: string | null }> }>(ctx, {
+			method: "GET",
+			path: "/invoice_payments",
+			params: {
+				payment: { type: "payment_intent", payment_intent: paymentIntentId },
+				status: "paid",
+				limit: 10,
+			},
+			client,
+		});
+		invoiceId = (list.data ?? []).find((p) => p.invoice)?.invoice ?? undefined;
+	} catch {
+		// Older API versions have no invoice payments list; read the PaymentIntent.
+		const intent = await call<{ invoice?: string | { id?: string } | null }>(ctx, {
+			method: "GET",
+			path: `/payment_intents/${encodeURIComponent(paymentIntentId)}`,
+			client,
+		});
+		invoiceId = typeof intent.invoice === "string" ? intent.invoice : intent.invoice?.id;
+	}
+	if (!invoiceId) return undefined;
+	const invoice = await call<Pick<StripeInvoice, "billing_reason" | "subscription" | "parent">>(
+		ctx,
+		{
+			method: "GET",
+			path: `/invoices/${encodeURIComponent(invoiceId)}`,
+			client,
+		},
+	);
+	if (invoice.billing_reason !== "subscription_create") return { kind: "renewal", invoiceId };
+	const subscriptionId = invoiceSubscriptionId(invoice);
+	return subscriptionId ? { kind: "first-payment", subscriptionId } : undefined;
 }
 
 export interface StripePrice {
@@ -344,3 +380,36 @@ export async function createProduct(
 	});
 }
 
+/** The subscription an invoice belongs to, on any Stripe API version. */
+export function invoiceSubscriptionId(
+	inv: Pick<StripeInvoice, "subscription" | "parent">,
+): string | undefined {
+	return inv.subscription ?? inv.parent?.subscription_details?.subscription ?? undefined;
+}
+
+/**
+ * The subscription period an invoice bills, from its subscription lines. The
+ * invoice's own `period_start`/`period_end` aren't that: on the first invoice
+ * they're both the creation time. Older payloads without line periods fall
+ * back to them.
+ */
+export function invoiceSubscriptionPeriod(
+	inv: StripeInvoice,
+): { start: number; end: number } | undefined {
+	const periods = (inv.lines?.data ?? [])
+		.map((line) => line.period)
+		.filter(
+			(p): p is { start: number; end: number } =>
+				typeof p?.start === "number" && typeof p?.end === "number" && p.end > p.start,
+		);
+	if (periods.length > 0) {
+		return {
+			start: Math.min(...periods.map((p) => p.start)),
+			end: Math.max(...periods.map((p) => p.end)),
+		};
+	}
+	if (inv.period_start && inv.period_end && inv.period_end > inv.period_start) {
+		return { start: inv.period_start, end: inv.period_end };
+	}
+	return undefined;
+}

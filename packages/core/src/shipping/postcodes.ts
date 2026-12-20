@@ -133,6 +133,18 @@ export function postcodeMatches(
 }
 
 /**
+ * The postcode entries typed in a zone's box, split on commas and new
+ * lines. Only leading spaces are trimmed: a trailing space marks an outward
+ * code (`SW1 ` takes SW1 but not SW10). The server checks and normalises.
+ */
+export function splitPostcodeEntries(text: string): string[] {
+	return text
+		.split(/[,\n]/)
+		.map((p) => p.trimStart())
+		.filter((p) => p !== "");
+}
+
+/**
  * Whether a postcode typed at checkout is short, sane text. An empty
  * postcode is fine: many addresses have none.
  */

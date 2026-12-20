@@ -16,6 +16,7 @@ import {
 	createCheckoutSession,
 } from "../stripe/checkout-sessions";
 import { StripeApiError, type StripeClientOptions } from "../stripe/client";
+import { listAccountCountries } from "../stripe/connect";
 import { type StripePaymentIntent, retrievePaymentIntent } from "../stripe/payment-intents";
 import {
 	type StripeRefund,
@@ -474,6 +475,10 @@ export const stripePaymentProvider: PaymentProvider = {
 		return unhandled(event.type, event, providerEventId);
 	},
 
+	listPayoutCountries(ctx: PaymentProviderRuntimeContext, credentials: PaymentProviderCredentials) {
+		return listAccountCountries(asPluginContext(ctx), toStripeClient(credentials));
+	},
+
 	async refund(
 		ctx: PaymentProviderRuntimeContext,
 		input: CreateRefundInput,
@@ -499,19 +504,7 @@ export const stripePaymentProvider: PaymentProvider = {
 		// finds the first refund by the request id in its metadata instead.
 		const refund =
 			(await findStripeRefundForRequest(pluginCtx, client, paymentReference, refundRequestId)) ??
-			(await stripeCreateRefund(
-				pluginCtx,
-				{
-					paymentIntent: paymentReference,
-					amount: input.amount,
-					reason: stripeRefundReason(input.reason),
-					metadata: { ...input.metadata, refundRequestId },
-				},
-				client,
-				refundRequestId,
-			).catch((err: unknown) => {
-				throw stripeRefundRefusal(err);
-			}));
+			(await createStripeRefund(pluginCtx, client, paymentReference, refundRequestId, input));
 		return {
 			providerRefundId: refund.id,
 			refundRequestId,
@@ -556,3 +549,36 @@ export const stripePaymentProvider: PaymentProvider = {
 		};
 	},
 };
+
+/**
+ * Creates the Stripe refund, tagged with the request id. A vendor order is a
+ * destination charge: the vendor holds the money and the platform holds only
+ * its fee. Unless the refund reverses that transfer, Stripe takes the whole
+ * refund from the platform's balance. Asking Stripe covers orders placed
+ * before this check existed.
+ */
+async function createStripeRefund(
+	pluginCtx: PluginContext,
+	client: ReturnType<typeof toStripeClient>,
+	paymentReference: string,
+	refundRequestId: string,
+	input: CreateRefundInput,
+) {
+	const pi = await retrievePaymentIntent(pluginCtx, paymentReference, client);
+	const paidToVendor = Boolean(pi.transfer_data?.destination);
+	return stripeCreateRefund(
+		pluginCtx,
+		{
+			paymentIntent: paymentReference,
+			amount: input.amount,
+			reason: stripeRefundReason(input.reason),
+			metadata: { ...input.metadata, refundRequestId },
+			...(paidToVendor ? { reverseTransfer: true } : {}),
+			...(paidToVendor && pi.application_fee_amount ? { refundApplicationFee: true } : {}),
+		},
+		client,
+		refundRequestId,
+	).catch((err: unknown) => {
+		throw stripeRefundRefusal(err);
+	});
+}

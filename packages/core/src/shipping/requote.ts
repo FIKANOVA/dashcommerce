@@ -7,23 +7,21 @@
 
 import type { PluginContext } from "emdash";
 import type { CartState, ShippingMethod, ShippingZone } from "../types";
-import { calculateRates, methodsForAddress } from "./calculate";
+import { platformShippedItems } from "../vendors/shipping";
+import { calculateRates, methodsForAddress, resolveShippingRates } from "./calculate";
 
 /**
  * Pure helper: re-quote given methods already loaded (for unit tests).
  */
-export function requoteShippingMethod(
-	cart: CartState,
-	methods: ShippingMethod[],
-): CartState {
+export function requoteShippingMethod(cart: CartState, methods: ShippingMethod[]): CartState {
 	if (!cart.shippingMethod) return cart;
 	const options = calculateRates({
 		items: cart.items,
 		currency: cart.currency,
 		methods,
-		couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
+		couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping && !c.vendorId),
 	});
-	const chosen = options.find((o) => o.methodId === cart.shippingMethod!.id);
+	const chosen = options.find((o) => o.methodId === cart.shippingMethod?.id);
 	if (!chosen) {
 		return { ...cart, shippingMethod: undefined };
 	}
@@ -43,12 +41,16 @@ export function requoteShippingMethod(
  * Clears `shippingMethod` when the address no longer matches a zone or
  * the method is no longer offered.
  */
-export async function requoteShipping(
-	ctx: PluginContext,
-	cart: CartState,
-): Promise<CartState> {
+export async function requoteShipping(ctx: PluginContext, cart: CartState): Promise<CartState> {
 	if (!cart.shippingMethod) return cart;
 	if (!cart.shippingAddress) {
+		return { ...cart, shippingMethod: undefined };
+	}
+	// Quoted from the lines the platform ships, so a vendor's items do not
+	// change a weight-based or free-over-threshold rate. With nothing of its
+	// own left to ship, a method chosen earlier no longer applies.
+	const items = await platformShippedItems(ctx, cart.items);
+	if (!items.some((item) => !item.isDigital)) {
 		return { ...cart, shippingMethod: undefined };
 	}
 
@@ -75,6 +77,8 @@ export async function requoteShipping(
 		...r.data,
 		id: r.id,
 	}));
+	// The zone's methods plus pickups of other zones that cover the address,
+	// so a chosen pickup from a broader zone survives the re-quote.
 	const offered = methodsForAddress(
 		cart.shippingAddress,
 		zones,
@@ -84,5 +88,22 @@ export async function requoteShipping(
 		return { ...cart, shippingMethod: undefined };
 	}
 
-	return requoteShippingMethod(cart, offered.methods);
+	const options = await resolveShippingRates({
+		ctx,
+		cart: { ...cart, items },
+		methods: offered.methods,
+	});
+	const chosen = options.find((o) => o.methodId === cart.shippingMethod?.id);
+	if (!chosen) {
+		return { ...cart, shippingMethod: undefined };
+	}
+	return {
+		...cart,
+		shippingMethod: {
+			id: chosen.methodId,
+			label: chosen.label,
+			amount: chosen.amount,
+			...(chosen.pickup ? { pickup: chosen.pickup } : {}),
+		},
+	};
 }

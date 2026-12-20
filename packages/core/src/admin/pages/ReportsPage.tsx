@@ -11,6 +11,8 @@
  */
 
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { minorUnitsFactor } from "../../money";
+import type { Customer } from "../../types";
 import {
 	Alert,
 	Button,
@@ -18,15 +20,21 @@ import {
 	type DateRange,
 	DateRangePicker,
 	Loading,
+	MoneyMinor,
 	type PluginAPI,
 	Select,
 	Table,
-	MoneyMinor,
 	usePluginAPI,
 } from "../kit";
-import { EmptyState } from "../ui/EmptyState";
-import type { Customer } from "../../types";
 import { T } from "../theme";
+import { EmptyState } from "../ui/EmptyState";
+import { TabBar, TabPanel } from "../ui/Tabs";
+
+/** An amount in major units, with the currency's own number of decimals. */
+function toMajor(minor: number, currency: string): string {
+	const factor = minorUnitsFactor(currency);
+	return (minor / factor).toFixed(String(factor).length - 1);
+}
 
 type GroupBy = "day" | "week" | "month";
 
@@ -51,24 +59,46 @@ function defaultRange(): DateRange {
 	return { from, to };
 }
 
+type ReportsTab = "revenue" | "subscriptions" | "products" | "customers";
+
+const REPORT_TABS: Array<{ id: ReportsTab; label: string }> = [
+	{ id: "revenue", label: "Revenue" },
+	{ id: "subscriptions", label: "Subscriptions" },
+	{ id: "products", label: "Top products" },
+	{ id: "customers", label: "Top customers" },
+];
+
 export function ReportsPage() {
 	const [range, setRange] = useState<DateRange>(defaultRange);
 	const [groupBy, setGroupBy] = useState<GroupBy>("day");
+	const [tab, setTab] = useState<ReportsTab>("revenue");
 
-	const rangeQuery = useMemo(
-		() => ({ from: range.from, to: range.to }),
-		[range.from, range.to],
-	);
+	const rangeQuery = useMemo(() => ({ from: range.from, to: range.to }), [range.from, range.to]);
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<Card title="Date range">
 				<DateRangePicker value={range} onChange={setRange} />
 			</Card>
-			<RevenueCard range={rangeQuery} groupBy={groupBy} onGroupByChange={setGroupBy} />
-			<MrrCard />
-			<TopProductsCard range={rangeQuery} />
-			<TopCustomersCard />
+			<TabBar
+				idPrefix="dc-reports"
+				label="Reports"
+				tabs={REPORT_TABS}
+				active={tab}
+				onSelect={setTab}
+			/>
+			<TabPanel idPrefix="dc-reports" id="revenue" active={tab}>
+				<RevenueCard range={rangeQuery} groupBy={groupBy} onGroupByChange={setGroupBy} />
+			</TabPanel>
+			<TabPanel idPrefix="dc-reports" id="subscriptions" active={tab}>
+				<MrrCard />
+			</TabPanel>
+			<TabPanel idPrefix="dc-reports" id="products" active={tab}>
+				<TopProductsCard range={rangeQuery} />
+			</TabPanel>
+			<TabPanel idPrefix="dc-reports" id="customers" active={tab}>
+				<TopCustomersCard />
+			</TabPanel>
 		</div>
 	);
 }
@@ -192,12 +222,9 @@ function RevenueCard({
 		const header = ["bucket", ...currencies];
 		const rows = data.series.map((pt) => [
 			pt.bucket,
-			...currencies.map((c) => ((pt.currencies?.[c] ?? 0) / 100).toFixed(2)),
+			...currencies.map((c) => toMajor(pt.currencies?.[c] ?? 0, c)),
 		]);
-		downloadCsv(`revenue-${range.from}-to-${range.to}-${groupBy}.csv`, [
-			header,
-			...rows,
-		]);
+		downloadCsv(`revenue-${range.from}-to-${range.to}-${groupBy}.csv`, [header, ...rows]);
 	}
 
 	return (
@@ -230,7 +257,12 @@ function RevenueCard({
 					/>
 				)}
 				{Array.isArray(data?.series) && data.series.length > 0 && (
-					<Button size="sm" variant="secondary" onClick={exportCsv}>
+					<Button
+						size="sm"
+						variant="secondary"
+						onClick={exportCsv}
+						style={{ marginBottom: "0.5rem" }}
+					>
 						Export CSV
 					</Button>
 				)}
@@ -287,11 +319,7 @@ function RevenueCard({
 
 function MrrCard() {
 	const api = usePluginAPI();
-	const { data, error, loading, reload } = useAsyncFetch<Mrr>(
-		api,
-		"admin/reports/mrr",
-		[],
-	);
+	const { data, error, loading, reload } = useAsyncFetch<Mrr>(api, "admin/reports/mrr", []);
 	const entries = data ? Object.entries(data.mrr) : [];
 	return (
 		<Card title="MRR (active subscriptions)">
@@ -346,7 +374,7 @@ function TopProductsCard({
 				i.productId,
 				i.name,
 				String(i.units),
-				(i.revenue / 100).toFixed(2),
+				toMajor(i.revenue, i.currency),
 				i.currency,
 			]),
 		]);
@@ -379,9 +407,7 @@ function TopProductsCard({
 						{
 							key: "rev",
 							header: "Revenue",
-							render: (p) => (
-								<MoneyMinor amount={p.revenue} currency={p.currency} />
-							),
+							render: (p) => <MoneyMinor amount={p.revenue} currency={p.currency} />,
 						},
 					]}
 				/>
@@ -410,7 +436,7 @@ function TopCustomersCard() {
 				`${c.firstName ?? ""} ${c.lastName ?? ""}`.trim(),
 				String(c.ordersCount),
 				Object.entries(c.totalSpent ?? {})
-					.map(([cc, v]) => `${cc} ${((v as number) / 100).toFixed(2)}`)
+					.map(([cc, v]) => `${cc} ${toMajor(v as number, cc)}`)
 					.join(" | "),
 			]),
 		];
@@ -441,15 +467,9 @@ function TopCustomersCard() {
 							key: "spent",
 							header: "Lifetime",
 							render: (c) => (
-								<div
-									style={{ display: "flex", gap: 8, flexWrap: "wrap" }}
-								>
+								<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
 									{Object.entries(c.totalSpent ?? {}).map(([cc, v]) => (
-										<MoneyMinor
-											key={cc}
-											amount={v as number}
-											currency={cc}
-										/>
+										<MoneyMinor key={cc} amount={v as number} currency={cc} />
 									))}
 								</div>
 							),
@@ -531,4 +551,3 @@ function downloadCsv(filename: string, rows: string[][]): void {
 	document.body.removeChild(a);
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-

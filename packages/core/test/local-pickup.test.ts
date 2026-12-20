@@ -7,8 +7,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { PluginContext, RouteContext } from "emdash";
 import {
-	createMockPaymentProvider,
 	type InitCheckoutInput,
+	createMockPaymentProvider,
 	registerPaymentProvider,
 	resetPaymentProviders,
 } from "../src/payment-provider";
@@ -117,9 +117,9 @@ async function cartWithMethod(ctx: PluginContext, sessionId: string, methodId: s
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
 	});
-	expect(
-		(await call(ctx, "cart/shipping-location", { country: "KE" }, { sessionId })).status,
-	).toBe(200);
+	expect((await call(ctx, "cart/shipping-location", { country: "KE" }, { sessionId })).status).toBe(
+		200,
+	);
 	const options = await call(ctx, "cart/shipping-methods", undefined, { sessionId });
 	const chosen = await call(ctx, "cart/shipping-method", { methodId }, { sessionId });
 	expect(chosen.status).toBe(200);
@@ -179,7 +179,10 @@ describe("pickup details on the shipping method", () => {
 			type: "local_pickup",
 			config: {
 				type: "local_pickup",
-				pickup: { location: "Gate <B>, Example Plaza", instructions: "<5 min walk> from the stage" },
+				pickup: {
+					location: "Gate <B>, Example Plaza",
+					instructions: "<5 min walk> from the stage",
+				},
 			},
 		});
 		expect(res.status).toBe(201);

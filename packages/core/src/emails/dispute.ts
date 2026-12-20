@@ -11,6 +11,7 @@ import type { Order, OrderDispute } from "../types";
 import { formatMoney } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
 import type { ComposedEmail } from "./receipt";
+import { shopTimeZone } from "./shop-time-zone";
 
 /** EmDash's admin role. */
 const ROLE_ADMIN = 50;
@@ -39,12 +40,59 @@ export interface ComposeDisputeAlertInput {
 	dispute: OrderDispute;
 	providerLabel: string;
 	siteName: string;
+	/** When the email is written; tests pass a fixed time. */
+	now?: Date;
+	/** The shop's IANA time zone; the deadline is shown in UTC without one. */
+	timeZone?: string;
 }
 
-function formatDeadline(iso: string): string {
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * The deadline in the shop's time zone (UTC without one), plus the time left
+ * when the email was written, which is what the admin acts on. The deadline
+ * is the one the provider sends: how long a merchant has differs by provider
+ * and country.
+ */
+export function formatDeadline(iso: string, now: Date = new Date(), timeZone?: string): string {
 	const date = new Date(iso);
 	if (Number.isNaN(date.getTime())) return iso;
-	return date.toUTCString().replace("GMT", "UTC");
+	const when = formatInZone(date, timeZone);
+	const left = date.getTime() - now.getTime();
+	if (left <= 0) return `${when} (already passed)`;
+	const hours = Math.round(left / HOUR_MS);
+	const remaining =
+		hours < 1
+			? "in under an hour"
+			: hours < 48
+				? `in about ${hours} hour${hours === 1 ? "" : "s"}`
+				: `in about ${Math.round(hours / 24)} days`;
+	return `${when} (${remaining})`;
+}
+
+/** "Mon 7 Dec 2026, 08:57 Nairobi time", or "… 05:57 UTC". */
+function formatInZone(date: Date, timeZone: string | undefined): string {
+	const zone = timeZone ?? "UTC";
+	let parts: Intl.DateTimeFormatPart[];
+	try {
+		parts = new Intl.DateTimeFormat("en-GB", {
+			timeZone: zone,
+			weekday: "short",
+			day: "numeric",
+			month: "short",
+			year: "numeric",
+			hour: "2-digit",
+			minute: "2-digit",
+			hourCycle: "h23",
+		}).formatToParts(date);
+	} catch {
+		return formatInZone(date, undefined);
+	}
+	const part = (type: Intl.DateTimeFormatPartTypes) =>
+		parts.find((p) => p.type === type)?.value ?? "";
+	const label =
+		zone === "UTC" ? "UTC" : `${(zone.split("/").pop() ?? zone).replace(/_/g, " ")} time`;
+	return `${part("weekday")} ${part("day")} ${part("month")} ${part("year")}, ${part("hour")}:${part("minute")} ${label}`;
 }
 
 /**
@@ -53,11 +101,11 @@ function formatDeadline(iso: string): string {
  * outcome instead.
  */
 export function composeDisputeAlert(input: ComposeDisputeAlertInput): ComposedEmail {
-	const { order: payment, dispute, providerLabel, siteName } = input;
+	const { order: payment, dispute, providerLabel, siteName, now, timeZone } = input;
 	const renewal = isRenewal(payment) ? payment : undefined;
 	const order = isRenewal(payment) ? undefined : payment;
 	const amount = formatMoney(dispute.amount);
-	const deadline = dispute.dueAt ? formatDeadline(dispute.dueAt) : null;
+	const deadline = dispute.dueAt ? formatDeadline(dispute.dueAt, now, timeZone) : null;
 	const what = order ? `order ${order.orderNumber}` : "a subscription renewal";
 	const short = order ? order.orderNumber : "a subscription renewal";
 
@@ -124,15 +172,17 @@ export function composeDisputeAlert(input: ComposeDisputeAlertInput): ComposedEm
 }
 
 /**
- * Email every admin user. Quiet on failure: the dispute is already recorded
- * on the order, and the admin order page shows it.
+ * Email every admin user. Never throws: the dispute is recorded either way,
+ * and the admin order page shows it. Returns "failed" when sending failed,
+ * so the caller can try again later; "skipped" when there is no email
+ * provider or admin to send to, which a retry wouldn't change.
  */
 export async function sendDisputeAlert(
 	ctx: PluginContext,
 	order: DisputedPayment,
 	dispute: OrderDispute,
 	providerLabel: string,
-): Promise<void> {
+): Promise<"sent" | "skipped" | "failed"> {
 	const where = isRenewal(order)
 		? { subscriptionId: order.subscriptionId, paymentReference: order.paymentReference }
 		: { orderId: order.id };
@@ -141,7 +191,7 @@ export async function sendDisputeAlert(
 			...where,
 			providerDisputeId: dispute.providerDisputeId,
 		});
-		return;
+		return "skipped";
 	}
 	try {
 		const admins = ctx.users ? (await ctx.users.list({ role: ROLE_ADMIN, limit: 50 })).items : [];
@@ -151,22 +201,25 @@ export async function sendDisputeAlert(
 				...where,
 				providerDisputeId: dispute.providerDisputeId,
 			});
-			return;
+			return "skipped";
 		}
 		const { subject, text, html } = composeDisputeAlert({
 			order,
 			dispute,
 			providerLabel,
 			siteName: ctx.site.name,
+			timeZone: await shopTimeZone(ctx),
 		});
 		for (const to of recipients) {
 			await ctx.email.send({ to, subject, text, html });
 		}
+		return "sent";
 	} catch (err) {
-		ctx.log.warn("Failed to send dispute alert", {
+		ctx.log.warn("Failed to send dispute alert; will try again on the provider's retry", {
 			...where,
 			providerDisputeId: dispute.providerDisputeId,
 			error: err instanceof Error ? err.message : String(err),
 		});
+		return "failed";
 	}
 }

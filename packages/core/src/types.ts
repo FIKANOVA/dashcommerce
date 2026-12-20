@@ -119,6 +119,8 @@ export interface ProductVariant {
 	/** e.g. `{ size: "M", color: "red" }` */
 	attributes: Record<string, string>;
 	imageMediaId?: string;
+	/** Remote image URL (CDN, Printify, etc). Used when there is no emdash media id. */
+	imageUrl?: string;
 	isActive: boolean;
 	createdAt: IsoDateTime;
 	updatedAt: IsoDateTime;
@@ -148,12 +150,56 @@ export interface AppliedCoupon {
 	code: string;
 	discountAmount: Money;
 	freeShipping: boolean;
+	/** The vendor who owns the coupon, on a marketplace. Unset for the platform's own. */
+	vendorId?: string;
+	/**
+	 * What the coupon takes off each line, in minor units by line id; lines it
+	 * takes nothing off are left out. Adds up to `discountAmount`. Worked out
+	 * again from the coupon record whenever the cart changes and at checkout.
+	 */
+	lineDiscounts?: Record<string, number>;
 }
 
 export interface TaxLine {
 	label: string;
 	amount: Money;
 	rate: number; // percentage
+}
+
+/** Server-established tax treatment persisted with a cart and copied to its order. */
+export interface InclusiveTaxDetails {
+	/** Percentage. For a table with several rates, the listed rates added together. */
+	rate: number;
+	label?: string;
+	/**
+	 * "store" when the shop's own settings say its prices include tax. The tax
+	 * is then worked out afresh from the settings on every recalculation. Absent
+	 * for a trusted integration's quote, which is kept as supplied.
+	 */
+	source?: "store";
+	/**
+	 * Server-side only, on a checkout draft (never on a cart response or an order):
+	 * the tax policy the shopper was quoted under, so settlement works out the tax
+	 * from the final address with it and not with whatever the settings are by then.
+	 */
+	frozen?: FrozenTaxPolicy;
+}
+
+/** The inclusive-tax policy as it stood when checkout began. */
+export interface FrozenTaxPolicy {
+	mode: "flat" | "table";
+	flatPercent: number;
+	/** The shop-wide "apply tax to shipping" setting. */
+	freightAll: boolean;
+	/** The whole tax table (table mode); the final address picks from it. */
+	rates: TaxRate[];
+}
+
+/** One vendor's shipping fee on a cart or order. The name is shown to the shopper. */
+export interface VendorShippingFee {
+	vendorId: string;
+	vendorName: string;
+	amount: Money;
 }
 
 export interface CartState {
@@ -166,12 +212,26 @@ export interface CartState {
 	billingAddress?: Address;
 	/** `pickup` is set (possibly empty) when the chosen method is local pickup. */
 	shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
+	/**
+	 * What each vendor charges to ship their physical lines to the cart's
+	 * country. Refreshed from the vendor records by `refreshVendorShipping`;
+	 * `shippingTotal` is these plus the platform's `shippingMethod`.
+	 */
+	vendorShipping?: VendorShippingFee[];
+	/** Physical lines whose vendor does not ship to the cart's country. */
+	unshippableLineIds?: string[];
+	/**
+	 * How the payment is divided between the sellers. Only on the snapshot
+	 * checkout keeps for the order; a stored cart's copy is never read.
+	 */
+	sellerSplits?: SellerSplit[];
 	taxLines: TaxLine[];
 	subtotal: Money;
 	discountTotal: Money;
 	shippingTotal: Money;
 	taxTotal: Money;
 	total: Money;
+	inclusiveTax?: InclusiveTaxDetails;
 	customerEmail?: string; // set when user hits checkout email step
 	notes?: string;
 	createdAt: IsoDateTime;
@@ -193,9 +253,10 @@ export type OrderStatus =
 	| "partially-refunded"
 	| "failed";
 
-export type OrderChannel = "online" | "in_person";
-
 export type PaymentStatus = "pending" | "paid" | "failed" | "refunded" | "partially-refunded";
+
+/** Where an order was taken: the online shop or a counter sale. */
+export type OrderChannel = "online" | "in_person";
 
 export interface VendorSplit {
 	vendorId: string;
@@ -204,6 +265,34 @@ export interface VendorSplit {
 	platformFee: Money; // our cut
 	stripeTransferId?: string;
 	stripePaymentIntentId?: string; // when multi-PI model is used
+}
+
+/**
+ * One seller's part of an order: a vendor's lines, or the platform's own.
+ * The sellers' `itemsSubtotal − discount + shipping + tax` add up to the
+ * amount charged.
+ */
+export interface SellerSplit {
+	/** Unset for the platform's own lines. */
+	vendorId?: string;
+	itemsSubtotal: Money;
+	/** This seller's part of the cart's discounts. */
+	discount: Money;
+	shipping: Money;
+	/**
+	 * Tax added on top for this seller. Zero when prices include tax, and when
+	 * Stripe Tax works the tax out after core has divided the payment.
+	 */
+	tax: Money;
+	platformFeePercent: number;
+	/** `platformFeePercent` of `itemsSubtotal − discount`. Zero for the platform. */
+	platformFee: Money;
+	/** `itemsSubtotal − discount + shipping + tax − platformFee`. Zero for the platform. */
+	vendorAmount: Money;
+	/** The vendor's payout account with the provider that took the payment. */
+	accountReference?: string;
+	/** The provider's transfer to that account, once known. */
+	transferId?: string;
 }
 
 /**
@@ -220,6 +309,11 @@ export interface OrderDispute {
 	reason?: string;
 	/** When the merchant must answer by, if the provider said. */
 	dueAt?: IsoDateTime;
+	/**
+	 * True while the admins' alert email has failed to send. The webhook then
+	 * asks the provider to retry, and the next event for the dispute sends it.
+	 */
+	alertPending?: boolean;
 	openedAt: IsoDateTime;
 	updatedAt: IsoDateTime;
 }
@@ -257,6 +351,8 @@ export interface Order {
 	shippingAddress: Address;
 	shippingMethodId?: string;
 	shippingMethodLabel?: string;
+	/** The vendors' part of `shippingTotal`; the rest is the platform's method. */
+	vendorShipping?: VendorShippingFee[];
 	/**
 	 * Set when the customer chose local pickup: where and when to collect.
 	 * The shipping address is then only the country used to pick the zone.
@@ -267,11 +363,15 @@ export interface Order {
 	shippingTotal: Money;
 	taxTotal: Money;
 	total: Money;
+	inclusiveTax?: InclusiveTaxDetails;
 	paidTotal: Money;
 	refundedTotal: Money;
 	taxLines: TaxLine[];
 	couponCodes: string[];
+	/** @deprecated Never written. Read `sellerSplits`. */
 	vendorSplits?: VendorSplit[];
+	/** What each seller was due when the payment was started. Set when a vendor has lines. */
+	sellerSplits?: SellerSplit[];
 	/** Checkout sent split allocations to the payment provider. */
 	providerSplitRequested?: boolean;
 	/** Provider-reported settlement of a split payment, for reconciliation. */
@@ -286,10 +386,7 @@ export interface Order {
 	channel?: OrderChannel;
 	/** EmDash user id of the staff member who made a counter sale. */
 	soldBy?: string;
-	/**
-	 * That staff member's name (or email when they have none), as it was at
-	 * the time of the sale. Unset on counter sales made before it was stored.
-	 */
+	/** That staff member's name, or email when they have no name, at the time of the sale. */
 	soldByName?: string;
 	stripePaymentIntentId: string; // unique — Stripe PaymentIntent id
 	/**
@@ -316,6 +413,16 @@ export interface Order {
 	paidAt?: IsoDateTime;
 	completedAt?: IsoDateTime;
 	cancelledAt?: IsoDateTime;
+	/** Set when the merchant or an extension marks the order fulfilled. */
+	tracking?: OrderTracking;
+}
+
+/** Shipment tracking stored on the order when it is marked fulfilled. */
+export interface OrderTracking {
+	carrier?: string;
+	trackingNumber?: string;
+	trackingUrl?: string;
+	shippedAt?: IsoDateTime;
 }
 
 export interface OrderItem {
@@ -350,11 +457,6 @@ export interface Refund {
 		orderItemId: string;
 		quantity: number;
 		amount: Money;
-		/**
-		 * Units actually put back: the restock asked for, clamped to the
-		 * stock the order still held. Unset on refunds before this field.
-		 */
-		restockedQuantity?: number;
 	}>;
 	restocked: boolean;
 	/**
@@ -387,6 +489,17 @@ export interface Customer {
 	acceptsMarketing: boolean;
 	createdAt: IsoDateTime;
 	updatedAt: IsoDateTime;
+	/** Set the first time the buyer signs in to a store account. */
+	accountCreatedAt?: IsoDateTime;
+	lastSignInAt?: IsoDateTime;
+}
+
+/** A signed-in buyer's browser (plugin storage `customer_sessions`). The id is the SHA-256 of the cookie value. */
+export interface CustomerSession {
+	id: string;
+	customerId: string;
+	createdAt: IsoDateTime;
+	expiresAt: IsoDateTime;
 }
 
 export interface CustomerAddress extends Address {
@@ -410,6 +523,12 @@ export type DiscountType =
 export interface Coupon {
 	id: string;
 	code: string; // unique, case-insensitive on input
+	/**
+	 * The vendor who owns the coupon; unset means the platform. On a
+	 * marketplace a coupon discounts only its owner's lines and frees only its
+	 * owner's shipping, so the owner bears it.
+	 */
+	vendorId?: string;
 	description?: string;
 	discountType: DiscountType;
 	discountValue: number; // percent (0-100) or minor units
@@ -461,8 +580,9 @@ export interface ShippingZoneLocation {
 	country: CountryCode;
 	regions?: RegionCode[];
 	/**
-	 * Postcode prefixes (`00100`, `SW1`) or same-length digit ranges
-	 * (`1000-1999`), stored without case or spaces. See `shipping/postcodes`.
+	 * Postcode prefixes (`00100`, `SW1`), same-length digit ranges
+	 * (`1000-1999`) or outward codes (`SW1 `), stored upper-case. See
+	 * `shipping/postcodes`.
 	 */
 	postcodes?: string[];
 	/**
@@ -640,6 +760,7 @@ export interface SubscriptionInvoice {
 	providerId?: string;
 	/** The provider's raw invoice/charge id, without the storage prefix. */
 	providerInvoiceId?: string;
+	stripePaymentIntentId?: string;
 	subscriptionId: string;
 	amount: Money;
 	status: "draft" | "open" | "paid" | "uncollectible" | "void";
@@ -719,6 +840,13 @@ export interface VendorPaymentAccount {
 	updatedAt: IsoDateTime;
 }
 
+export interface VendorShippingRule {
+	/** ISO-2 countries this rule covers. */
+	countries: string[];
+	/** One fee per order, per currency, in minor units. */
+	fee: Record<CurrencyCode, number>;
+}
+
 export interface Vendor {
 	id: string;
 	/**
@@ -731,6 +859,25 @@ export interface Vendor {
 	name: string;
 	email: string;
 	onboardingStatus: "pending" | "active" | "restricted";
+	/**
+	 * ISO-2 country the vendor is paid in. Chosen before their payout account
+	 * is created and checked against what the provider can pay. Unset on
+	 * vendors onboarded before it was recorded.
+	 */
+	payoutCountry?: string;
+	/** Set by the operator to stop this vendor's products being sold. */
+	suspended?: boolean;
+	/**
+	 * Part of what the vendor's settings link signs. Sending a new link
+	 * replaces it, which ends every link sent before.
+	 */
+	settingsLinkNonce?: string;
+	/**
+	 * Where the vendor ships their physical products and what one order
+	 * costs. A country appears in at most one rule; a country in none is not
+	 * shipped to.
+	 */
+	shippingRules?: VendorShippingRule[];
 	platformFeePercent: number; // override of global setting; 0-100
 	detailsSubmitted: boolean;
 	chargesEnabled: boolean;
@@ -740,6 +887,30 @@ export interface Vendor {
 	 * Stripe Connect keeps its own fields above.
 	 */
 	paymentAccounts?: Record<string, VendorPaymentAccount>;
+	createdAt: IsoDateTime;
+	updatedAt: IsoDateTime;
+}
+
+/**
+ * Someone asking to sell on the marketplace. Kept apart from vendors: an
+ * application becomes a vendor only when it is approved.
+ */
+export interface VendorApplication {
+	id: string;
+	shopName: string;
+	/** Trimmed and lowercased. */
+	email: string;
+	/** ISO-2. Unset when the provider could not be asked where it pays. */
+	payoutCountry?: string;
+	/** What they sell, in their words. */
+	sells: string;
+	/** An http(s) link to their work: a site or a social page. */
+	website: string;
+	status: "pending" | "approved" | "declined";
+	/** The vendor approval created. */
+	vendorId?: string;
+	/** Whether the approval email reached the mail transport. */
+	linkEmailed?: boolean;
 	createdAt: IsoDateTime;
 	updatedAt: IsoDateTime;
 }
@@ -844,6 +1015,25 @@ export interface StripeEventRecord {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// Integration outbox (plugin storage)
+// ────────────────────────────────────────────────────────────────────────────
+
+export type IntegrationEventType = "order.paid" | "order.cancelled" | "order.refunded";
+
+/**
+ * Idempotent outbox row for authorised extensions (print-on-demand, etc).
+ * `eventId` is the unique business key; `id` is the storage row id.
+ */
+export interface IntegrationEvent {
+	id: string;
+	eventId: string;
+	type: IntegrationEventType;
+	orderId: string;
+	payload: Record<string, unknown>;
+	createdAt: IsoDateTime;
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // Stock soft-lock (KV, keyed `lock:{orderDraftId}`)
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -857,8 +1047,6 @@ export interface StockLock {
 	orderDraftId: string;
 	sessionId: string;
 	stripePaymentIntentId?: string;
-	/** The hosted Stripe Checkout Session of this attempt, so a new attempt can expire it. */
-	stripeCheckoutSessionId?: string;
 	entries: StockLockEntry[];
 	expiresAt: IsoDateTime;
 	createdAt: IsoDateTime;

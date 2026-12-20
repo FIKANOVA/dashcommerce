@@ -9,8 +9,10 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
+import { minorUnitsFactor } from "../minor-units";
+import { t, type StorefrontTextMap } from "../storefront-text";
 import { type TaxLineLike, taxRows } from "../tax-rows";
-import { shippingTotalRow } from "../totals-rows";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
 interface Money {
@@ -36,21 +38,21 @@ interface CartState {
 	shippingTotal: Money;
 	taxTotal: Money;
 	taxLines?: TaxLineLike[];
+	inclusiveTax?: { rate: number; label?: string };
 	total: Money;
 	currency: string;
-	/** The chosen shipping option, once one is chosen at checkout. */
-	shippingMethod?: { label: string };
+	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money }>;
 }
 
-function formatMoney(m: Money | null | undefined, locale = "en-US") {
+export function formatMoney(m: Money | null | undefined, locale = "en-US") {
 	if (!m) return "—";
 	try {
 		return new Intl.NumberFormat(locale, {
 			style: "currency",
 			currency: m.currency,
-		}).format(m.amount / 100);
+		}).format(m.amount / minorUnitsFactor(m.currency));
 	} catch {
-		return `${m.currency} ${m.amount / 100}`;
+		return `${m.currency} ${m.amount / minorUnitsFactor(m.currency)}`;
 	}
 }
 
@@ -60,58 +62,14 @@ export interface CartPageIslandProps {
 	checkoutHref?: string;
 	shopHref?: string;
 	locale?: string;
-}
-
-/** The cart's totals; shipping names the chosen option, as checkout does. */
-export function CartTotals({
-	cart,
-	locale = "en-US",
-}: {
-	cart: Pick<
-		CartState,
-		"subtotal" | "discountTotal" | "shippingTotal" | "shippingMethod" | "taxLines" | "taxTotal" | "total"
-	>;
-	locale?: string;
-}) {
-	const shipping = shippingTotalRow(false, cart.shippingMethod, cart.shippingTotal, (m) =>
-		formatMoney(m, locale),
-	);
-	return (
-		<section className="dc-totals">
-			<div className="dc-total-row">
-				<span>Subtotal</span>
-				<span>{formatMoney(cart.subtotal, locale)}</span>
-			</div>
-			{cart.discountTotal.amount > 0 && (
-				<div className="dc-total-row">
-					<span>Discount</span>
-					<span>−{formatMoney(cart.discountTotal, locale)}</span>
-				</div>
-			)}
-			{shipping && (
-				<div className="dc-total-row">
-					<span>{shipping.label}</span>
-					<span>{shipping.value}</span>
-				</div>
-			)}
-			{taxRows(cart.taxLines, cart.taxTotal).map((row, i) => (
-				<div className="dc-total-row" key={`${i}-${row.label}`}>
-					<span>{row.label}</span>
-					<span>{formatMoney(row.amount, locale)}</span>
-				</div>
-			))}
-			<div className="dc-total-row dc-total-row-grand">
-				<strong>Total</strong>
-				<strong>{formatMoney(cart.total, locale)}</strong>
-			</div>
-		</section>
-	);
+	text?: StorefrontTextMap;
 }
 
 export default function CartPageIsland({
 	checkoutHref = "/checkout",
 	shopHref = "/shop",
 	locale = "en-US",
+	text,
 }: CartPageIslandProps) {
 	const [cart, setCart] = useState<CartState | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -121,14 +79,15 @@ export default function CartPageIsland({
 		try {
 			const res = await fetch(`${API}/cart`, { credentials: "include" });
 			if (!res.ok) {
-				setError(`Failed to load cart (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, t("cart.loadFailed", text, { status: res.status })));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
 			setError(null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		}
 	}, []);
 
@@ -155,14 +114,14 @@ export default function CartPageIsland({
 				},
 			);
 			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setError(body.error ?? `Update failed (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, t("cart.updateFailed", text, { status: res.status })));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -177,21 +136,21 @@ export default function CartPageIsland({
 				{ method: "DELETE", credentials: "include" },
 			);
 			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setError(body.error ?? `Remove failed (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, t("cart.removeFailed", text, { status: res.status })));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
 	}
 
 	async function clearCart() {
-		const ok = window.confirm("Remove everything from your cart?");
+		const ok = window.confirm(t("cart.clearConfirm", text));
 		if (!ok) return;
 		setPending(true);
 		setError(null);
@@ -202,27 +161,27 @@ export default function CartPageIsland({
 			});
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Clear failed (${res.status})`);
+				setError(extractErrorMessage(body, t("cart.clearFailed", text, { status: res.status })));
 				return;
 			}
 			if (body.cart) setCart(body.cart);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
 	}
 
-	if (!cart && !error) return <p>Loading cart…</p>;
+	if (!cart && !error) return <p>{t("cart.loading", text)}</p>;
 	if (error) {
 		return (
 			<div role="alert" className="dc-cart-error">
 				<p>{error}</p>
 				<button type="button" onClick={reload}>
-					Retry
+					{t("cart.retry", text)}
 				</button>
 			</div>
 		);
@@ -232,9 +191,9 @@ export default function CartPageIsland({
 	if (cart.items.length === 0) {
 		return (
 			<div className="dc-cart-empty">
-				<h2>Your cart is empty</h2>
+				<h2>{t("cart.emptyHeading", text)}</h2>
 				<p>
-					<a href={shopHref}>← Continue shopping</a>
+					<a href={shopHref}>{t("cart.continueShoppingBack", text)}</a>
 				</p>
 			</div>
 		);
@@ -245,10 +204,10 @@ export default function CartPageIsland({
 			<table className="dc-cart-table">
 				<thead>
 					<tr>
-						<th scope="col" className="dc-th-item">Item</th>
-						<th scope="col" className="dc-th-qty">Qty</th>
-						<th scope="col" className="dc-th-total">Line total</th>
-						<th scope="col"><span className="dc-sr-only">Remove</span></th>
+						<th scope="col" className="dc-th-item">{t("cart.item", text)}</th>
+						<th scope="col" className="dc-th-qty">{t("cart.qty", text)}</th>
+						<th scope="col" className="dc-th-total">{t("cart.lineTotal", text)}</th>
+						<th scope="col"><span className="dc-sr-only">{t("cart.remove", text)}</span></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -257,14 +216,14 @@ export default function CartPageIsland({
 							<td>
 								<strong>{it.title}</strong>
 								<div className="dc-line-unit">
-									{formatMoney(it.unitPrice, locale)} each
+									{formatMoney(it.unitPrice, locale)} {t("cart.each", text)}
 								</div>
 							</td>
 							<td>
 								<div className="dc-qty-controls">
 									<button
 										type="button"
-										aria-label={`Decrease quantity of ${it.title}`}
+										aria-label={t("cart.decreaseQty", text, { title: it.title })}
 										disabled={pending || it.quantity <= 1}
 										onClick={() => updateQuantity(it.lineId, it.quantity - 1)}
 									>
@@ -274,7 +233,7 @@ export default function CartPageIsland({
 										type="number"
 										min={1}
 										value={it.quantity}
-										aria-label={`Quantity of ${it.title}`}
+										aria-label={t("cart.qtyOf", text, { title: it.title })}
 										onChange={(e) => {
 											const n = Math.max(1, Number(e.currentTarget.value) || 1);
 											updateQuantity(it.lineId, n);
@@ -283,7 +242,7 @@ export default function CartPageIsland({
 									/>
 									<button
 										type="button"
-										aria-label={`Increase quantity of ${it.title}`}
+										aria-label={t("cart.increaseQty", text, { title: it.title })}
 										disabled={pending}
 										onClick={() => updateQuantity(it.lineId, it.quantity + 1)}
 									>
@@ -298,7 +257,7 @@ export default function CartPageIsland({
 								<button
 									type="button"
 									className="dc-remove"
-									aria-label={`Remove ${it.title}`}
+									aria-label={t("cart.removeItem", text, { title: it.title })}
 									disabled={pending}
 									onClick={() => removeLine(it.lineId)}
 								>
@@ -316,22 +275,65 @@ export default function CartPageIsland({
 				onPendingChange={setPending}
 				disabled={pending}
 				locale={locale}
+				text={text}
 			/>
 
-			<CartTotals cart={cart} locale={locale} />
+			<section className="dc-totals">
+				<div className="dc-total-row">
+					<span>{t("cart.subtotal", text)}</span>
+					<span>{formatMoney(cart.subtotal, locale)}</span>
+				</div>
+				{cart.discountTotal.amount > 0 && (
+					<div className="dc-total-row">
+						<span>{t("cart.discount", text)}</span>
+						<span>−{formatMoney(cart.discountTotal, locale)}</span>
+					</div>
+				)}
+				{(() => {
+					// The store's own shipping; each vendor's fee has its own row below.
+					const own = (cart.vendorShipping ?? []).reduce(
+						(left, fee) => left - fee.amount.amount,
+						cart.shippingTotal.amount,
+					);
+					return own > 0 ? (
+						<div className="dc-total-row">
+							<span>{t("cart.shipping", text)}</span>
+							<span>{formatMoney({ ...cart.shippingTotal, amount: own }, locale)}</span>
+						</div>
+					) : null;
+				})()}
+				{cart.vendorShipping?.map((fee) => (
+					<div className="dc-total-row" key={fee.vendorId}>
+						<span>
+							{t("cart.shipping", text)} · {fee.vendorName}
+						</span>
+						<span>{fee.amount.amount > 0 ? formatMoney(fee.amount, locale) : "Free"}</span>
+					</div>
+				))}
+				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax), text).map((row, i) => (
+					<div className="dc-total-row" key={`${i}-${row.label}`}>
+						<span>{row.label}</span>
+						<span>{formatMoney(row.amount, locale)}</span>
+					</div>
+				))}
+				<div className="dc-total-row dc-total-row-grand">
+					<strong>{t("cart.total", text)}</strong>
+					<strong>{formatMoney(cart.total, locale)}</strong>
+				</div>
+			</section>
 
 			<div className="dc-cart-actions">
-				<a href={shopHref}>← Continue shopping</a>
+				<a href={shopHref}>{t("cart.continueShoppingBack", text)}</a>
 				<button
 					type="button"
 					className="dc-clear-all"
 					onClick={clearCart}
 					disabled={pending}
 				>
-					Clear cart
+					{t("cart.clear", text)}
 				</button>
 				<a href={checkoutHref} className="dc-btn-primary">
-					Checkout →
+					{t("cart.checkoutArrow", text)}
 				</a>
 			</div>
 

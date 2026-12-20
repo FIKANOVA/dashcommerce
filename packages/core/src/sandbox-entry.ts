@@ -26,7 +26,6 @@
  */
 
 import {
-	definePlugin,
 	type FieldWidgetConfig,
 	type PluginAdminConfig,
 	type PluginAdminPage,
@@ -36,6 +35,7 @@ import {
 	type PluginRoute,
 	type PortableTextBlockConfig,
 	type RouteContext,
+	definePlugin,
 } from "emdash";
 
 import { productBeforeSave } from "./hooks/content";
@@ -45,17 +45,22 @@ import { adminApiRoutes } from "./routes/admin-api";
 import { cartRoutes } from "./routes/cart";
 import { checkoutRoutes } from "./routes/checkout";
 import { configCheckRoutes } from "./routes/config-check";
+import { accountRoutes } from "./routes/account";
 import { counterRoutes } from "./routes/counter";
-import { stockAdminRoutes } from "./routes/stock-admin";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
+import { extensionApiRoutes } from "./routes/extension-api";
 import { ordersPublicRoutes } from "./routes/orders-public";
-import { validateEmDashCompatibility } from "./version-check";
+import { productsPublicRoutes } from "./routes/products-public";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
-import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
+import { skinsRoutes } from "./routes/skins";
 import { stockRoutes } from "./routes/stock";
+import { vendorApplyRoutes } from "./routes/vendor-apply";
+import { vendorSettingsRoutes } from "./routes/vendor-settings";
+import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
+import { validateEmDashCompatibility } from "./version-check";
 
 const DEFAULT_CAPABILITIES: PluginCapability[] = [
 	"content:read",
@@ -99,20 +104,28 @@ const HOOKS = {
 	"plugin:activate": { handler: onActivate },
 };
 
+export { withPrecalculatedTax } from "./cart/pricing-policy";
+export type { PrecalculatedTax } from "./cart/pricing-policy";
+
 export const ROUTES = {
 	...cartRoutes,
 	...checkoutRoutes,
 	...configCheckRoutes,
+	...accountRoutes,
 	...customerPortalRoutes,
 	...downloadsRoutes,
+	...extensionApiRoutes,
 	...ordersPublicRoutes,
+	...productsPublicRoutes,
 	...reviewsPublicRoutes,
 	...subscriptionsPublicRoutes,
 	...stockRoutes,
+	...vendorSettingsRoutes,
+	...vendorApplyRoutes,
 	...webhookRoutes,
+	...skinsRoutes,
 	...adminApiRoutes,
 	...counterRoutes,
-	...stockAdminRoutes,
 } as unknown as Record<string, CommerceRouteEntry>;
 
 /**
@@ -175,16 +188,11 @@ export interface CreatePluginOptions {
  * Static admin page list — must match src/index.ts adminPages. Populates
  * `admin.pages`, which the emdash plugin-manager API reads to set
  * `hasAdminPages` and show the Settings gear link on the Plugins page.
- *
- * Counter sale (`/counter`) is always listed. EmDash's sidebar can't hide
- * an entry at runtime, so while counter sales are off the page says so and
- * points to Settings.
  */
 const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/orders", label: "Orders", icon: "shopping-bag" },
 	{ path: "/counter", label: "Counter sale", icon: "credit-card" },
 	{ path: "/customers", label: "Customers", icon: "users" },
-	{ path: "/stock", label: "Stock", icon: "package" },
 	{ path: "/coupons", label: "Coupons", icon: "tag" },
 	{ path: "/shipping", label: "Shipping", icon: "truck" },
 	{ path: "/tax", label: "Tax", icon: "percent" },
@@ -193,6 +201,8 @@ const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/vendors", label: "Vendors", icon: "store" },
 	{ path: "/menus", label: "Menus", icon: "list" },
 	{ path: "/reports", label: "Reports", icon: "bar-chart" },
+	{ path: "/appearance", label: "Appearance", icon: "palette" },
+	{ path: "/storefront-text", label: "Storefront text", icon: "type" },
 	{ path: "/settings", label: "Settings", icon: "settings" },
 ];
 
@@ -251,39 +261,22 @@ export function createPlugin(options: CreatePluginOptions = {}) {
 	// The version is detected at build time in the descriptor and passed here
 	validateEmDashCompatibility(options.emdashVersion);
 
-	const build = (capabilities: PluginCapability[]) =>
-		definePlugin({
-			id: options.id ?? "dashcommerce",
-			version: options.version ?? "0.0.0",
-			capabilities,
-			allowedHosts: options.allowedHosts ?? DEFAULT_ALLOWED_HOSTS,
-			storage: toStorageConfig(DASHCOMMERCE_STORAGE),
-			hooks: HOOKS,
-			routes: toNativeRoutes(ROUTES),
-			admin: {
-				pages: ADMIN_PAGES,
-				widgets: ADMIN_WIDGETS,
-				fieldWidgets: FIELD_WIDGETS,
-				portableTextBlocks: PORTABLE_TEXT_BLOCKS,
-			},
-		});
-
-	const capabilities = options.capabilities ?? DEFAULT_CAPABILITIES;
-	try {
-		return build(capabilities);
-	} catch (err) {
-		// An EmDash older than the version the descriptor claimed doesn't know
-		// `content:revisions:read`. Run without it: only the stock-only drafts
-		// check needs it, and that check then lists drafts unchecked.
-		if (!capabilities.includes(REVISIONS_READ)) throw err;
-		console.warn(
-			`[DashCommerce] This EmDash doesn't offer "${REVISIONS_READ}"; the stock-only drafts check will list drafts without comparing them.`,
-		);
-		return build(capabilities.filter((c) => c !== REVISIONS_READ));
-	}
+	return definePlugin({
+		id: options.id ?? "dashcommerce",
+		version: options.version ?? "0.0.0",
+		capabilities: options.capabilities ?? DEFAULT_CAPABILITIES,
+		allowedHosts: options.allowedHosts ?? DEFAULT_ALLOWED_HOSTS,
+		storage: toStorageConfig(DASHCOMMERCE_STORAGE),
+		hooks: HOOKS,
+		routes: toNativeRoutes(ROUTES),
+		admin: {
+			pages: ADMIN_PAGES,
+			widgets: ADMIN_WIDGETS,
+			fieldWidgets: FIELD_WIDGETS,
+			portableTextBlocks: PORTABLE_TEXT_BLOCKS,
+		},
+	});
 }
-
-const REVISIONS_READ = "content:revisions:read" as PluginCapability;
 
 /**
  * Default export kept for direct-import consumers + tests that read the raw

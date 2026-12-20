@@ -1,10 +1,9 @@
 /**
  * Subscription lifecycle — merchant + customer self-service actions.
  *
- * Stripe subscriptions call Stripe first (with Idempotency-Key). Pause,
- * resume and keep then mirror Stripe's reply onto the local row so the admin
- * sees the change at once; the `customer.subscription.updated` webhook
- * remains the source of truth. Provider-managed subscriptions (Flutterwave Payment Plans) call the
+ * Stripe subscriptions call Stripe first (with Idempotency-Key) and wait for
+ * the resulting `customer.subscription.updated` webhook to refresh the local
+ * row. Provider-managed subscriptions (Flutterwave Payment Plans) call the
  * provider and update the local row immediately, because their cancellation
  * is not delivered as a subscription webhook.
  */
@@ -14,6 +13,7 @@ import {
 	type ProviderSubscriptionActionInput,
 	type ProviderSubscriptionInfo,
 	SubscriptionActionRefusedError,
+	getPaymentProvider,
 	loadPaymentProviderCredentials,
 	requirePaymentProvider,
 } from "../payment-provider";
@@ -24,8 +24,8 @@ import {
 	type StripeSubscription,
 } from "../stripe/subscriptions";
 import type { Subscription } from "../types";
-import { findSubscription, upsertFromStripe } from "./create";
-import { updateProviderSubscription } from "./provider";
+import { findSubscription } from "./create";
+import { inTrial, updateProviderSubscription } from "./provider";
 
 export type CancelMode = "immediate" | "at_period_end";
 
@@ -52,7 +52,13 @@ export async function cancel(
 	}
 
 	const client = requireStripeClient(input.client);
-	const idemKey = `sub-cancel:${local.stripeSubscriptionId}:${input.mode}`;
+	// A cancel at period end is keyed on the row's last change as well: a
+	// merchant may cancel, keep and cancel again, and Stripe replays a reused
+	// key's first reply.
+	const idemKey =
+		input.mode === "immediate"
+			? `sub-cancel:${local.stripeSubscriptionId}:immediate`
+			: `sub-cancel:${local.stripeSubscriptionId}:at_period_end:${local.updatedAt}`;
 	if (input.mode === "immediate") {
 		return stripeCancel(ctx, local.stripeSubscriptionId, client, idemKey);
 	}
@@ -81,7 +87,7 @@ export async function pause(ctx: PluginContext, input: PauseInput): Promise<Stri
 	}
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-pause:${local.stripeSubscriptionId}:${input.resumesAt ?? "open"}`;
-	const updated = await stripeUpdate(
+	return stripeUpdate(
 		ctx,
 		local.stripeSubscriptionId,
 		{
@@ -93,8 +99,6 @@ export async function pause(ctx: PluginContext, input: PauseInput): Promise<Stri
 		client,
 		idemKey,
 	);
-	await mirrorStripe(ctx, updated);
-	return updated;
 }
 
 export interface ResumeInput {
@@ -115,28 +119,31 @@ export async function resume(
 
 	const client = requireStripeClient(input.client);
 	const idemKey = `sub-resume:${local.stripeSubscriptionId}`;
-	const updated = await stripeUpdate(
-		ctx,
-		local.stripeSubscriptionId,
-		{ pauseCollection: null },
-		client,
-		idemKey,
-	);
-	await mirrorStripe(ctx, updated);
-	return updated;
+	return stripeUpdate(ctx, local.stripeSubscriptionId, { pauseCollection: null }, client, idemKey);
 }
+
+const ENDED: Subscription["status"][] = ["canceled", "incomplete_expired"];
 
 export interface KeepInput {
 	subscriptionId: string;
 	client?: StripeClientOptions;
 }
 
-/** Undo a cancel-at-period-end before the period ends. */
+/**
+ * Undo a cancel at period end before the period ends. Stripe updates the
+ * local row through its `customer.subscription.updated` webhook, as cancel
+ * does; another provider's reply is saved at once.
+ */
 export async function keep(
 	ctx: PluginContext,
 	input: KeepInput,
 ): Promise<StripeSubscription | ProviderSubscriptionInfo> {
 	const local = await loadLocal(ctx, input.subscriptionId);
+	if (!local.cancelAtPeriodEnd || ENDED.includes(local.status)) {
+		throw new SubscriptionActionRefusedError(
+			"This subscription isn't set to cancel at the end of its period.",
+		);
+	}
 	if (isProviderManaged(local)) {
 		const info = await providerKeep(ctx, local);
 		await saveProviderState(ctx, local, info, { cancelAtPeriodEnd: false });
@@ -144,18 +151,14 @@ export async function keep(
 	}
 
 	const client = requireStripeClient(input.client);
-	// Keyed on the row's last change: a merchant may cancel and keep more
-	// than once, and a reused key would replay Stripe's first reply.
 	const idemKey = `sub-keep:${local.stripeSubscriptionId}:${local.updatedAt}`;
-	const updated = await stripeUpdate(
+	return stripeUpdate(
 		ctx,
 		local.stripeSubscriptionId,
 		{ cancelAtPeriodEnd: false },
 		client,
 		idemKey,
 	);
-	await mirrorStripe(ctx, updated);
-	return updated;
 }
 
 export interface ChangePlanInput {
@@ -202,21 +205,6 @@ function isProviderManaged(sub: Subscription): boolean {
 	return Boolean(sub.providerId && sub.providerId !== "stripe");
 }
 
-/**
- * Store Stripe's reply on the local row. Stripe has already made the change,
- * so a failure here is logged, not thrown: the webhook will catch the row up.
- */
-async function mirrorStripe(ctx: PluginContext, sub: StripeSubscription): Promise<void> {
-	try {
-		await upsertFromStripe(ctx, sub);
-	} catch (err) {
-		ctx.log.warn("Could not mirror Stripe subscription after admin action", {
-			stripeSubscriptionId: sub.id,
-			error: err instanceof Error ? err.message : String(err),
-		});
-	}
-}
-
 function requireStripeClient(client: StripeClientOptions | undefined): StripeClientOptions {
 	if (!client) throw new Error("Stripe not configured");
 	return client;
@@ -242,6 +230,41 @@ async function providerCancel(
 	);
 }
 
+/**
+ * Whether a cancelled or paused subscription can be resumed: Stripe can, and
+ * another provider only if it implements `resumeSubscription`. The admin and
+ * the customer's subscription page offer Resume only when this is true.
+ */
+export function providerCanResume(sub: Subscription): boolean {
+	const providerId = sub.providerId ?? "stripe";
+	if (providerId === "stripe") return true;
+	return typeof getPaymentProvider(providerId)?.resumeSubscription === "function";
+}
+
+/**
+ * Whether a cancel at period end can be undone: Stripe can, and another
+ * provider only if it implements `keepSubscription`. The admin offers
+ * "Keep subscription" only when this is true.
+ */
+export function providerCanKeep(sub: Subscription): boolean {
+	const providerId = sub.providerId ?? "stripe";
+	if (providerId === "stripe") return true;
+	return typeof getPaymentProvider(providerId)?.keepSubscription === "function";
+}
+
+async function providerKeep(
+	ctx: PluginContext,
+	local: Subscription,
+): Promise<ProviderSubscriptionInfo> {
+	const provider = requirePaymentProvider(local.providerId ?? "");
+	if (!provider.keepSubscription) {
+		throw new SubscriptionActionRefusedError(`${provider.label} can't undo a cancellation.`);
+	}
+	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
+	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
+	return provider.keepSubscription(ctx, providerActionInput(local), creds);
+}
+
 async function providerResume(
 	ctx: PluginContext,
 	local: Subscription,
@@ -255,21 +278,6 @@ async function providerResume(
 	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
 	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
 	return provider.resumeSubscription(ctx, providerActionInput(local), creds);
-}
-
-async function providerKeep(
-	ctx: PluginContext,
-	local: Subscription,
-): Promise<ProviderSubscriptionInfo> {
-	const provider = requirePaymentProvider(local.providerId ?? "");
-	if (!provider.keepSubscription) {
-		throw new SubscriptionActionRefusedError(
-			`${provider.label} cannot undo a scheduled cancellation`,
-		);
-	}
-	const creds = await loadPaymentProviderCredentials(ctx.kv, provider.id);
-	if (!creds) throw new Error(`Payment provider "${provider.id}" is not configured`);
-	return provider.keepSubscription(ctx, providerActionInput(local), creds);
 }
 
 /** The provider's ids for a local subscription, with the ref and token core has stored. */
@@ -296,7 +304,7 @@ async function saveProviderState(
 		if (!resume && current.status === "canceled") return;
 		const updated: Subscription = {
 			...current,
-			status: info.status,
+			status: inTrial(current) && info.status === "active" ? "trialing" : info.status,
 			...(info.currentPeriodStart ? { currentPeriodStart: info.currentPeriodStart } : {}),
 			...(info.currentPeriodEnd ? { currentPeriodEnd: info.currentPeriodEnd } : {}),
 			cancelAtPeriodEnd: extra.cancelAtPeriodEnd ?? current.cancelAtPeriodEnd,

@@ -9,6 +9,9 @@
  */
 
 import { type FormEvent, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
+import { minorUnitsFactor } from "../minor-units";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 interface Money {
 	currency: string;
@@ -28,9 +31,9 @@ function formatMoney(m: Money, locale: string) {
 		return new Intl.NumberFormat(locale, {
 			style: "currency",
 			currency: m.currency,
-		}).format(m.amount / 100);
+		}).format(m.amount / minorUnitsFactor(m.currency));
 	} catch {
-		return `${m.currency} ${m.amount / 100}`;
+		return `${m.currency} ${m.amount / minorUnitsFactor(m.currency)}`;
 	}
 }
 
@@ -45,6 +48,7 @@ export interface CouponBoxProps<C> {
 	/** Heading level, to fit the surrounding page outline. */
 	headingLevel?: 3 | 4;
 	locale?: string;
+	text?: StorefrontTextMap;
 }
 
 export default function CouponBox<C>({
@@ -54,6 +58,7 @@ export default function CouponBox<C>({
 	disabled = false,
 	headingLevel = 3,
 	locale = "en-US",
+	text,
 }: CouponBoxProps<C>) {
 	const [draft, setDraft] = useState("");
 	const [error, setError] = useState<string | null>(null);
@@ -73,9 +78,7 @@ export default function CouponBox<C>({
 			const res = await request;
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-				setError(
-					typeof body.error === "string" && body.error ? body.error : `${fallback} (${res.status})`,
-				);
+				setError(extractErrorMessage(body, `${fallback} (${res.status})`));
 				return false;
 			}
 			const body = (await res.json()) as { cart: C };
@@ -85,7 +88,7 @@ export default function CouponBox<C>({
 			);
 			return true;
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 			return false;
 		} finally {
 			setBusy(false);
@@ -103,7 +106,7 @@ export default function CouponBox<C>({
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ code }),
 			}),
-			"Coupon rejected",
+			t("coupon.rejected", text),
 		);
 		if (ok) setDraft("");
 	}
@@ -114,26 +117,26 @@ export default function CouponBox<C>({
 				method: "DELETE",
 				credentials: "include",
 			}),
-			"Remove failed",
+			t("coupon.removeFailed", text),
 		);
 	}
 
 	return (
 		<section className="dc-coupon">
-			<Heading>Coupon</Heading>
+			<Heading>{t("coupon.heading", text)}</Heading>
 			{coupons.length > 0 && (
 				<ul className="dc-applied-coupons">
 					{coupons.map((c) => (
 						<li key={c.code}>
 							<code>{c.code}</code>{" "}
-							{c.freeShipping ? "(free shipping)" : `−${formatMoney(c.discountAmount, locale)}`}
+							{c.freeShipping ? t("coupon.freeShipping", text) : `−${formatMoney(c.discountAmount, locale)}`}
 							<button
 								type="button"
 								onClick={() => remove(c.code)}
 								disabled={locked}
-								aria-label={`Remove coupon ${c.code}`}
+								aria-label={t("coupon.removeAria", text, { code: c.code })}
 							>
-								Remove
+								{t("coupon.remove", text)}
 							</button>
 						</li>
 					))}
@@ -141,17 +144,17 @@ export default function CouponBox<C>({
 			)}
 			<form onSubmit={apply} className="dc-coupon-form">
 				<label>
-					Have a code?{" "}
+					{t("coupon.haveCode", text)}{" "}
 					<input
 						type="text"
 						value={draft}
 						onChange={(e) => setDraft(e.currentTarget.value)}
-						placeholder="SAVE10"
+						placeholder={t("coupon.placeholder", text)}
 						disabled={locked}
 					/>
 				</label>
 				<button type="submit" disabled={locked || !draft.trim()}>
-					Apply
+					{t("coupon.apply", text)}
 				</button>
 			</form>
 			{error && (

@@ -1,13 +1,22 @@
 /**
- * Country, region and area pickers for a checkout form, fed by
- * `cart/shipping-regions`: the countries the shop ships to, named in the
- * shopper's language; the regions a shipping zone names in the chosen
+ * Region and area pickers for a checkout form, fed by
+ * `cart/shipping-regions`: the regions a shipping zone names in the chosen
  * country (Nairobi City in Kenya, say), with "Elsewhere" for the rest; and
- * the areas zones list there (Westlands), with "Somewhere else".
+ * the areas zones list there (Westlands), with "Somewhere else". The same
+ * choices hosted checkout offers, for forms that collect the address
+ * themselves, such as the embedded Stripe Elements checkout.
  *
  * Runs in the browser. Names come from the merchant and go in as option
  * text, never as markup.
  */
+
+/**
+ * An area as zones compare it (as `areaKey` in `shipping/areas`, which isn't
+ * published with the storefront files): no accents, any case or spacing.
+ */
+function areaKey(value: string): string {
+	return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
 
 type RegionChoices = Record<
 	string,
@@ -20,21 +29,34 @@ const ELSEWHERE = "elsewhere";
 export interface LocationPickerElements {
 	/** Holds the ISO-2 code. */
 	country: HTMLSelectElement;
-	/** Shown when the country has regions; hidden otherwise. */
+	/** Shown when the country has named regions; hidden otherwise. */
 	regionField: HTMLElement;
 	regionLabel?: HTMLElement | null;
 	region: HTMLSelectElement;
-	/**
-	 * Free-text region for a country without named regions (shown when the
-	 * region picker isn't). Optional.
-	 */
+	/** Free-text region, shown when the region list isn't. */
 	regionTextField?: HTMLElement | null;
 	regionText?: HTMLInputElement | null;
 	areaField: HTMLElement;
 	area: HTMLSelectElement;
-	/** Pre-filled from the chosen area unless the shopper typed a town. */
+	/** The town field: shows the chosen area, read-only, while one is chosen. */
 	city?: HTMLInputElement | null;
 }
+
+/** The page's text for the lists (storefront text keys `checkout.region*`, `checkout.area*`). */
+export interface LocationPickerLabels {
+	/** First choice in the region list; `{label}` is the country's word, such as county. */
+	regionChoose: string;
+	regionElsewhere: string;
+	areaChoose: string;
+	areaElsewhere: string;
+}
+
+const DEFAULT_LABELS: LocationPickerLabels = {
+	regionChoose: "Choose your {label}",
+	regionElsewhere: "Elsewhere",
+	areaChoose: "Choose your area",
+	areaElsewhere: "Somewhere else",
+};
 
 export interface LocationPicker {
 	/** ISO-2 code, or "" before a country is chosen. */
@@ -43,57 +65,46 @@ export interface LocationPicker {
 	region(): string;
 	/** The chosen area, or "" for somewhere else or none. */
 	area(): string;
-	/** Every visible picker has a choice. */
+	/** Every visible list has a choice. */
 	complete(): boolean;
+	/**
+	 * A saved region and area (a returning shopper's), selected once their
+	 * lists exist unless the shopper has chosen already. In a country with no
+	 * named regions the saved region goes in the free-text box.
+	 */
+	prefill(region?: string, area?: string): void;
 }
 
-/** Fill the pickers, keep them in step, and call `onChange` after each choice. */
+/** Fill the lists, keep them in step with the country, and call `onChange` after each choice. */
 export function mountLocationPicker(
 	api: string,
 	el: LocationPickerElements,
 	options: {
-		initialCountry?: string;
-		/** A saved region code to select once the regions load. */
-		initialRegion?: string;
-		/** A saved area to select once the areas load. */
-		initialArea?: string;
+		labels?: Partial<LocationPickerLabels>;
 		onChange?: () => void;
 	} = {},
 ): LocationPicker {
+	const labels = { ...DEFAULT_LABELS };
+	for (const [key, value] of Object.entries(options.labels ?? {})) {
+		if (value) labels[key as keyof LocationPickerLabels] = value;
+	}
 	let regionChoices: RegionChoices = {};
 	let areaChoices: AreaChoices = {};
+	let loaded = false;
 	/** A returning shopper's saved choices, applied once their options exist. */
-	let pendingRegion = options.initialRegion ?? "";
-	let pendingArea = options.initialArea ?? "";
+	let pendingRegion = "";
+	let pendingArea = "";
+	/** The free-text box is required only while it is shown. */
+	const textRequired = el.regionText?.required ?? false;
 
 	const country = () => el.country.value.trim().toUpperCase();
 	const regionAsked = () => !el.regionField.hidden;
+	/** No region list, or one with a choice in it. */
+	const regionDone = () => !regionAsked() || el.region.value !== "";
 	const chosenRegion = () => {
 		if (regionAsked()) return el.region.value === ELSEWHERE ? "" : el.region.value;
 		return el.regionText?.value.trim() ?? "";
 	};
-
-	function showCountries(codes: string[]) {
-		if (codes.length === 0) return;
-		let names: Intl.DisplayNames | null = null;
-		try {
-			names = new Intl.DisplayNames([...navigator.languages, "en"], { type: "region" });
-		} catch {
-			/* no DisplayNames: show the codes */
-		}
-		const named = codes
-			.map((code) => ({ code, name: names?.of(code) ?? code }))
-			.sort((a, b) => a.name.localeCompare(b.name));
-		// A returning shopper's last country, else the one the page started on.
-		const current = (options.initialCountry ?? "").toUpperCase() || country();
-		el.country.replaceChildren();
-		if (!codes.includes(current)) {
-			const prompt = new Option("Choose your country", "", true, true);
-			prompt.disabled = true;
-			el.country.add(prompt);
-		}
-		for (const c of named) el.country.add(new Option(c.name, c.code, false, c.code === current));
-	}
 
 	function areasHere(): string[] {
 		const choice = areaChoices[country()];
@@ -102,12 +113,7 @@ export function mountLocationPicker(
 		const list = [...(region ? (choice.regions[region] ?? []) : []), ...choice.country];
 		const seen = new Set<string>();
 		return list.filter((a) => {
-			const key = a
-				.normalize("NFD")
-				.replace(/\p{M}/gu, "")
-				.toLowerCase()
-				.replace(/\s+/g, " ")
-				.trim();
+			const key = areaKey(a);
 			if (seen.has(key)) return false;
 			seen.add(key);
 			return true;
@@ -119,18 +125,28 @@ export function mountLocationPicker(
 		const key = `${country()}|${chosenRegion()}`;
 		el.areaField.hidden = areas.length === 0;
 		el.area.required = areas.length > 0;
-		if (el.area.dataset.key === key) return;
+		if (el.area.dataset.key === key) {
+			syncCity();
+			return;
+		}
 		const previous = el.area.value;
 		el.area.dataset.key = key;
 		el.area.replaceChildren();
-		if (areas.length === 0) return;
-		const prompt = new Option("Choose your area", "", true, true);
+		if (areas.length === 0) {
+			syncCity();
+			return;
+		}
+		const prompt = new Option(labels.areaChoose, "", true, true);
 		prompt.disabled = true;
 		el.area.add(prompt);
 		const wanted = previous || pendingArea;
 		for (const a of areas) el.area.add(new Option(a, a, false, a === wanted));
-		el.area.add(new Option("Somewhere else", ELSEWHERE));
-		if (areas.includes(pendingArea)) pendingArea = "";
+		// A saved town that isn't listed here was typed after "Somewhere else".
+		const elsewhere =
+			!previous && pendingArea !== "" && regionDone() && !areas.includes(pendingArea);
+		el.area.add(new Option(labels.areaElsewhere, ELSEWHERE, false, elsewhere));
+		pendingArea = "";
+		syncCity();
 	}
 
 	function showRegions() {
@@ -138,6 +154,7 @@ export function mountLocationPicker(
 		el.regionField.hidden = !choice;
 		el.region.required = Boolean(choice);
 		if (el.regionTextField) el.regionTextField.hidden = Boolean(choice);
+		if (el.regionText) el.regionText.required = textRequired && !choice;
 		if (choice && el.region.dataset.country === country()) {
 			showAreas();
 			return;
@@ -149,29 +166,50 @@ export function mountLocationPicker(
 			if (pendingRegion && el.regionText && !el.regionText.value) {
 				el.regionText.value = pendingRegion;
 			}
+			pendingRegion = "";
 			showAreas();
 			return;
 		}
 		el.region.dataset.country = country();
 		if (el.regionLabel) el.regionLabel.textContent = choice.label;
-		const prompt = new Option(`Choose your ${choice.label.toLowerCase()}`, "", true, true);
+		const prompt = new Option(
+			labels.regionChoose.replace("{label}", choice.label.toLowerCase()),
+			"",
+			true,
+			true,
+		);
 		prompt.disabled = true;
 		el.region.add(prompt);
 		for (const r of choice.regions) {
 			el.region.add(new Option(r.name, r.code, false, r.code === pendingRegion));
 		}
-		el.region.add(new Option("Elsewhere", ELSEWHERE));
-		if (choice.regions.some((r) => r.code === pendingRegion)) pendingRegion = "";
+		el.region.add(new Option(labels.regionElsewhere, ELSEWHERE));
+		// A saved region the list doesn't name is dropped: the shopper chooses.
+		pendingRegion = "";
 		showAreas();
 	}
 
-	function prefillCity() {
+	const chosenArea = () =>
+		el.areaField.hidden || el.area.value === ELSEWHERE ? "" : el.area.value;
+
+	/**
+	 * The chosen area is the town: rates are quoted for it, and the server
+	 * stores it as the city. So the town field shows it and can't be changed;
+	 * "Somewhere else" (or no area list) frees the field, cleared if it held
+	 * an area. As on hosted checkout.
+	 */
+	function syncCity() {
 		const city = el.city;
 		if (!city) return;
-		const area = el.area.value === ELSEWHERE ? "" : el.area.value;
-		if (city.value.trim() === "" || city.dataset.fromArea === "1") {
+		const area = chosenArea();
+		if (area) {
 			city.value = area;
-			city.dataset.fromArea = area ? "1" : "";
+			city.readOnly = true;
+			city.dataset.fromArea = "1";
+		} else if (city.dataset.fromArea === "1") {
+			city.value = "";
+			city.readOnly = false;
+			city.dataset.fromArea = "";
 		}
 	}
 
@@ -186,38 +224,50 @@ export function mountLocationPicker(
 	});
 	el.regionText?.addEventListener("change", changed);
 	el.area.addEventListener("change", () => {
-		prefillCity();
+		syncCity();
 		changed();
 	});
 
 	el.regionField.hidden = true;
 	el.areaField.hidden = true;
-	(async () => {
+	void (async () => {
 		try {
 			const res = await fetch(`${api}/cart/shipping-regions`, { credentials: "include" });
 			if (!res.ok) return;
-			const body = (await res.json()) as {
-				countries?: RegionChoices;
-				shipsTo?: string[];
-				areas?: AreaChoices;
-			};
+			const body = (await res.json()) as { countries?: RegionChoices; areas?: AreaChoices };
 			regionChoices = body.countries ?? {};
 			areaChoices = body.areas ?? {};
-			showCountries(body.shipsTo ?? []);
+			loaded = true;
 			showRegions();
-			if (country()) changed();
+			// Re-quote only where the lists apply: elsewhere the cart keeps
+			// its location, and its chosen shipping option, as before.
+			if (country() && (regionAsked() || !el.areaField.hidden)) changed();
 		} catch {
-			/* network error: the country list stays as rendered */
+			/* offline: the free-text region box stays, as before */
 		}
 	})();
 
 	return {
 		country,
 		region: chosenRegion,
-		area: () => (el.areaField.hidden || el.area.value === ELSEWHERE ? "" : el.area.value),
+		area: chosenArea,
 		complete: () =>
-			Boolean(country()) &&
-			(!regionAsked() || el.region.value !== "") &&
-			(el.areaField.hidden || el.area.value !== ""),
+			Boolean(country()) && regionDone() && (el.areaField.hidden || el.area.value !== ""),
+		prefill(region, area) {
+			let applied = false;
+			if (region && !el.region.value) {
+				pendingRegion = region;
+				delete el.region.dataset.country;
+				applied = true;
+			}
+			if (area && !el.area.value) {
+				pendingArea = area;
+				delete el.area.dataset.key;
+				applied = true;
+			}
+			if (!loaded || !applied) return;
+			showRegions();
+			if (regionAsked() || !el.areaField.hidden) changed();
+		},
 	};
 }

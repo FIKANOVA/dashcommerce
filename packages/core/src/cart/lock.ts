@@ -57,7 +57,7 @@ export async function deleteLock(ctx: PluginContext, orderDraftId: string): Prom
 	if (lock) await clearHoldPointer(ctx, lock);
 }
 
-/** The shopper's current hold, so a new attempt can replace it. */
+/** The key naming a shopper's current hold, so a new attempt can replace it. */
 function holdKey(sessionId: string): string {
 	return `hold:${sessionId}`;
 }
@@ -110,22 +110,16 @@ export async function sumActiveLocksForProduct(
 }
 
 /**
- * Hold stock for a new checkout attempt. A shopper has one hold at a
- * time: their previous attempt's hold is released, so pressing Pay again
- * (after closing a payment popup, a decline, or a cart change) doesn't
- * reserve the same units twice. The earlier attempt's order draft is kept,
- * so a payment that still completes on it creates its order as before.
- *
- * A hold is kept even when no line manages stock: it is also the record
- * of the shopper's current attempt (and its PaymentIntent), which the next
- * attempt needs to find. Attempts that replace each other are linked, so
- * order creation can tell when two of them were paid (see
- * `earlierPaidAttempt`).
+ * Hold stock for a new checkout attempt. A shopper has one hold at a time:
+ * their previous attempt's hold is released, so pressing Pay again (after a
+ * decline, a closed payment page or a cart change) doesn't reserve the same
+ * units twice. The earlier attempt's order draft is kept, so a payment that
+ * still completes on it creates its order as before.
  *
  * Two attempts racing for one shopper (two tabs) can each read the old
  * pointer before either writes; the loser's hold then lasts until its TTL.
- * That only over-reserves briefly; stock is still decremented once, at
- * order creation.
+ * That only over-reserves briefly: stock is still taken once, when the
+ * order is created.
  */
 export async function holdStock(
 	ctx: PluginContext,
@@ -135,158 +129,13 @@ export async function holdStock(
 	opts: { ttlMs?: number } = {},
 ): Promise<void> {
 	const previous = await ctx.kv.get<string>(holdKey(sessionId));
-	if (previous && previous !== orderDraftId) {
-		await linkAttempts(ctx, previous, orderDraftId);
-		await deleteLock(ctx, previous);
+	if (previous && previous !== orderDraftId) await deleteLock(ctx, previous);
+	if (entries.length > 0) {
+		await createLock(ctx, newLock(orderDraftId, sessionId, entries, opts));
+		await ctx.kv.set(holdKey(sessionId), orderDraftId);
+	} else if (previous) {
+		await ctx.kv.delete(holdKey(sessionId));
 	}
-	await createLock(ctx, newLock(orderDraftId, sessionId, entries, opts));
-	await ctx.kv.set(holdKey(sessionId), orderDraftId);
-}
-
-/** The shopper's current hold, if it is still active. */
-export async function currentHold(
-	ctx: PluginContext,
-	sessionId: string,
-): Promise<StockLock | null> {
-	const orderDraftId = await ctx.kv.get<string>(holdKey(sessionId));
-	if (!orderDraftId) return null;
-	const lock = await getLock(ctx, orderDraftId);
-	if (!lock || Date.parse(lock.expiresAt) <= Date.now()) return null;
-	return lock;
-}
-
-/** Record the PaymentIntent created for a held attempt. */
-export async function recordHoldPaymentIntent(
-	ctx: PluginContext,
-	orderDraftId: string,
-	paymentIntentId: string,
-): Promise<void> {
-	const lock = await getLock(ctx, orderDraftId);
-	if (lock) await createLock(ctx, { ...lock, stripePaymentIntentId: paymentIntentId });
-}
-
-/** Record the hosted Stripe Checkout Session created for a held attempt. */
-export async function recordHoldCheckoutSession(
-	ctx: PluginContext,
-	orderDraftId: string,
-	checkoutSessionId: string,
-): Promise<void> {
-	const lock = await getLock(ctx, orderDraftId);
-	if (lock) await createLock(ctx, { ...lock, stripeCheckoutSessionId: checkoutSessionId });
-}
-
-/**
- * The shopper's last hosted Stripe Checkout Session, kept apart from the
- * stock hold. A session can be paid for 24 hours (Stripe's default) while
- * the hold lasts 15 minutes and is swept after that, so a later attempt
- * reads this pointer to find the earlier session and expire it.
- */
-interface HostedSessionPointer {
-	checkoutSessionId: string;
-	orderDraftId: string;
-	expiresAt: string;
-}
-
-const HOSTED_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-
-function hostedSessionKey(sessionId: string): string {
-	return `stripe-checkout:${sessionId}`;
-}
-
-/** The shopper's last hosted Checkout Session id, while it could still be paid. */
-export async function lastHostedSession(
-	ctx: PluginContext,
-	sessionId: string,
-): Promise<string | null> {
-	const pointer = await ctx.kv.get<HostedSessionPointer>(hostedSessionKey(sessionId));
-	if (!pointer) return null;
-	if (Date.parse(pointer.expiresAt) <= Date.now()) {
-		await ctx.kv.delete(hostedSessionKey(sessionId));
-		return null;
-	}
-	return pointer.checkoutSessionId;
-}
-
-/** Remember the hosted Checkout Session a shopper's attempt was sent to. */
-export async function rememberHostedSession(
-	ctx: PluginContext,
-	sessionId: string,
-	orderDraftId: string,
-	checkoutSessionId: string,
-): Promise<void> {
-	const pointer: HostedSessionPointer = {
-		checkoutSessionId,
-		orderDraftId,
-		expiresAt: new Date(Date.now() + HOSTED_SESSION_TTL_MS).toISOString(),
-	};
-	await ctx.kv.set(hostedSessionKey(sessionId), pointer);
-}
-
-/**
- * Forget the pointer once that attempt's order exists: the checkout is
- * done, so the shopper's next purchase is not a retry of it.
- */
-export async function forgetHostedSession(
-	ctx: PluginContext,
-	sessionId: string,
-	orderDraftId: string,
-): Promise<void> {
-	const pointer = await ctx.kv.get<HostedSessionPointer>(hostedSessionKey(sessionId));
-	if (pointer?.orderDraftId === orderDraftId) await ctx.kv.delete(hostedSessionKey(sessionId));
-}
-
-/** Attempts that replaced one another share a group, named by the first. */
-function attemptKey(orderDraftId: string): string {
-	return `attempt:${orderDraftId}`;
-}
-
-function paidAttemptKey(group: string): string {
-	return `attempt-paid:${group}`;
-}
-
-export async function linkAttempts(
-	ctx: PluginContext,
-	previousDraftId: string,
-	orderDraftId: string,
-): Promise<void> {
-	let group = await ctx.kv.get<string>(attemptKey(previousDraftId));
-	if (!group) {
-		group = previousDraftId;
-		await ctx.kv.set(attemptKey(previousDraftId), group);
-	}
-	await ctx.kv.set(attemptKey(orderDraftId), group);
-}
-
-/**
- * The order already created for another attempt in this attempt's group,
- * if any. A second paid attempt means the shopper was charged twice for
- * one checkout.
- */
-export async function earlierPaidAttempt(
-	ctx: PluginContext,
-	orderDraftId: string,
-): Promise<string | null> {
-	const group = await ctx.kv.get<string>(attemptKey(orderDraftId));
-	if (!group) return null;
-	return (await ctx.kv.get<string>(paidAttemptKey(group))) ?? null;
-}
-
-/**
- * Remember which order paid for an attempt group, once the order is
- * stored. Attempts that were never replaced have no group and write
- * nothing. Two payments confirmed at the same moment can both miss each
- * other; that window is a webhook round trip, not the minutes a pending
- * payment takes.
- */
-export async function recordPaidAttempt(
-	ctx: PluginContext,
-	orderDraftId: string,
-	orderId: string,
-): Promise<void> {
-	const group = await ctx.kv.get<string>(attemptKey(orderDraftId));
-	if (!group) return;
-	if (await ctx.kv.get<string>(paidAttemptKey(group))) return;
-	await ctx.kv.set(paidAttemptKey(group), orderId);
 }
 
 /**

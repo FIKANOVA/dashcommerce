@@ -1,13 +1,15 @@
 ---
 import { getEntriesByTerm, getTaxonomyTerms, getTerm } from "emdash";
 import Shop from "../../layouts/Shop.astro";
+import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
-import { shopperCurrency } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
 const { slug } = Astro.params;
-if (!slug) return new Response("Category not found", { status: 404 });
+const text = await loadStorefrontTextOverrides();
+if (!slug) return new Response(t("category.notFound", text), { status: 404 });
 
 // Per-category hero background tint. Everything else — label, description,
 // which products belong — lives in the `product_category` taxonomy and can
@@ -29,7 +31,7 @@ const bg =
 
 const products = await getEntriesByTerm("products", "product_category", slug);
 
-const currency = await shopperCurrency(Astro.cookies);
+const currency = await shopperCurrency(Astro.cookies, Astro.request);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 
@@ -52,23 +54,29 @@ const otherCategories = allTerms
 
 <Shop
   title={term.label}
-  description={term.description ?? `Shop our ${term.label} collection.`}
+  description={term.description ?? t("shop.collectionMeta", text, { label: term.label })}
 >
   <!-- Category hero -->
   <div class="cat-hero" style={`background: ${bg};`}>
     <div class="container cat-hero-inner">
       <nav class="cat-breadcrumb" aria-label="Breadcrumb">
-        <a href="/">Home</a>
+        <a href="/">{t("cart.breadcrumbHome", text)}</a>
         <span>›</span>
-        <a href="/shop">Shop</a>
+        <a href="/shop">{t("footer.colShop", text)}</a>
         <span>›</span>
         <span aria-current="page">{term.label}</span>
       </nav>
       <h1 class="cat-title">{term.label}</h1>
-      {term.description && <p class="cat-desc">{term.description}</p>}
+      {term.description && (
+        <div class="cat-desc">
+          {term.description.split(/\n\s*\n/).map((para) => (
+            <p>{para}</p>
+          ))}
+        </div>
+      )}
       <div class="cat-meta">
         <span class="cat-count">
-          {products.length} {products.length === 1 ? "product" : "products"}
+          {products.length} {products.length === 1 ? t("shop.productOne", text) : t("shop.productMany", text)}
         </span>
       </div>
     </div>
@@ -77,11 +85,11 @@ const otherCategories = allTerms
   <!-- Other categories nav -->
   <div class="cat-nav-strip">
     <div class="container cat-nav-inner">
-      <span class="cat-nav-label">Browse</span>
+      <span class="cat-nav-label">{t("category.browse", text)}</span>
       {otherCategories.map((c) => (
         <a href={`/category/${c.slug}`} class="cat-nav-link">{c.label}</a>
       ))}
-      <a href="/shop" class="cat-nav-link cat-nav-all">All products</a>
+      <a href="/shop" class="cat-nav-link cat-nav-all">{t("shop.allProducts", text)}</a>
     </div>
   </div>
 
@@ -90,10 +98,10 @@ const otherCategories = allTerms
     {products.length === 0 ? (
       <div class="cat-empty">
         <div class="cat-empty-icon" aria-hidden="true">◈</div>
-        <h2>No products yet</h2>
+        <h2>{t("category.empty", text)}</h2>
         <p>
-          This category is empty for now.
-          <a href="/shop">Browse all products →</a>
+          {t("shop.categoryEmptyBody", text)}
+          <a href="/shop">{t("shop.browseAll", text)}</a>
         </p>
       </div>
     ) : (
@@ -109,9 +117,10 @@ const otherCategories = allTerms
             <li>
               <a href={href} class="cat-card" aria-label={`${p.data.title}${price ? ` — ${price}` : ""}`}>
                 <div class="cat-card-img" style={`background: ${grad};`}>
-                  <span class="cat-badge cat-badge-out" data-dc-stock-for={String(p.data.id ?? p.id)} hidden={!isOut}>Sold out</span>
-                  {isFeat && <span class="cat-badge cat-badge-feat">Featured</span>}
-                  <div class="cat-card-view">View →</div>
+                  {isOut  && <span class="cat-badge cat-badge-out">{t("product.soldOut", text)}</span>}
+                  {isFeat && <span class="cat-badge cat-badge-feat">{t("product.featured", text)}</span>}
+                  <div class="cat-card-view">{t("product.viewShort", text)}</div>
+                  <ProductArt type={type} title={String(p.data.title ?? "")} />
                 </div>
                 <div class="cat-card-body">
                   <h2 class="cat-card-title">{p.data.title}</h2>
@@ -157,6 +166,8 @@ const otherCategories = allTerms
     line-height: 1.75;
     margin: 0 0 1.5rem;
   }
+  .cat-desc p { margin: 0 0 1rem; }
+  .cat-desc p:last-child { margin-bottom: 0; }
   .cat-count {
     display: inline-flex;
     font-size: .78rem;

@@ -5,6 +5,12 @@
  */
 
 import type { PluginContext } from "emdash";
+import {
+	interpolate,
+	loadStorefrontTextOverridesFromKv,
+	t,
+	type StorefrontTextMap,
+} from "../astro/storefront-text";
 import type { Money } from "../money";
 import { formatMoney } from "./format";
 import { escapeHtml, renderHtml } from "./layout";
@@ -14,31 +20,30 @@ export interface ComposeCounterLinkInput {
 	url: string;
 	total: Money;
 	siteName: string;
+	text?: StorefrontTextMap;
 }
 
 export function composeCounterPaymentLink(input: ComposeCounterLinkInput): ComposedEmail {
-	const { url, total, siteName } = input;
+	const { url, total, siteName, text } = input;
 	const amount = formatMoney(total);
-	const subject = `Pay ${amount} to ${siteName}`;
-	const text = [
-		`Here is the link to pay ${amount} for your purchase at ${siteName}:`,
-		"",
-		url,
-		"",
-		"Your purchase is complete once the shop's screen shows it as paid.",
-		"",
-		`— ${siteName}`,
-	].join("\n");
+	const vars = { amount, site: siteName };
+	const subject = t("email.counterLink.subject", text, vars);
+	const done = t("email.counterLink.done", text);
+	const lines = [t("email.counterLink.intro", text, vars), "", url, "", done, "", `— ${siteName}`];
+	const intro = interpolate(escapeHtml(t("email.counterLink.intro", text)), {
+		amount: `<strong>${escapeHtml(amount)}</strong>`,
+		site: escapeHtml(siteName),
+	});
 	const body = `
-	<h1>Pay for your purchase</h1>
-	<p>Here is the link to pay <strong>${escapeHtml(amount)}</strong> for your purchase at ${escapeHtml(siteName)}.</p>
-	<p><a href="${escapeHtml(url)}">Pay ${escapeHtml(amount)}</a></p>
+	<h1>${escapeHtml(t("email.counterLink.heading", text, vars))}</h1>
+	<p>${intro}</p>
+	<p><a href="${escapeHtml(url)}">${escapeHtml(t("email.counterLink.button", text, vars))}</a></p>
 	<p class="muted">${escapeHtml(url)}</p>
-	<p class="muted">Your purchase is complete once the shop's screen shows it as paid.</p>`;
+	<p class="muted">${escapeHtml(done)}</p>`;
 	return {
 		subject,
-		text,
-		html: renderHtml({ siteName, preheader: `Pay ${amount} to ${siteName}`, body }),
+		text: lines.join("\n"),
+		html: renderHtml({ siteName, preheader: subject, body }),
 	};
 }
 
@@ -56,6 +61,7 @@ export async function sendCounterPaymentLink(
 			url: input.url,
 			total: input.total,
 			siteName: ctx.site.name,
+			text: await loadStorefrontTextOverridesFromKv(ctx.kv),
 		});
 		await ctx.email.send({ to: input.to, subject, text, html });
 		return true;

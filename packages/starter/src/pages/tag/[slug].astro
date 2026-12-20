@@ -19,20 +19,22 @@ import {
 	getTerm,
 } from "emdash";
 import Shop from "../../layouts/Shop.astro";
+import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
-import { shopperCurrency } from "@dashcommerce/core/astro";
+import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
 
 const { slug } = Astro.params;
-if (!slug) return new Response("Tag not found", { status: 404 });
+const text = await loadStorefrontTextOverrides();
+if (!slug) return new Response(t("tag.notFound", text), { status: 404 });
 
 const term = await getTerm("product_tag", slug);
 if (!term) return Astro.redirect("/shop", 302);
 
 const products = await getEntriesByTerm("products", "product_tag", slug);
 
-const currency = await shopperCurrency(Astro.cookies);
+const currency = await shopperCurrency(Astro.cookies, Astro.request);
 const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
 
 const typeGrad: Record<string, string> = {
@@ -76,17 +78,17 @@ function pickImage(d: unknown): ProductImage | null {
 
 <Shop
 	title={term.label}
-	description={term.description ?? `Products tagged ${term.label}.`}
+	description={term.description ?? t("tag.meta", text, { tag: term.label })}
 >
 	<!-- Tag hero (deliberately simpler than the category hero) -->
 	<div class="tag-hero">
 		<div class="container tag-hero-inner">
-			<nav class="tag-breadcrumb" aria-label="Breadcrumb">
-				<a href="/">Home</a>
+			<nav class="tag-breadcrumb" aria-label={t("header.breadcrumbAria", text)}>
+				<a href="/">{t("nav.home", text)}</a>
 				<span>›</span>
-				<a href="/shop">Shop</a>
+				<a href="/shop">{t("nav.shop", text)}</a>
 				<span>›</span>
-				<span class="tag-breadcrumb-label">Tags</span>
+				<span class="tag-breadcrumb-label">{t("tag.tagsLabel", text)}</span>
 				<span>›</span>
 				<span aria-current="page">{term.label}</span>
 			</nav>
@@ -100,7 +102,7 @@ function pickImage(d: unknown): ProductImage | null {
 			<div class="tag-meta">
 				<span class="tag-count">
 					{products.length}{" "}
-					{products.length === 1 ? "product" : "products"}
+					{products.length === 1 ? t("shop.productOne", text) : t("shop.productMany", text)}
 				</span>
 			</div>
 		</div>
@@ -110,16 +112,16 @@ function pickImage(d: unknown): ProductImage | null {
 	{otherTags.length > 0 && (
 		<div class="tag-nav-strip">
 			<div class="container tag-nav-inner">
-				<span class="tag-nav-label">Also tagged</span>
-				{otherTags.slice(0, 12).map((t) => (
-					<a href={`/tag/${t.slug}`} class="tag-nav-link">
+				<span class="tag-nav-label">{t("tag.alsoTagged", text)}</span>
+				{otherTags.slice(0, 12).map((tag) => (
+					<a href={`/tag/${tag.slug}`} class="tag-nav-link">
 						<span class="tag-nav-hash">#</span>
-						{t.label}
-						<span class="tag-nav-count">{t.count}</span>
+						{tag.label}
+						<span class="tag-nav-count">{tag.count}</span>
 					</a>
 				))}
 				<a href="/shop" class="tag-nav-link tag-nav-all">
-					All products
+					{t("shop.allProducts", text)}
 				</a>
 			</div>
 		</div>
@@ -129,10 +131,10 @@ function pickImage(d: unknown): ProductImage | null {
 		{products.length === 0 ? (
 			<div class="tag-empty">
 				<div class="tag-empty-icon" aria-hidden="true">#</div>
-				<h2>Nothing here yet</h2>
+				<h2>{t("tag.nothingHere", text)}</h2>
 				<p>
-					No products are tagged <strong>{term.label}</strong> right now.{" "}
-					<a href="/shop">Browse all products →</a>
+					{t("tag.emptyRich", text, { tag: term.label })}{" "}
+					<a href="/shop">{t("shop.browseAll", text)}</a>
 				</p>
 			</div>
 		) : (
@@ -154,7 +156,7 @@ function pickImage(d: unknown): ProductImage | null {
 								aria-label={`${d.title}${price ? ` — ${price}` : ""}`}
 							>
 								<div class="tag-card-img" style={`background: ${grad};`}>
-									{img && (
+									{img ? (
 										<Image
 											image={img}
 											alt=""
@@ -162,10 +164,12 @@ function pickImage(d: unknown): ProductImage | null {
 											loading="lazy"
 											decoding="async"
 										/>
+									) : (
+										<ProductArt type={type} title={String(d.title ?? "")} />
 									)}
-									<span class="tag-badge tag-badge-out" data-dc-stock-for={String(d.id ?? p.id)} hidden={!isOut}>Sold out</span>
-									{isFeat && <span class="tag-badge tag-badge-feat">Featured</span>}
-									<div class="tag-card-view">View →</div>
+									{isOut  && <span class="tag-badge tag-badge-out">{t("product.soldOut", text)}</span>}
+									{isFeat && <span class="tag-badge tag-badge-feat">{t("product.featured", text)}</span>}
+									<div class="tag-card-view">{t("product.viewShort", text)}</div>
 								</div>
 								<div class="tag-card-body">
 									<h2 class="tag-card-title">{String(d.title ?? "")}</h2>

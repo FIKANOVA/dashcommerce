@@ -4,6 +4,7 @@
  * engine — composers stay quick to import and easy to tree-shake.
  */
 
+import { t, type StorefrontTextMap } from "../astro/storefront-text";
 import { format as formatMoneyBase, type Money } from "../money";
 import type { Address } from "../types";
 
@@ -31,13 +32,18 @@ export function formatAddress(a: Address): string {
  */
 export const COUNTER_STAND_IN_NAME = { firstName: "Counter", lastName: "sale" } as const;
 
-export function greet(firstName?: string): string {
-	return firstName ? `Hi ${firstName},` : "Hello,";
-}
-
-/** The greeting for an order's billing name; neutral for a counter sale's stand-in. */
-export function greetAddress(a: Pick<Address, "firstName" | "lastName">): string {
+/** The greeting for an order's billing name; no name for a counter sale's stand-in. */
+export function greetAddress(
+	a: { firstName?: string; lastName?: string },
+	text?: StorefrontTextMap,
+): string {
 	const standIn =
 		a.firstName === COUNTER_STAND_IN_NAME.firstName && a.lastName === COUNTER_STAND_IN_NAME.lastName;
-	return greet(standIn ? undefined : a.firstName?.trim());
+	return greet(standIn ? undefined : a.firstName, text);
+}
+
+export function greet(firstName?: string, text?: StorefrontTextMap): string {
+	return firstName
+		? t("email.hiNamed", text, { name: firstName })
+		: t("email.hi", text);
 }

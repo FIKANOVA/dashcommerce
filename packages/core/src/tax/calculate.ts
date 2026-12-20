@@ -14,8 +14,9 @@
 
 import type { PricingPolicy } from "../cart/calculate";
 import { regionCode } from "../data/regions";
-import { percent as pct, type Money } from "../money";
+import { money, percent as pct, type Money } from "../money";
 import type { CountryCode, TaxLine, TaxRate } from "../types";
+import { includedTaxByRate } from "./included";
 
 /** The tax class every cart line is taxed under until lines carry their own. */
 export const STANDARD_TAX_CLASS = "standard";
@@ -73,13 +74,18 @@ function mostSpecificPerPriority(matches: TaxRate[]): TaxRate[] {
 	return matches.filter((r) => specificity(r) === narrowest.get(r.priority));
 }
 
+/** Country and region codes compare without case: "gb" matches a "GB" rate. */
+function normaliseCode(value: string | undefined): string {
+	return (value ?? "").trim().toUpperCase();
+}
+
 /**
  * Regions compare as the cart stores them (see `regionCode`): a rate saved
  * as "Nairobi", "KE-30" or "30" matches an address whose region is `30`,
  * without case or surrounding spaces.
  */
 function normaliseRegion(country: string, value: string | undefined): string {
-	return regionCode(country, value ?? "").toLowerCase();
+	return normaliseCode(regionCode(country, value ?? ""));
 }
 
 /**
@@ -96,7 +102,7 @@ export function normalisePostalCode(value: string | undefined): string {
  * they appear once the customer says where the order goes.
  */
 export function tableTaxResolver(rates: TaxRate[]): NonNullable<PricingPolicy["taxResolver"]> {
-	return ({ base, address }) => {
+	return ({ base, address, included, freight }) => {
 		if (!address?.country) return [];
 		const applicable = selectApplicableRates(rates, {
 			country: address.country,
@@ -104,13 +110,10 @@ export function tableTaxResolver(rates: TaxRate[]): NonNullable<PricingPolicy["t
 			postalCode: address.postalCode || undefined,
 			taxClass: STANDARD_TAX_CLASS,
 		});
-		return tableTaxLines(base, applicable);
+		return included
+			? tableTaxLinesIncluded(base, applicable, freight)
+			: tableTaxLines(base, applicable);
 	};
-}
-
-/** Country and region codes compare without case: "gb" matches a "GB" rate. */
-function normaliseCode(value: string | undefined): string {
-	return (value ?? "").trim().toUpperCase();
 }
 
 export function tableTaxLines(base: Money, rates: TaxRate[]): TaxLine[] {
@@ -126,4 +129,35 @@ export function tableTaxLines(base: Money, rates: TaxRate[]): TaxLine[] {
 		}
 	}
 	return lines;
+}
+
+/**
+ * The tax already inside a tax-inclusive price, one line per matched rate
+ * (a rate whose share rounds to nothing still gets a zero line, as in
+ * `tableTaxLines`). `goods` is what the shopper pays for the taxable goods.
+ * `freight` is the shipping charge, which only rates that apply to freight
+ * (their own flag, or `freightTaxedByAll` from the shop-wide setting) tax. The
+ * arithmetic is exact; see `includedTaxByRate`.
+ */
+export function tableTaxLinesIncluded(
+	goods: Money,
+	rates: TaxRate[],
+	freight?: { amount: Money; allRates: boolean },
+): TaxLine[] {
+	const freightGross = freight?.amount.amount ?? 0;
+	if (rates.length === 0 || (goods.amount <= 0 && freightGross <= 0)) return [];
+	const amounts = includedTaxByRate(
+		Math.max(0, goods.amount),
+		Math.max(0, freightGross),
+		rates.map((r) => ({
+			percent: r.rate,
+			compound: r.compound,
+			onFreight: freight?.allRates === true || r.appliesToShipping === true,
+		})),
+	);
+	return rates.map((r, i) => ({
+		label: r.name,
+		amount: money(goods.currency, amounts[i] ?? 0),
+		rate: r.rate,
+	}));
 }

@@ -29,7 +29,8 @@
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import { orderItemFromStorage } from "../orders/order-item-storage";
 import { verifyHostedCheckoutPayment } from "../payment-provider";
-import type { Order, OrderItem, TaxLine } from "../types";
+import { cardCheckOf } from "../subscriptions/card-check";
+import type { Order, OrderItem } from "../types";
 import { type CheckoutDraftSnapshot, draftKey } from "./checkout";
 import { settleVerifiedHostedPayment } from "./webhook";
 
@@ -59,9 +60,7 @@ function json(body: unknown, status = 200): Response {
  * So the response carries only what the thank-you page renders: no
  * addresses, Stripe ids, IP, user agent, metadata or vendor splits.
  * The email is masked; the full address is in the receipt email.
- * Pickup details are the shop's own, so they are safe to show. The
- * breakdown (subtotal, discount, shipping, tax) is amounts only: no coupon
- * codes.
+ * Pickup details are the shop's own, so they are safe to show.
  */
 export interface PublicOrderSummary {
 	id: string;
@@ -69,13 +68,19 @@ export interface PublicOrderSummary {
 	status: Order["status"];
 	customerEmail: string;
 	currency: Order["currency"];
-	subtotal: Order["subtotal"];
-	discountTotal: Order["discountTotal"];
-	shippingTotal: Order["shippingTotal"];
-	taxTotal: Order["taxTotal"];
-	/** Tax by rate, e.g. "VAT" at 16%. */
-	taxLines: Array<Pick<TaxLine, "label" | "rate" | "amount">>;
 	total: Order["total"];
+	/**
+	 * A free trial started with a card check: what the check was, whether
+	 * it has been refunded, when the trial ends, and (when the trial
+	 * couldn't start) what to tell the shopper.
+	 */
+	freeTrial?: {
+		cardCheck: { amount: number; currency: string };
+		refunded: boolean;
+		trialEndsAt: string;
+		started: boolean;
+		message?: string;
+	};
 	/** Set for local pickup orders: where and when to collect. */
 	pickup?: Order["pickup"];
 	/** The chosen shipping method's title, e.g. "Store pickup". */
@@ -98,20 +103,29 @@ export function maskEmail(email: string | undefined): string {
 }
 
 export function toPublicOrder(order: Order): PublicOrderSummary {
+	const check = cardCheckOf(order);
 	return {
 		id: order.id,
 		orderNumber: order.orderNumber,
 		status: order.status,
 		customerEmail: maskEmail(order.customerEmail),
 		currency: order.currency,
-		subtotal: order.subtotal,
-		discountTotal: order.discountTotal,
-		shippingTotal: order.shippingTotal,
-		taxTotal: order.taxTotal,
-		taxLines: (order.taxLines ?? []).map((l) => ({ label: l.label, rate: l.rate, amount: l.amount })),
 		total: order.total,
+		...(check
+			? {
+					freeTrial: {
+						cardCheck: { amount: check.amount, currency: check.currency },
+						refunded: check.refund === "requested" || check.refund === "succeeded",
+						trialEndsAt: check.trialEndsAt,
+						started: check.subscription === "started",
+						...(check.shopperMessage ? { message: check.shopperMessage } : {}),
+					},
+				}
+			: {}),
 		...(order.pickup ? { pickup: order.pickup } : {}),
-		...(order.shippingMethodLabel ? { shippingMethodLabel: order.shippingMethodLabel } : {}),
+		...(order.pickup && order.shippingMethodLabel
+			? { shippingMethodLabel: order.shippingMethodLabel }
+			: {}),
 	};
 }
 
@@ -201,7 +215,8 @@ async function settleOnReturn(
 			providerId,
 			draftId: orderDraftId,
 			checkoutReference,
-			amountMinor: cart.total.amount,
+			// A card-check trial's shopper paid the check, not the cart total.
+			amountMinor: snapshot.cardCheck?.amount ?? cart.total.amount,
 			currency: cart.currency,
 		});
 		if (verification.status !== "verified") {

@@ -8,7 +8,7 @@
  *   POST   /cart/coupon                  — apply { code }
  *   DELETE /cart/coupon/remove?code={code} — remove
  *   POST   /cart/shipping-location       — minimal ship-to {country, region?, postalCode?, area?} (hosted checkout)
- *   GET    /cart/shipping-regions        — countries, regions and areas the shipping zones name, and countries they list postcodes for (hosted checkout)
+ *   GET    /cart/shipping-regions        — regions and areas the shipping zones name, by country (hosted checkout)
  *   POST   /cart/shipping-address        — full address → recalc tax (embedded checkout)
  *   POST   /cart/shipping-methods        — list available rates for current ship-to
  *   POST   /cart/shipping-method         — set method id
@@ -29,27 +29,28 @@
  * never receives, and the next GET uses a new empty cart.
  */
 
-import type { PluginContext, RouteContext } from "emdash";
-import { randomId } from "../util/ids";
-import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
-import { recalculate, type PricingPolicy } from "../cart/calculate";
-import { loadTableTaxResolver } from "../tax/rates";
+import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import { verifyRestoreToken } from "../abandoned-cart/recover";
-import { resolveDiscount, validateCoupon } from "../coupons/validate";
+import { recalculate } from "../cart/calculate";
+import { readPricingPolicy } from "../cart/pricing-policy";
+import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
-import { calculateRates } from "../shipping/calculate";
+import { resolveDiscount, validateCoupon } from "../coupons/validate";
+import { regionCode, regionLabel, regionName } from "../data/regions";
+import { normalizeProductFields } from "../products/normalize";
+import { resolvePrice } from "../products/pricing";
+import { isVariantOfProduct } from "../products/variant-guard";
+import { getVariant } from "../products/variants";
 import {
+	calculateRates,
 	checkedRegion,
 	methodsForAddress,
+	resolveShippingRates,
 	zoneAreas,
-	zoneCountries,
-	zonePostcodeCountries,
 	zoneRegions,
 } from "../shipping/calculate";
 import { areaError, tidyArea } from "../shipping/areas";
 import { isPlausiblePostcode, POSTCODE_MAX_LENGTH } from "../shipping/postcodes";
-import { COUNTRY_TABLE } from "../data/countries";
-import { regionLabel, regionName } from "../data/regions";
 import type {
 	CartLineItem,
 	CartState,
@@ -60,12 +61,24 @@ import type {
 	ShippingMethod,
 	ShippingZone,
 } from "../types";
-import { resolvePrice } from "../products/pricing";
-import { normalizeProductFields } from "../products/normalize";
-import { getVariant } from "../products/variants";
-import { isVariantOfProduct } from "../products/variant-guard";
+import { randomId } from "../util/ids";
+import { requiresShipping } from "../products/types";
+import { getVendor } from "../vendors/onboarding";
+import {
+	ONE_SELLER_PER_CART,
+	SELLER_UNAVAILABLE,
+	isMarketplace,
+	oneSellerPerCart,
+	vendorSellBlock,
+} from "../vendors/readiness";
+import {
+	platformShippedItems,
+	refreshVendorShipping,
+	vendorShipToCountries,
+} from "../vendors/shipping";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
+import { startingCurrencyFor } from "../astro/starting-currency";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
 // `{ error }` object gets serialized as `{ status: 200, body: { error } }`
@@ -85,10 +98,7 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 }
 
 /** Attach Set-Cookie when `resolveSessionId` minted a new id (no cookie on the request). */
-function withSessionCookie(
-	setCookie: string | undefined,
-	init: ResponseInit = {},
-): ResponseInit {
+function withSessionCookie(setCookie: string | undefined, init: ResponseInit = {}): ResponseInit {
 	if (!setCookie) return init;
 	return {
 		...init,
@@ -97,10 +107,6 @@ function withSessionCookie(
 			"Set-Cookie": setCookie,
 		},
 	};
-}
-
-function errorResponse(message: string, status = 400, setCookie?: string): Response {
-	return jsonResponse({ error: message }, withSessionCookie(setCookie, { status }));
 }
 
 async function readZones(ctx: PluginContext): Promise<ShippingZone[]> {
@@ -114,38 +120,6 @@ async function readZones(ctx: PluginContext): Promise<ShippingZone[]> {
 	return (await zonesStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id }));
 }
 
-/**
- * Why a postcode sent to a cart route is refused, or null when it is fine:
- * absent, or short text of letters, digits, spaces and hyphens.
- */
-function postcodeError(value: unknown): string | null {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== "string") return "postalCode must be text";
-	if (!isPlausiblePostcode(value.trim())) {
-		return `postalCode must be up to ${POSTCODE_MAX_LENGTH} letters, digits, spaces or hyphens`;
-	}
-	return null;
-}
-
-/**
- * Why an `area` sent to a cart route is refused, or null when it is fine:
- * absent, or plain text of at most 80 characters (see `shipping/areas`).
- */
-function areaInputError(value: unknown): string | null {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== "string") return "area must be text";
-	const error = areaError(value);
-	return error ? `area ${error}` : null;
-}
-
-/**
- * The address with `area`, when given, as its `city`: the area is where
- * the shopper is, and receipts and orders already show the city.
- */
-function withArea<A extends { city?: string }>(address: A, area: unknown): A {
-	return typeof area === "string" ? { ...address, city: tidyArea(area) } : address;
-}
-
 /** The address with its region checked against the zones (see `checkedRegion`). */
 function withCheckedRegion<A extends { country?: string; region?: unknown }>(
 	address: A,
@@ -153,6 +127,10 @@ function withCheckedRegion<A extends { country?: string; region?: unknown }>(
 ): A {
 	const region = typeof address.region === "string" ? address.region : "";
 	return { ...address, region: checkedRegion(address.country ?? "", region, zones) };
+}
+
+function errorResponse(message: string, status = 400, setCookie?: string): Response {
+	return jsonResponse({ error: message }, withSessionCookie(setCookie, { status }));
 }
 
 const SID_COOKIE = "dashcommerce_sid";
@@ -194,25 +172,14 @@ export function resolveSessionId(req: Request): { sessionId: string; setCookie?:
 	};
 }
 
-async function readPricingPolicy(ctx: PluginContext): Promise<PricingPolicy> {
-	const mode = (await ctx.kv.get<string>("settings:taxMode")) ?? "flat";
-	const pct = (await ctx.kv.get<number>("settings:flatTaxRatePercent")) ?? 0;
-	const onShipping = (await ctx.kv.get<boolean>("settings:taxAppliesToShipping")) ?? false;
-	const policy: PricingPolicy = {
-		taxMode: mode === "table" ? "table" : mode === "stripe_tax" ? "stripe_tax" : "flat",
-		taxAppliesToShipping: onShipping,
-	};
-	if (mode === "flat" || mode !== "table") {
-		policy.flatTaxPercent = pct;
-	}
-	if (policy.taxMode === "table") {
-		policy.taxResolver = await loadTableTaxResolver(ctx);
-	}
-	return policy;
-}
-
-async function defaultCurrency(ctx: PluginContext): Promise<CurrencyCode> {
-	return (await ctx.kv.get<CurrencyCode>("settings:defaultCurrency")) ?? "USD";
+/**
+ * A new cart's currency: the visitor's country's starting currency when the
+ * shop maps one (`settings:currencyByCountry`), otherwise the default.
+ * Lazy, so a request with a cart already reads no settings for it.
+ */
+function startingCurrency(ctx: PluginContext, request: Request): () => Promise<CurrencyCode> {
+	return async () =>
+		(await startingCurrencyFor(request, (key) => ctx.kv.get(`settings:${key}`))) as CurrencyCode;
 }
 
 /**
@@ -273,21 +240,166 @@ async function loadProduct(ctx: PluginContext, idOrSlug: string) {
 		// catalogues should be passing the ULID (the UI already has it
 		// from the entry envelope).
 		const list = await content.list("products", { limit: 200 });
-		const hit = list.items.find(
-			(r) => r.slug === idOrSlug || r.id === idOrSlug,
-		);
+		const hit = list.items.find((r) => r.slug === idOrSlug || r.id === idOrSlug);
 		record = hit ?? null;
 	}
 	if (!record || record.status !== "published") return null;
 	return record;
 }
 
+async function refreshCartShippingItems(ctx: PluginContext, lines: CartLineItem[]) {
+	const ids = [...new Set(lines.map((line) => line.productId))];
+	const products = await Promise.all(ids.map((id) => ctx.content?.get("products", id)));
+	const shipping = new Map<string, boolean>();
+	for (const product of products) {
+		if (product?.status === "published") {
+			shipping.set(product.id, requiresShipping(normalizeProductFields(product.data)));
+		}
+	}
+	return lines.map((line) => {
+		const current = shipping.get(line.productId);
+		return current === undefined ? line : { ...line, isDigital: !current };
+	});
+}
+
+async function allShippingRows<T>(store: StorageCollection<T>) {
+	const rows: Array<T & { id: string }> = [];
+	let cursor: string | undefined;
+	do {
+		const page = await store.query({ limit: 100, cursor });
+		rows.push(...page.items.map(({ id, data }) => ({ ...data, id })));
+		cursor = page.hasMore ? (page.cursor ?? undefined) : undefined;
+	} while (cursor);
+	return rows;
+}
+
+/**
+ * Why a postcode sent to a cart route is refused, or null when it is fine:
+ * absent, empty, or short plain text (see `shipping/postcodes`). Shipping
+ * zones match on it, so it is checked wherever a ship-to address is saved.
+ */
+function postcodeError(value: unknown): string | null {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "string") return "postalCode must be text";
+	if (!isPlausiblePostcode(value.trim())) {
+		return `postalCode must be up to ${POSTCODE_MAX_LENGTH} letters, digits, spaces or hyphens`;
+	}
+	return null;
+}
+
+/**
+ * Why an `area` sent to a cart route is refused, or null when it is fine:
+ * absent, or plain text of at most 80 characters (see `shipping/areas`).
+ */
+function areaInputError(value: unknown): string | null {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "string") return "area must be text";
+	const error = areaError(value);
+	return error ? `area ${error}` : null;
+}
+
+/**
+ * The address with `area`, when given, as its `city`: the area is where
+ * the shopper is, and orders and receipts already show the city.
+ */
+function withArea<A extends { city?: string }>(address: A, area: unknown): A {
+	return typeof area === "string" ? { ...address, city: tidyArea(area) } : address;
+}
+
 export const cartRoutes = {
+	"cart/delivery": {
+		public: true,
+		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
+			const { request } = routeCtx;
+			const headers = { "Cache-Control": "private, no-store" };
+			if (request.method !== "GET")
+				return Response.json(
+					{ error: "Method not allowed" },
+					{
+						status: 405,
+						headers: { ...headers, Allow: "GET" },
+					},
+				);
+			const ctx = (_ctx ?? routeCtx) as PluginContext;
+			const { sessionId } = resolveSessionId(request);
+			const cart = await getCart(ctx, sessionId);
+			if (!cart?.items.length)
+				return Response.json({ digitalOnly: false, destinations: [] }, { headers });
+			const items = await refreshCartShippingItems(ctx, cart.items);
+			if (items.every((item) => item.isDigital)) {
+				return Response.json({ digitalOnly: true, destinations: [] }, { headers });
+			}
+			// A country is offered when every vendor shipping their own lines has a
+			// rule for it and, if the platform ships any lines, so does the platform.
+			const vendorCountries = await vendorShipToCountries(ctx, items, cart.currency);
+			const platformItems = await platformShippedItems(ctx, items);
+			if (vendorCountries && platformItems.every((item) => item.isDigital)) {
+				const destinations = [...vendorCountries]
+					.sort()
+					.map((country) => ({ country, anyRegion: true, regions: [], excludedRegions: [] }));
+				return Response.json({ digitalOnly: false, destinations }, { headers });
+			}
+			const stores = ctx.storage as unknown as {
+				shipping_zones: StorageCollection<ShippingZone>;
+				shipping_methods: StorageCollection<ShippingMethod>;
+			};
+			const [zones, methods] = await Promise.all([
+				allShippingRows(stores.shipping_zones),
+				allShippingRows(stores.shipping_methods),
+			]);
+			const couponsGiveFreeShipping = cart.coupons.some(
+				(coupon) => coupon.freeShipping && !coupon.vendorId,
+			);
+			const regionsByCountry = new Map<string, Set<string>>();
+			for (const zone of zones) {
+				for (const location of zone.locations) {
+					const regions = regionsByCountry.get(location.country) ?? new Set<string>();
+					// As codes, so "Lagos" and "NG-LA" on two zones list once.
+					for (const region of location.regions ?? []) {
+						regions.add(regionCode(location.country, region));
+					}
+					regionsByCountry.set(location.country, regions);
+				}
+			}
+			const destinations = [...regionsByCountry]
+				.filter(([country]) => !vendorCountries || vendorCountries.has(country.toUpperCase()))
+				.sort(([a], [b]) => a.localeCompare(b))
+				.flatMap(([country, configured]) => {
+					const supportsRegion = (region: string) => {
+						// The methods checkout would offer there, pickups of broader
+						// zones included, so this list agrees with the options.
+						const offered = methodsForAddress(
+							{ country, region, city: "", line1: "", firstName: "", lastName: "", postalCode: "" },
+							zones,
+							methods,
+						);
+						return (
+							offered !== null &&
+							calculateRates({
+								items: platformItems,
+								currency: cart.currency,
+								methods: offered.methods,
+								couponsGiveFreeShipping,
+							}).length > 0
+						);
+					};
+					const anyRegion = supportsRegion("");
+					const regions = [...configured].filter(supportsRegion).sort();
+					const excludedRegions = anyRegion
+						? [...configured].filter((region) => !supportsRegion(region)).sort()
+						: [];
+					return anyRegion || regions.length
+						? [{ country, anyRegion, regions, excludedRegions }]
+						: [];
+				});
+			return Response.json({ digitalOnly: false, destinations }, { headers });
+		},
+	},
 	cart: {
 		public: true,
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			// Re-run recalculate so policy changes made after the cart was
 			// last mutated (tax rate, shipping cost, etc.) show up on reads.
 			// Pure and cheap — no product re-pricing here.
@@ -299,7 +411,11 @@ export const cartRoutes = {
 				repriced.taxTotal.amount !== cart.taxTotal.amount ||
 				repriced.total.amount !== cart.total.amount ||
 				repriced.subtotal.amount !== cart.subtotal.amount ||
-				repriced.shippingTotal.amount !== cart.shippingTotal.amount;
+				repriced.shippingTotal.amount !== cart.shippingTotal.amount ||
+				repriced.inclusiveTax?.rate !== cart.inclusiveTax?.rate ||
+				repriced.inclusiveTax?.label !== cart.inclusiveTax?.label ||
+				repriced.inclusiveTax?.source !== cart.inclusiveTax?.source ||
+				JSON.stringify(repriced.taxLines) !== JSON.stringify(cart.taxLines);
 			const out = changed ? await save(ctx, repriced) : cart;
 			return cartResponse(out, setCookie);
 		},
@@ -317,7 +433,7 @@ export const cartRoutes = {
 			const qty = Math.max(1, Math.floor(body.quantity ?? 1));
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 
 			const product = await loadProduct(ctx, body.productId);
 			if (!product) {
@@ -327,9 +443,20 @@ export const cartRoutes = {
 			// emdash stores commerce fields under their snake_case slugs.
 			// Normalize into our camelCase ProductFields shape before any
 			// downstream read.
-			const fields = normalizeProductFields(
-				product.data as Record<string, unknown>,
-			);
+			const fields = normalizeProductFields(product.data as Record<string, unknown>);
+
+			if (fields.vendorId) {
+				const vendor = await getVendor(ctx, fields.vendorId);
+				if (await vendorSellBlock(ctx, vendor, requiresShipping(fields))) {
+					return jsonResponse(SELLER_UNAVAILABLE, withSessionCookie(setCookie, { status: 409 }));
+				}
+			}
+			if (
+				cart.items.some((item) => (item.vendorId || null) !== (fields.vendorId || null)) &&
+				(await oneSellerPerCart(ctx))
+			) {
+				return jsonResponse(ONE_SELLER_PER_CART, withSessionCookie(setCookie, { status: 409 }));
+			}
 
 			// Resolve product id to the content ULID so variant.productId checks
 			// are stable even when the client passed a slug.
@@ -358,11 +485,8 @@ export const cartRoutes = {
 			});
 			if (!priced) {
 				const available = Object.keys(fields.prices ?? {});
-				const enabled =
-					(await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
-				const switchable = available.filter(
-					(c) => enabled.length === 0 || enabled.includes(c),
-				);
+				const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
+				const switchable = available.filter((c) => enabled.length === 0 || enabled.includes(c));
 				const hint =
 					switchable.length > 0
 						? `Try switching the storefront currency to ${switchable.join(", ")}.`
@@ -411,6 +535,8 @@ export const cartRoutes = {
 				);
 			} else {
 				const lineId = randomId();
+				const weightGrams = variant?.weightGrams ?? fields.weightGrams;
+				const imageMediaId = variant?.imageMediaId;
 				const newItem: CartLineItem = {
 					lineId,
 					productId,
@@ -422,21 +548,21 @@ export const cartRoutes = {
 						amount: priced.unit.amount * qty,
 					},
 					title: fields.title,
-					isDigital: fields.isVirtual || fields.isDownloadable,
+					isDigital: !requiresShipping(fields),
 					...(fields.vendorId ? { vendorId: fields.vendorId } : {}),
-					...(fields.subscriptionConfig
-						? { subscriptionConfig: fields.subscriptionConfig }
-						: {}),
+					...(fields.subscriptionConfig ? { subscriptionConfig: fields.subscriptionConfig } : {}),
 					...(fields.shippingClassSlug !== null
 						? { shippingClassSlug: fields.shippingClassSlug }
 						: {}),
-					...(fields.weightGrams !== null ? { weightGrams: fields.weightGrams } : {}),
+					...(weightGrams !== null && weightGrams !== undefined ? { weightGrams } : {}),
+					...(imageMediaId ? { imageMediaId } : {}),
 				};
 				items = [...cart.items, newItem];
 			}
 
-			const withItems = { ...cart, items };
-			const refreshed = await refreshAppliedCoupons(ctx, withItems);
+			// Coupons first: a vendor's free-shipping coupon decides their fee.
+			const withCoupons = await refreshAppliedCoupons(ctx, { ...cart, items });
+			const refreshed = await refreshVendorShipping(ctx, withCoupons);
 			const updated = recalculate(refreshed, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
@@ -461,17 +587,16 @@ export const cartRoutes = {
 				return errorResponse("Use POST or DELETE to clear the cart", 405);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const emptied: CartState = {
 				...cart,
 				items: [],
 				coupons: [],
 				shippingMethod: undefined,
+				vendorShipping: undefined,
+				unshippableLineIds: undefined,
 			};
-			const saved = await save(
-				ctx,
-				recalculate(emptied, await readPricingPolicy(ctx)),
-			);
+			const saved = await save(ctx, recalculate(emptied, await readPricingPolicy(ctx)));
 			return cartResponse(saved, setCookie);
 		},
 	},
@@ -487,14 +612,11 @@ export const cartRoutes = {
 			// operator has explicitly enabled in settings.
 			const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
 			if (enabled.length > 0 && !enabled.includes(code)) {
-				return errorResponse(
-					`Currency ${code} is not enabled for this store`,
-					400,
-				);
+				return errorResponse(`Currency ${code} is not enabled for this store`, 400);
 			}
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			try {
 				const next = switchCurrency(cart, code);
 				const saved = await save(ctx, next);
@@ -517,13 +639,15 @@ export const cartRoutes = {
 			const badInput = postcodeError(body.address.postalCode) ?? areaInputError(body.area);
 			if (badInput) return errorResponse(badInput, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
-			const shippingAddress = withCheckedRegion(
-				withArea(body.address, body.area),
-				await readZones(ctx),
-			);
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const updated = recalculate(
-				{ ...cart, shippingAddress },
+				await refreshVendorShipping(ctx, {
+					...cart,
+					shippingAddress: withCheckedRegion(
+						withArea(body.address, body.area),
+						await readZones(ctx),
+					),
+				}),
 				await readPricingPolicy(ctx),
 			);
 			const saved = await save(ctx, updated);
@@ -549,12 +673,10 @@ export const cartRoutes = {
 				area?: unknown;
 			};
 			const badInput =
-				postcodeError(body.shippingAddress?.postalCode) ??
-				postcodeError(body.billingAddress?.postalCode) ??
-				areaInputError(body.area);
+				postcodeError(body.shippingAddress?.postalCode) ?? areaInputError(body.area);
 			if (badInput) return errorResponse(badInput, 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const next: CartState = { ...cart };
 			if (body.email) next.customerEmail = body.email;
 			if (body.billingAddress) next.billingAddress = body.billingAddress;
@@ -565,7 +687,10 @@ export const cartRoutes = {
 				);
 			}
 			if (body.notes !== undefined) next.notes = body.notes;
-			const updated = recalculate(next, await readPricingPolicy(ctx));
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, next),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},
@@ -593,16 +718,12 @@ export const cartRoutes = {
 			const itemsIdx = parts.lastIndexOf("items");
 			const itemIdx = parts.lastIndexOf("item");
 			const pathLineId =
-				itemIdx !== -1
-					? parts[itemIdx + 1]
-					: itemsIdx !== -1
-						? parts[itemsIdx + 1]
-						: undefined;
+				itemIdx !== -1 ? parts[itemIdx + 1] : itemsIdx !== -1 ? parts[itemsIdx + 1] : undefined;
 			const lineId = qsLineId ?? pathLineId;
 			if (!lineId) return errorResponse("lineId required", 400);
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 
 			const method = routeCtx.request.method.toUpperCase();
 			let items: CartLineItem[];
@@ -618,19 +739,9 @@ export const cartRoutes = {
 					if (line) {
 						const product = await loadProduct(ctx, line.productId);
 						if (product) {
-							const fields = normalizeProductFields(
-								product.data as Record<string, unknown>,
-							);
-							const variant = line.variantId
-								? await getVariant(ctx, line.variantId)
-								: null;
-							const available = await availableToSell(
-								ctx,
-								product.id,
-								fields,
-								variant,
-								product,
-							);
+							const fields = normalizeProductFields(product.data as Record<string, unknown>);
+							const variant = line.variantId ? await getVariant(ctx, line.variantId) : null;
+							const available = await availableToSell(ctx, product.id, fields, variant, product);
 							if (available !== null && qty > available) {
 								return jsonResponse(
 									{
@@ -662,8 +773,9 @@ export const cartRoutes = {
 				return errorResponse("Cart line not found", 404, setCookie);
 			}
 
-			const withItems = { ...cart, items };
-			const refreshed = await refreshAppliedCoupons(ctx, withItems);
+			// Coupons first: a vendor's free-shipping coupon decides their fee.
+			const withCoupons = await refreshAppliedCoupons(ctx, { ...cart, items });
+			const refreshed = await refreshVendorShipping(ctx, withCoupons);
 			const updated = recalculate(refreshed, await readPricingPolicy(ctx));
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
@@ -682,11 +794,15 @@ export const cartRoutes = {
 			const body = routeCtx.input as { code?: string };
 			if (!body.code) return errorResponse("code required", 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 
 			const couponsStore = (
 				ctx.storage as unknown as {
-					coupons: { query(opts: { where: Record<string, string>; limit: number }): Promise<{ items: Array<{ id: string; data: Coupon }> }> };
+					coupons: {
+						query(opts: { where: Record<string, string>; limit: number }): Promise<{
+							items: Array<{ id: string; data: Coupon }>;
+						}>;
+					};
 				}
 			).coupons;
 			const result = await couponsStore.query({
@@ -697,21 +813,22 @@ export const cartRoutes = {
 			if (!row) return errorResponse("Coupon not found", 404, setCookie);
 			const coupon: Coupon = { ...row.data, id: row.id };
 
-			const validation = validateCoupon(coupon, { cart });
+			const marketplace = await isMarketplace(ctx);
+			const validation = validateCoupon(coupon, { cart, marketplace });
 			if (!validation.ok) {
 				return errorResponse(validation.reason, 409, setCookie);
 			}
 
 			try {
-				const applied = resolveDiscount(coupon, cart);
+				const applied = resolveDiscount(coupon, cart, undefined, marketplace);
 				const nextCart: CartState = {
 					...cart,
-					coupons: [
-						...cart.coupons.filter((c) => c.code !== applied.code),
-						applied,
-					],
+					coupons: [...cart.coupons.filter((c) => c.code !== applied.code), applied],
 				};
-				const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+				const updated = recalculate(
+					await refreshVendorShipping(ctx, nextCart),
+					await readPricingPolicy(ctx),
+				);
 				const saved = await save(ctx, updated);
 				return cartResponse(saved, setCookie);
 			} catch (err) {
@@ -745,14 +862,15 @@ export const cartRoutes = {
 				return errorResponse("Use DELETE to remove a coupon", 405);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const nextCart: CartState = {
 				...cart,
-				coupons: cart.coupons.filter(
-					(c) => c.code.toUpperCase() !== code.toUpperCase(),
-				),
+				coupons: cart.coupons.filter((c) => c.code.toUpperCase() !== code.toUpperCase()),
 			};
-			const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, nextCart),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},
@@ -770,8 +888,6 @@ export const cartRoutes = {
 	 * The postcode is optional, as many addresses have none. It is kept
 	 * when given, for zones and tax rates that match on postcodes; an
 	 * address without one matches only zones that don't list postcodes.
-	 * Hosted checkout asks for it in the countries where a zone lists
-	 * postcodes (see `cart/shipping-regions`).
 	 *
 	 * The region is the ISO 3166-2 subdivision part (`30` for Nairobi City,
 	 * `KE-30`), asked for only when a zone names regions in the country
@@ -799,8 +915,8 @@ export const cartRoutes = {
 				postalCode?: unknown;
 				area?: unknown;
 			};
-			const country = body.country?.trim().toUpperCase();
-			if (!country || country.length !== 2) {
+			const country = typeof body.country === "string" ? body.country.trim().toUpperCase() : "";
+			if (!/^[A-Z]{2}$/.test(country)) {
 				return errorResponse("country (ISO-2) required", 400);
 			}
 			const badInput = postcodeError(body.postalCode) ?? areaInputError(body.area);
@@ -813,7 +929,7 @@ export const cartRoutes = {
 				return errorResponse("region must be a short text code", 400);
 			}
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			const prior = cart.shippingAddress;
 			const region =
 				typeof body.region === "string"
@@ -823,6 +939,7 @@ export const cartRoutes = {
 						: "";
 			const nextCart: CartState = {
 				...cart,
+				items: await refreshCartShippingItems(ctx, cart.items),
 				shippingAddress: {
 					firstName: prior?.firstName ?? "",
 					lastName: prior?.lastName ?? "",
@@ -837,7 +954,10 @@ export const cartRoutes = {
 				// for the new location.
 				shippingMethod: undefined,
 			};
-			const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, nextCart),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},
@@ -846,16 +966,11 @@ export const cartRoutes = {
 	/**
 	 * The regions the shipping zones name, by country, with their names:
 	 * `{ countries: { KE: { label: "County", regions: [{ code: "30",
-	 * name: "Nairobi City" }] } }, postcodes: ["PT"] }`. Hosted checkout
-	 * asks for a region only for a country listed in `countries`, and
-	 * requires the postcode only for one listed in `postcodes` (the
-	 * countries where a zone lists postcodes), so shops without regional
-	 * or postcode zones see no change.
-	 *
-	 * `shipsTo` lists the countries the zones cover (every country in the
-	 * table when no zone lists one), for the country dropdown, and `areas`
-	 * the areas zones list, by country: `{ KE: { country: [...], regions:
-	 * { "30": ["Kilimani", "Westlands"] } } }`.
+	 * name: "Nairobi City" }] } } }`. Hosted checkout asks for a region only
+	 * for a country listed here, so shops without regional zones see no
+	 * change. `areas` lists the areas zones name, by country: `{ KE: {
+	 * country: [...], regions: { "30": ["Kilimani", "Westlands"] } } }`;
+	 * hosted checkout offers them where they apply.
 	 */
 	"cart/shipping-regions": {
 		public: true,
@@ -882,13 +997,7 @@ export const cartRoutes = {
 						.sort((a, b) => a.name.localeCompare(b.name)),
 				};
 			}
-			const covered = zoneCountries(zones);
-			return jsonResponse({
-				countries,
-				postcodes: zonePostcodeCountries(zones),
-				shipsTo: covered.length > 0 ? covered : COUNTRY_TABLE.map((c) => c.code),
-				areas: zoneAreas(zones),
-			});
+			return jsonResponse({ countries, areas: zoneAreas(zones) });
 		},
 	},
 
@@ -896,14 +1005,17 @@ export const cartRoutes = {
 	 * Read the shipping rate options for the current cart's shipping
 	 * address. Matches the address against configured zones (first
 	 * match wins by `order`), then calls `calculateRates` with the
-	 * zone's methods.
+	 * zone's methods and the lines the platform ships. `required` is false
+	 * when it ships none of them, as in a cart of vendors' items that each
+	 * carry their own fee: checkout then needs no method. Registered live
+	 * rate providers quote the platform lines they claim.
 	 */
 	"cart/shipping-methods": {
 		public: true,
 		handler: async (routeCtx: RouteContext, _ctx?: PluginContext) => {
 			const ctx = (_ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			if (!cart.shippingAddress) {
 				return jsonResponse({ options: [] }, withSessionCookie(setCookie));
 			}
@@ -916,39 +1028,43 @@ export const cartRoutes = {
 					};
 				}
 			).shipping_zones;
-		const methodsStore = (
-			ctx.storage as unknown as {
-				shipping_methods: {
-					query(opts: {
-						where?: Record<string, string | number>;
-						limit: number;
-					}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
-				};
+			const methodsStore = (
+				ctx.storage as unknown as {
+					shipping_methods: {
+						query(opts: {
+							where?: Record<string, string | number>;
+							limit: number;
+						}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
+					};
+				}
+			).shipping_methods;
+
+			const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
+				...r.data,
+				id: r.id,
+			}));
+			const items = await platformShippedItems(ctx, cart.items);
+			const required = items.some((item) => !item.isDigital);
+			// When every physical line is a vendor's there is nothing for the
+			// platform to quote.
+			if (!required && cart.items.some((item) => !item.isDigital)) {
+				return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
 			}
-		).shipping_methods;
+			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
+			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
+			// approach works across both databases.
+			const offered = methodsForAddress(
+				cart.shippingAddress,
+				zones,
+				(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
+			);
+			if (!offered) {
+				return jsonResponse({ options: [], required }, withSessionCookie(setCookie));
+			}
+			const methods = offered.methods;
 
-		const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
-			...r.data,
-			id: r.id,
-		}));
-		// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
-		// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
-		// approach works across both databases.
-		const offered = methodsForAddress(
-			cart.shippingAddress,
-			zones,
-			(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
-		);
-		if (!offered) return jsonResponse({ options: [] }, withSessionCookie(setCookie));
-		const methods = offered.methods;
-
-			const options = calculateRates({
-				items: cart.items,
-				currency: cart.currency,
-				methods,
-				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
-			});
-			return jsonResponse({ options }, withSessionCookie(setCookie));
+			const options = await resolveShippingRates({ ctx, cart: { ...cart, items }, methods });
+			return jsonResponse({ options, required }, withSessionCookie(setCookie));
 		},
 	},
 
@@ -962,7 +1078,7 @@ export const cartRoutes = {
 			const body = routeCtx.input as { methodId?: string };
 			if (!body.methodId) return errorResponse("methodId required", 400);
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
-			const cart = await getOrCreate(ctx, sessionId, await defaultCurrency(ctx));
+			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			if (!cart.shippingAddress) {
 				return errorResponse("Set a shipping address first", 409, setCookie);
 			}
@@ -975,38 +1091,36 @@ export const cartRoutes = {
 					};
 				}
 			).shipping_zones;
-		const methodsStore = (
-			ctx.storage as unknown as {
-				shipping_methods: {
-					get(id: string): Promise<ShippingMethod | null>;
-					query(opts: {
-						where?: Record<string, string | number>;
-						limit: number;
-					}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
-				};
+			const methodsStore = (
+				ctx.storage as unknown as {
+					shipping_methods: {
+						get(id: string): Promise<ShippingMethod | null>;
+						query(opts: {
+							where?: Record<string, string | number>;
+							limit: number;
+						}): Promise<{ items: Array<{ id: string; data: ShippingMethod }> }>;
+					};
+				}
+			).shipping_methods;
+			const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
+				...r.data,
+				id: r.id,
+			}));
+			// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
+			// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
+			// approach works across both databases.
+			const offered = methodsForAddress(
+				cart.shippingAddress,
+				zones,
+				(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
+			);
+			if (!offered) {
+				return errorResponse("No shipping zone matches the address", 409, setCookie);
 			}
-		).shipping_methods;
-		const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => ({
-			...r.data,
-			id: r.id,
-		}));
-		// Fetch all methods and filter in JS — EmDash's .where builds SQLite-style
-		// SQL that breaks on Postgres (syntax error near "="). This fetch+filter
-		// approach works across both databases.
-		const offered = methodsForAddress(
-			cart.shippingAddress,
-			zones,
-			(await methodsStore.query({ limit: 200 })).items.map((r) => ({ ...r.data, id: r.id })),
-		);
-		if (!offered) {
-			return errorResponse("No shipping zone matches the address", 409, setCookie);
-		}
-		const methods = offered.methods;
-			const options = calculateRates({
-				items: cart.items,
-				currency: cart.currency,
-				methods,
-				couponsGiveFreeShipping: cart.coupons.some((c) => c.freeShipping),
+			const options = await resolveShippingRates({
+				ctx,
+				cart: { ...cart, items: await platformShippedItems(ctx, cart.items) },
+				methods: offered.methods,
 			});
 			const chosen = options.find((o) => o.methodId === body.methodId);
 			if (!chosen) {
@@ -1021,7 +1135,11 @@ export const cartRoutes = {
 					...(chosen.pickup ? { pickup: chosen.pickup } : {}),
 				},
 			};
-			const updated = recalculate(nextCart, await readPricingPolicy(ctx));
+			// Drops the method again when the platform ships none of the lines.
+			const updated = recalculate(
+				await refreshVendorShipping(ctx, nextCart),
+				await readPricingPolicy(ctx),
+			);
 			const saved = await save(ctx, updated);
 			return cartResponse(saved, setCookie);
 		},
@@ -1051,10 +1169,10 @@ export const cartRoutes = {
 			}
 			const verified = await verifyRestoreToken(ctx, token);
 			if (!verified.ok || !verified.sessionId) {
-				return new Response(
-					JSON.stringify({ error: `Invalid token: ${verified.reason}` }),
-					{ status: 401, headers: { "Content-Type": "application/json" } },
-				);
+				return new Response(JSON.stringify({ error: `Invalid token: ${verified.reason}` }), {
+					status: 401,
+					headers: { "Content-Type": "application/json" },
+				});
 			}
 			const cart = await getCart(ctx, verified.sessionId);
 			if (!cart) {

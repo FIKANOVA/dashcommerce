@@ -56,7 +56,13 @@ const kenyaMethods = [
 	flatRate("ship_nbo", "zone_nbo", "Nairobi delivery", 20000),
 ];
 
-function routeContext(ctx: unknown, path: string, sessionId: string, input: unknown, method = "POST") {
+function routeContext(
+	ctx: unknown,
+	path: string,
+	sessionId: string,
+	input: unknown,
+	method = "POST",
+) {
 	return {
 		...(ctx as object),
 		request: new Request(`http://test/${path}`, {
@@ -138,7 +144,10 @@ describe("rates by region through the cart routes", () => {
 
 	it("drops the region when the country changes, and keeps it when not", async () => {
 		const { call, sessionId } = await ratesFor({ country: "KE", region: "30" });
-		const same = await call("cart/shipping-location", sessionId, { country: "KE", postalCode: "00100" });
+		const same = await call("cart/shipping-location", sessionId, {
+			country: "KE",
+			postalCode: "00100",
+		});
 		expect((same.body.cart as CartState).shippingAddress?.region).toBe("30");
 		const moved = await call("cart/shipping-location", sessionId, { country: "UG" });
 		expect((moved.body.cart as CartState).shippingAddress?.region).toBe("");
@@ -220,14 +229,15 @@ describe("regions checked against the zones", () => {
 			priority: 0,
 		});
 		const sessionId = await newCart(ctx);
-		// A delivered item, so tax follows the shipping address (a digital-only
-		// cart is taxed where the billing address is).
-		const stored = (await ctx.kv.get<CartState>(`cart:${sessionId}`)) as CartState;
+		// A physical item, so tax follows the ship-to address (a digital-only cart uses billing).
+		const stored = (await ctx.kv.get(`cart:${sessionId}`)) as CartState;
 		await ctx.kv.set(`cart:${sessionId}`, {
 			...stored,
-			items: stored.items.map((item) => ({ ...item, isDigital: false })),
+			items: stored.items.map((i) => ({ ...i, isDigital: false })),
 		});
-		const res = await call("cart/shipping-address", sessionId, { address: address("Nairobi City") });
+		const res = await call("cart/shipping-address", sessionId, {
+			address: address("Nairobi City"),
+		});
 		const cart = res.body.cart as CartState;
 		expect(cart.shippingAddress?.region).toBe("30");
 		expect(cart.taxLines.map((l) => l.label)).toEqual(["Nairobi levy"]);
@@ -280,11 +290,17 @@ describe("the hosted checkout form", () => {
 			/<label class="hc-label" id="hc-region-field" hidden>\s*<span id="hc-region-label">Region<\/span>\s*<select id="hc-region"/,
 		);
 		expect(form).toContain("cart/shipping-regions");
-		expect(form).toContain('new Option("Elsewhere", ELSEWHERE)');
+		expect(form).toContain('new Option(TXT.regionElsewhere || "Elsewhere", ELSEWHERE)');
+		expect(form).toContain('regionElsewhere: t("checkout.regionElsewhere", text),');
 	});
 
 	it("sends the region with the location and with the customer's address", () => {
-		expect(form).toContain("...(region === undefined ? {} : { region })");
-		expect(form).toContain('region: digitalOnly ? "" : (chosenRegion() ?? ""),');
+		expect(form).toContain(
+			"body: JSON.stringify({ country, region, postalCode, ...(area === null ? {} : { area }) })",
+		);
+		expect(form).toContain("const region = chosenRegion();");
+		expect(form).toContain('region: digitalOnly ? "" : chosenRegion(),');
+		// Without a regional zone the free-text state or region stays, for region tax rates.
+		expect(form).toContain('return fieldValue("hc-region-text");');
 	});
 });

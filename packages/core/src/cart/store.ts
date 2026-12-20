@@ -49,12 +49,14 @@ export async function getCart(
 export async function getOrCreate(
 	ctx: PluginContext,
 	sessionId: string,
-	currency: CurrencyCode,
+	/** A new cart's currency, or a function that works it out only when needed. */
+	currency: CurrencyCode | (() => Promise<CurrencyCode>),
 	userId?: string,
 ): Promise<CartState> {
 	const existing = await getCart(ctx, sessionId);
 	if (existing) return existing;
-	const cart = newCart(sessionId, currency, userId);
+	const start = typeof currency === "function" ? await currency() : currency;
+	const cart = newCart(sessionId, start, userId);
 	await save(ctx, cart);
 	return cart;
 }
@@ -79,11 +81,8 @@ export function switchCurrency(cart: CartState, currency: CurrencyCode): CartSta
 		throw new Error("Cannot switch currency on a non-empty cart. Clear first.");
 	}
 	const cc = currency.toUpperCase();
-	// A chosen shipping method is priced in the old currency: drop it, so
-	// `cart/shipping-methods` quotes again in the new one.
-	const { shippingMethod: _stale, ...rest } = cart;
-	return {
-		...rest,
+	const switched: CartState = {
+		...cart,
 		currency: cc,
 		subtotal: money(cc, 0),
 		discountTotal: money(cc, 0),
@@ -91,4 +90,6 @@ export function switchCurrency(cart: CartState, currency: CurrencyCode): CartSta
 		taxTotal: money(cc, 0),
 		total: money(cc, 0),
 	};
+	delete switched.inclusiveTax;
+	return switched;
 }

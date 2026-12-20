@@ -14,21 +14,19 @@
  *   6. Increment coupon usage counts.
  *   7. Release stock lock.
  *   8. Send receipt email (swallow errors).
+ *   9. Email each vendor their part of the order (swallow errors).
  *
  * Subscription + download-grant flows from phases 7/8 are hook points —
  * their absence does not block the order path.
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import {
-	earlierPaidAttempt,
-	forgetHostedSession,
-	recordPaidAttempt,
-	releaseLock,
-} from "../cart/lock";
+import { recalculate } from "../cart/calculate";
+import { releaseLock } from "../cart/lock";
 import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
-import { decrementForOrderItem, OversoldError } from "../inventory/decrement";
+import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
 import { money, zero } from "../money";
+import { tableTaxResolver } from "../tax/calculate";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import type {
 	CartState,
@@ -42,7 +40,9 @@ import type {
 } from "../types";
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
+import { emitOrderPaid } from "./integration-events";
 import { orderItemFromStorage, orderItemToStorage } from "./order-item-storage";
+import { sendVendorOrders } from "../emails";
 import { sendOrderReceipt } from "./receipt";
 import { reconcilePaymentAmount } from "./reconcile";
 
@@ -53,7 +53,7 @@ type CouponsStore = StorageCollection<Coupon>;
 type CouponUsageStore = StorageCollection<CouponUsage>;
 type RefundsStore = StorageCollection<Refund>;
 
-function ordersStore(ctx: PluginContext): OrdersStore {
+export function ordersStore(ctx: PluginContext): OrdersStore {
 	return (ctx.storage as unknown as { orders: OrdersStore }).orders;
 }
 function orderItemsStore(ctx: PluginContext): OrderItemsStore {
@@ -283,13 +283,15 @@ export interface CreateOrderInput {
 	/** That staff member's name, or email when they have no name. */
 	soldByName?: string;
 	providerSplitRequested?: boolean;
+	/** Extra order metadata (a card-check trial's `cardCheck`). */
+	metadata?: Record<string, unknown>;
 }
 
 /**
  * Another caller is creating the order for this payment right now (the
- * webhook, the counter page's status check and the thank-you page's return
- * check can confirm the same payment at once). Nothing has been written;
- * treat it as a duplicate and look for the order again later.
+ * webhook and the thank-you page's return check can confirm the same
+ * payment at once). Nothing has been written; treat it as a duplicate and
+ * look for the order again later.
  */
 export class OrderCreationInProgress extends Error {
 	constructor(readonly paymentReference: string) {
@@ -356,6 +358,37 @@ async function releaseOrderClaim(ctx: PluginContext, claimId: string): Promise<v
 	}
 }
 
+/**
+ * Settle the tax inside a cart priced under the shop's inclusive setting. The
+ * address may only be known now (hosted checkout collects it at the gateway),
+ * and may differ from the one the shopper started with. The tax is worked out
+ * from the final address with the policy frozen into the draft, so later changes
+ * to settings or the tax table cannot move it. The charge never moves: if the
+ * total would differ, or the draft carries no frozen policy (an older draft),
+ * the cart is kept as it was quoted. The frozen table never reaches the order.
+ */
+function settleIncludedTax(cart: CartState): CartState {
+	const details = cart.inclusiveTax;
+	if (details?.source !== "store") return cart;
+	const { frozen, ...kept } = details;
+	const plain: CartState = { ...cart, inclusiveTax: kept };
+	if (!frozen) return plain;
+	const priced = recalculate(plain, {
+		taxMode: frozen.mode,
+		flatTaxPercent: frozen.flatPercent,
+		taxAppliesToShipping: frozen.freightAll,
+		pricesIncludeTax: true,
+		...(frozen.mode === "table" ? { taxResolver: tableTaxResolver(frozen.rates) } : {}),
+	});
+	if (priced.total.amount !== cart.total.amount || !priced.inclusiveTax) return plain;
+	return {
+		...plain,
+		taxLines: priced.taxLines,
+		taxTotal: priced.taxTotal,
+		inclusiveTax: priced.inclusiveTax,
+	};
+}
+
 export async function createOrderFromPaymentIntent(
 	ctx: PluginContext,
 	input: CreateOrderInput,
@@ -369,6 +402,7 @@ export async function createOrderFromPaymentIntent(
 			orderId: existing.id,
 			paymentIntentId: pi.id,
 		});
+		await emitOrderPaid(ctx, existing);
 		return { order: existing, duplicate: true };
 	}
 
@@ -395,7 +429,8 @@ async function createClaimedOrder(
 	ctx: PluginContext,
 	input: CreateOrderInput,
 ): Promise<{ order: Order; duplicate: boolean }> {
-	const { paymentIntent: pi, cartSnapshot: cart, orderDraftId, providerSplitRequested } = input;
+	const { paymentIntent: pi, orderDraftId, providerSplitRequested } = input;
+	const cart = settleIncludedTax(input.cartSnapshot);
 
 	const reconcile = reconcilePaymentAmount(
 		cart.total.amount,
@@ -416,19 +451,6 @@ async function createClaimedOrder(
 			receivedCurrency: reconcile.receivedCurrency,
 		});
 	}
-
-	// A replaced checkout attempt that was paid after another attempt of the
-	// same checkout already was (e.g. a pending mobile-money prompt approved
-	// late): the shopper paid twice. Keep the order, but hold it for review.
-	const duplicateOfOrderId = await earlierPaidAttempt(ctx, orderDraftId);
-	if (duplicateOfOrderId) {
-		ctx.log.error("Second payment for one checkout — order will be placed on-hold", {
-			paymentIntentId: pi.id,
-			orderDraftId,
-			duplicateOfOrderId,
-		});
-	}
-	const hold = integrityHold || duplicateOfOrderId !== null;
 
 	// A pickup order has nothing to deliver, so one address is enough.
 	const pickup = cart.shippingMethod?.pickup;
@@ -488,7 +510,7 @@ async function createClaimedOrder(
 	const order: Order = {
 		id: orderId,
 		orderNumber,
-		status: hold ? "on-hold" : "processing",
+		status: integrityHold ? "on-hold" : "processing",
 		paymentStatus: "paid",
 		customerId: customer.id,
 		customerEmail: customer.email,
@@ -497,12 +519,15 @@ async function createClaimedOrder(
 		shippingAddress,
 		...(cart.shippingMethod ? { shippingMethodId: cart.shippingMethod.id } : {}),
 		...(cart.shippingMethod ? { shippingMethodLabel: cart.shippingMethod.label } : {}),
+		...(cart.vendorShipping?.length ? { vendorShipping: cart.vendorShipping } : {}),
+		...(cart.sellerSplits ? { sellerSplits: cart.sellerSplits } : {}),
 		...(pickup ? { pickup } : {}),
 		subtotal: cart.subtotal,
 		discountTotal: cart.discountTotal,
 		shippingTotal: cart.shippingTotal,
 		taxTotal: cart.taxTotal,
 		total: cart.total,
+		...(cart.inclusiveTax ? { inclusiveTax: cart.inclusiveTax } : {}),
 		paidTotal: money(cart.currency, paidMinor),
 		refundedTotal: zero(cart.currency),
 		taxLines: cart.taxLines,
@@ -520,8 +545,8 @@ async function createClaimedOrder(
 		paymentMethodType: pi.payment_method_types?.[0],
 		...(cart.notes ? { customerNote: cart.notes } : {}),
 		metadata: {
+			...input.metadata,
 			orderDraftId,
-			...(duplicateOfOrderId ? { duplicateOfOrderId } : {}),
 			...(integrityHold
 				? {
 						paymentAmountMismatch: !reconcile.amountOk,
@@ -543,7 +568,6 @@ async function createClaimedOrder(
 	// downstream code (stock, coupon usage, lock release, email) sees
 	// the number that actually landed on disk.
 	Object.assign(order, persistedOrder);
-	await recordPaidAttempt(ctx, orderDraftId, order.id);
 	await orderItemsStore(ctx).putMany(
 		items.map((it) => ({
 			id: it.id,
@@ -603,7 +627,6 @@ async function createClaimedOrder(
 	// (7) Release the soft-lock.
 	try {
 		await releaseLock(ctx, orderDraftId);
-		if (cart.sessionId) await forgetHostedSession(ctx, cart.sessionId, orderDraftId);
 	} catch (err) {
 		ctx.log.warn("Stock lock release failed", {
 			orderDraftId,
@@ -613,10 +636,9 @@ async function createClaimedOrder(
 
 	// (8) Digital download grants (no-op when no digital items present).
 	// Withhold grants when amount_received or currency does not match the
-	// cart, or the checkout was already paid — operator must review the
-	// on-hold order before releasing downloads.
+	// cart — operator must review the on-hold order before releasing downloads.
 	let issued: IssuedGrant[] = [];
-	if (!hold && !stockHold) {
+	if (!integrityHold && !stockHold) {
 		try {
 			issued = await issueGrantsForOrder(ctx, order, items);
 			if (issued.length > 0) {
@@ -631,11 +653,6 @@ async function createClaimedOrder(
 				error: err instanceof Error ? err.message : String(err),
 			});
 		}
-	} else if (duplicateOfOrderId) {
-		ctx.log.warn("Withholding download grants: checkout was already paid", {
-			orderId: order.id,
-			duplicateOfOrderId,
-		});
 	} else {
 		ctx.log.warn("Withholding download grants until the operator reviews this on-hold order", {
 			orderId: order.id,
@@ -656,9 +673,18 @@ async function createClaimedOrder(
 			order,
 			items,
 			undefined,
-			issued.map(({ grant, url }) => ({ name: grant.fileName, url })),
+			issued.map(({ grant, url }) => ({
+				name: grant.fileName,
+				url,
+			})),
 		);
 	}
+
+	await emitOrderPaid(ctx, order);
+
+	// (10) Each vendor's part of the order (swallows its own errors). Like
+	// the receipt, a repeated webhook returns at (1) and never gets here.
+	await sendVendorOrders(ctx, order, items);
 
 	return { order, duplicate: false };
 }

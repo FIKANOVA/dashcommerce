@@ -162,7 +162,7 @@ declare global {
 	}
 }
 
-export type InitCheckoutResult =
+export type InitCheckoutResult = (
 	| {
 			kind: "redirect";
 			/** Hosted session id (Stripe Checkout Session id, Paystack access code, …). */
@@ -184,7 +184,16 @@ export type InitCheckoutResult =
 			kind: "on_page";
 			checkoutReference: string;
 			client: Record<string, string>;
-	  };
+	  }
+) & {
+	/**
+	 * A free trial started with a card check (see
+	 * `capabilities.subscriptionTrials`): the shopper pays this small amount
+	 * now instead of the first payment, and core refunds it once the provider
+	 * has set up the subscription. Integer minor units, cart currency.
+	 */
+	cardCheck?: { amount: number };
+};
 
 export interface VerifyWebhookInput {
 	/** Exact raw body bytes as received — never a re-serialised parse. */
@@ -404,6 +413,14 @@ export interface PaymentProviderCapabilities {
 	/** Recurring `mode: "subscription"` checkout. */
 	subscriptions?: boolean;
 	/**
+	 * When `cancelSubscription` ends a subscription. `period_end`: the
+	 * customer keeps what they paid for and the subscription ends when the
+	 * period does (Paystack's disable), so the admin offers "Cancel at
+	 * period end" only. Missing means `immediate` (the admin offers "Cancel
+	 * now" only). Stripe offers both.
+	 */
+	subscriptionCancel?: "immediate" | "period_end";
+	/**
 	 * Split one payment across vendor payout accounts (Flutterwave
 	 * subaccounts, Paystack splits). Core then sends `allocations` on
 	 * `initCheckout`.
@@ -418,13 +435,20 @@ export interface PaymentProviderCapabilities {
 	 */
 	splitRefunds?: boolean;
 	/**
-	 * When `cancelSubscription` ends a subscription. `period_end`: the
-	 * customer keeps what they paid for and the subscription ends when the
-	 * period does (Paystack's disable), so the admin offers "Cancel at
-	 * period end" only. Missing means `immediate` (the admin offers "Cancel
-	 * now" only). Stripe offers both.
+	 * True when one checkout can pay several sellers: more than one vendor, or
+	 * a vendor and the platform's own lines. Missing means the same as
+	 * `splits`. Where it is false a marketplace cart holds one seller's lines.
 	 */
-	subscriptionCancel?: "immediate" | "period_end";
+	multiSellerCheckout?: boolean;
+	/**
+	 * How the provider runs a subscription's free trial when it can't start
+	 * one on its own checkout. `card_check`: `initCheckout` takes a small
+	 * card charge (and returns `cardCheck`), core creates the trial order
+	 * for 0, then calls `startTrialSubscription` and refunds the card check.
+	 * Missing: core refuses trial carts for this provider (Stripe runs
+	 * trials on its own checkout and needs neither).
+	 */
+	subscriptionTrials?: "card_check";
 }
 
 /** How the admin settings form shows and validates one credential. */
@@ -486,6 +510,16 @@ export interface ProviderSubscriptionActionInput {
 	providerSubscriptionToken?: string;
 }
 
+/** What `startTrialSubscription` needs to subscribe the card that passed the check. */
+export interface StartTrialSubscriptionInput {
+	/** The card check's payment reference, as `charge.succeeded` reported it. */
+	paymentReference: string;
+	/** When the trial ends and the first renewal is charged. */
+	trialEndsAt: string;
+	customerEmail: string;
+	currency: string;
+}
+
 export interface PaymentStatusResult {
 	status: "pending" | "succeeded" | "failed";
 	paymentReference?: string;
@@ -496,12 +530,6 @@ export interface PaymentStatusResult {
 	reason?: string;
 	/** Present when the payment is a subscription charge. */
 	subscription?: ProviderSubscriptionInfo;
-	/**
-	 * What the provider settled to each party of a split payment, when its
-	 * status lookup reports it (same shape as on `charge.succeeded`). Core
-	 * records it on an order the status check creates.
-	 */
-	splitSettlement?: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>["splitSettlement"];
 }
 
 /** A bank or mobile-money provider in a country, for payout onboarding. */
@@ -552,9 +580,10 @@ export interface CreatedPayoutAccount {
 }
 
 /**
- * How staff take payment at a counter: a prompt on the customer's phone, a
- * card terminal, or a payment link the customer opens on their own phone
- * (shown as a QR code, or shared by WhatsApp, SMS or email).
+ * How staff take payment at a counter: a prompt on the customer's phone
+ * (M-PESA and other mobile money), a card terminal, or a payment link the
+ * customer opens on their own phone (shown as a QR code, or shared by
+ * WhatsApp, SMS or email).
  */
 export type InPersonMethodType = "phone" | "terminal" | "link";
 
@@ -574,8 +603,9 @@ export interface StartInPersonPaymentInput {
 	amount: number;
 	currency: string;
 	/**
-	 * `email` is always set: the customer's, or the signed-in staff member's
-	 * when the customer gave none (some providers refuse a charge without one).
+	 * `email` is always set: the customer's, else the shop's email from
+	 * Settings, else the signed-in staff member's (some providers refuse a
+	 * charge without one).
 	 */
 	customer: { email: string; phone?: string };
 	method:
@@ -720,6 +750,16 @@ export interface PaymentProvider {
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
+	/**
+	 * Undo a cancel at period end before the period ends. Optional: the admin
+	 * offers "Keep subscription" only for providers that implement it.
+	 */
+	keepSubscription?(
+		ctx: PaymentProviderRuntimeContext,
+		input: ProviderSubscriptionActionInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<ProviderSubscriptionInfo>;
+
 	resumeSubscription?(
 		ctx: PaymentProviderRuntimeContext,
 		input: ProviderSubscriptionActionInput,
@@ -727,12 +767,24 @@ export interface PaymentProvider {
 	): Promise<ProviderSubscriptionInfo>;
 
 	/**
-	 * Undo a cancel-at-period-end before the period ends. Optional: the
-	 * admin only offers "Keep subscription" for providers that implement it.
+	 * What a card-check free trial charges to check the card, in minor units,
+	 * by currency (see `capabilities.subscriptionTrials`). Read by the
+	 * storefront to tell the shopper before they pay.
 	 */
-	keepSubscription?(
+	cardCheckAmounts?: Readonly<Record<string, number>>;
+
+	/**
+	 * Start the subscription for a card-check free trial (see
+	 * `capabilities.subscriptionTrials`), billing first at `trialEndsAt`.
+	 * Must be idempotent: called again for the same payment, return the
+	 * subscription already made. Throw {@link TrialNotPossibleError} when the
+	 * card can't be billed later (no reusable authorisation); core then
+	 * refunds the card check and cancels the trial order. Any other error is
+	 * retried.
+	 */
+	startTrialSubscription?(
 		ctx: PaymentProviderRuntimeContext,
-		input: ProviderSubscriptionActionInput,
+		input: StartTrialSubscriptionInput,
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo>;
 
@@ -793,6 +845,18 @@ export interface PaymentProvider {
 		country: string,
 		credentials: PaymentProviderCredentials,
 	): Promise<PaymentProviderBank[]>;
+
+	/**
+	 * ISO 3166-1 alpha-2 countries this store's account can pay vendors in.
+	 * Core lets a vendor choose only from these. Return `null` when the
+	 * provider cannot tell for this account; core then accepts any country
+	 * and leaves the refusal to the provider. A provider that omits the
+	 * method is treated the same way.
+	 */
+	listPayoutCountries?(
+		ctx: PaymentProviderRuntimeContext,
+		credentials: PaymentProviderCredentials,
+	): Promise<readonly string[] | null>;
 
 	/**
 	 * ISO 3166-1 alpha-2 countries where `resolvePayoutAccount` can confirm

@@ -20,14 +20,15 @@ import type {
 	PaymentProviderBank,
 	PaymentProviderCredentials,
 	PaymentProviderRuntimeContext,
+	PaymentProviderTerminal,
 	PaymentStatusResult,
 	ProviderSubscriptionActionInput,
 	ProviderSubscriptionInfo,
-	PaymentProviderTerminal,
 	RefundResult,
 	ResolvePayoutAccountInput,
 	StartInPersonPaymentInput,
 	StartInPersonPaymentResult,
+	StartTrialSubscriptionInput,
 	VerifyWebhookInput,
 	VerifyWebhookResult,
 } from "@dashcommerce/core/payment-provider";
@@ -36,6 +37,7 @@ import {
 	CurrencyNotSupportedError,
 	RefundRefusedError,
 	SubscriptionActionRefusedError,
+	TrialNotPossibleError,
 } from "@dashcommerce/core/payment-provider";
 import { PaystackApiError, type PaystackClientOptions, call, callEnvelope } from "./client";
 import { PAYSTACK_LOGO } from "./logo";
@@ -166,8 +168,9 @@ interface PaystackVerifyData {
 	/** A plan code, or a plan object, when the charge belongs to a plan. */
 	plan?: unknown;
 	plan_object?: unknown;
-	/** Present when the payment was split, as on `charge.success`. */
-	split?: PaystackWebhookEvent["data"]["split"];
+	metadata?: unknown;
+	authorization?: { authorization_code?: string; reusable?: boolean | number; channel?: string };
+	customer?: { customer_code?: string; email?: string };
 }
 
 interface PaystackRefundData {
@@ -417,87 +420,6 @@ function refundEvent(
 		providerRefundId: String(id),
 		status,
 		...(data?.transaction_reference ? { paymentReference: data.transaction_reference } : {}),
-		raw,
-	};
-}
-
-/**
- * Dispute webhooks. Paystack's docs name the events but do not show the
- * payload, so it is read defensively from the Dispute object's fields and
- * anything missing leaves the event unhandled rather than guessed.
- */
-interface PaystackDisputeWebhookData {
-	id?: number | string;
-	status?: string;
-	resolution?: string | null;
-	refund_amount?: number | null;
-	currency?: string;
-	dueAt?: string | null;
-	due_at?: string | null;
-	category?: string;
-	transaction?: { reference?: string; amount?: number; currency?: string };
-}
-
-const DISPUTE_EVENTS = new Set([
-	"charge.dispute.create",
-	"charge.dispute.remind",
-	"charge.dispute.resolve",
-]);
-
-/** `merchant-accepted` means the customer is refunded; `declined` means the shop keeps it. */
-const DISPUTE_RESOLUTION: Record<string, "won" | "lost"> = {
-	"merchant-accepted": "lost",
-	declined: "won",
-};
-
-function disputeEvent(
-	eventName: string,
-	data: PaystackDisputeWebhookData | undefined,
-	raw: unknown,
-): NormalizedPaymentEvent {
-	const unhandled: NormalizedPaymentEvent = {
-		type: "unhandled",
-		providerEventType: eventName,
-		raw,
-	};
-	const id = data?.id;
-	const reference = data?.transaction?.reference;
-	if ((typeof id !== "number" && typeof id !== "string") || String(id) === "" || !reference) {
-		return unhandled;
-	}
-	let status: "open" | "won" | "lost";
-	if (data?.resolution) {
-		const resolved = DISPUTE_RESOLUTION[data.resolution];
-		if (!resolved) return unhandled;
-		status = resolved;
-	} else if (eventName === "charge.dispute.resolve" || data?.status === "resolved") {
-		return unhandled;
-	} else {
-		status = "open";
-	}
-	const amount =
-		typeof data?.refund_amount === "number" && data.refund_amount > 0
-			? data.refund_amount
-			: data?.transaction?.amount;
-	const currency = data?.currency ?? data?.transaction?.currency;
-	if (typeof amount !== "number" || !currency) return unhandled;
-	const dueAt = data?.dueAt ?? data?.due_at;
-	const due = dueAt ? new Date(dueAt) : undefined;
-	return {
-		type: "dispute.updated",
-		providerId: "paystack",
-		// No event id from Paystack: the event name, dispute id and outcome
-		// stand in, as for refunds. The outcome keeps a later resolve that
-		// reverses an earlier one (lost, then won) from being skipped as a
-		// repeat, while a true redelivery is still deduped.
-		providerEventId: `${eventName}:${String(id)}:${status}`,
-		providerDisputeId: String(id),
-		paymentReference: reference,
-		status,
-		amount,
-		currency: currency.toUpperCase(),
-		...(data?.category ? { reason: data.category } : {}),
-		...(due && !Number.isNaN(due.getTime()) ? { dueAt: due.toISOString() } : {}),
 		raw,
 	};
 }
@@ -795,9 +717,10 @@ function coreIntervalFor(
 
 /**
  * The plan for a subscription checkout, or a clear refusal before Paystack is
- * called: one subscription line, no free trial, and an interval Paystack has.
+ * called: one subscription line, no vendor split, no coupon, and an interval
+ * Paystack has. `trial` when the subscription starts with a free trial.
  */
-function planFor(input: InitCheckoutInput): { name: string; interval: string } {
+function planFor(input: InitCheckoutInput): { name: string; interval: string; trial: boolean } {
 	// Core's tax and shipping lines recur with the product; only product
 	// lines count as subscriptions.
 	const recurring = input.lineItems.filter(
@@ -809,13 +732,10 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 			"Paystack takes one subscription per order. Check out each subscription on its own.",
 		);
 	}
-	if ((input.subscriptionTrialPeriodDays ?? 0) > 0) {
-		throw new CheckoutRefusedError(
-			"Paystack subscriptions can't start with a free trial. Remove the trial to sell this product with Paystack.",
-		);
-	}
 	if (input.allocations && input.allocations.length > 0) {
-		throw new CheckoutRefusedError("Paystack subscriptions can't be split between vendors.");
+		throw new CheckoutRefusedError(
+			"This subscription can't be bought online yet: it's sold by a vendor, and Paystack can't split a subscription. Please contact the shop.",
+		);
 	}
 	// Paystack charges the plan amount for the first payment too, so a first
 	// payment that differs from the renewal (a coupon discounts the first
@@ -830,10 +750,53 @@ function planFor(input: InitCheckoutInput): { name: string; interval: string } {
 	if (!paystack) {
 		const every = intervalCount === 1 ? `every ${interval}` : `every ${intervalCount} ${interval}s`;
 		throw new CheckoutRefusedError(
-			`Paystack can't bill ${every}. Choose daily, weekly, monthly, every 3 or 6 months, or yearly.`,
+			`This subscription can't be bought online yet: Paystack can't bill ${every}. Please contact the shop.`,
 		);
 	}
-	return { name: line.name, interval: paystack };
+	return {
+		name: line.name,
+		interval: paystack,
+		trial: (input.subscriptionTrialPeriodDays ?? 0) > 0,
+	};
+}
+
+// ── Free trials ───────────────────────────────────────────────────────────
+//
+// Paystack honours a start date only on subscriptions created by API
+// (POST /subscription), not on a plan paid through checkout. So a trial
+// checkout takes a small card check instead (card only: M-PESA gives no
+// reusable authorisation), core refunds it, and startTrialSubscription
+// subscribes the card with start_date at the trial's end. Paystack's own
+// guide for saving a card does the same: charge a little, then refund it.
+
+/**
+ * The card check, per currency, in minor units: at or above Paystack's
+ * recommended minimum for saving a card (KES 3, NGN 50, GHS 0.10, ZAR 1,
+ * USD 2) and its smallest refund (KES 5 in test mode).
+ */
+const CARD_CHECK_AMOUNTS: Record<string, number> = {
+	KES: 1000,
+	NGN: 10000,
+	GHS: 100,
+	ZAR: 500,
+	USD: 200,
+};
+
+/** The plan a trial's card check subscribes to, carried on the check's metadata. */
+const TRIAL_PLAN_KEY = "trialPlanCode";
+
+function cardCheckAmount(currency: string): number {
+	const amount = CARD_CHECK_AMOUNTS[currency];
+	if (!amount) {
+		throw new CheckoutRefusedError(
+			`This subscription can't be bought online yet: Paystack free trials aren't available in ${currency}. Please contact the shop.`,
+		);
+	}
+	return amount;
+}
+
+function isReusable(value: unknown): boolean {
+	return value === true || value === 1;
 }
 
 /** A plan code from a charge or verify payload: an object with `plan_code`, or the code itself. */
@@ -881,6 +844,8 @@ interface PaystackSubscriptionRow {
 	amount?: number;
 	next_payment_date?: string | null;
 	createdAt?: string;
+	/** Paid charges so far; 0 while a free trial runs. */
+	payments_count?: number;
 	plan?: { plan_code?: string; interval?: string; currency?: string } | number;
 }
 
@@ -977,9 +942,20 @@ function subscriptionInfo(
 	const plan = typeof row.plan === "object" ? row.plan : undefined;
 	const interval = coreIntervalFor(plan?.interval);
 	const nextPayment = isoDate(row.next_payment_date);
+	// Paystack calls a subscription with a start date "active" before its
+	// first charge (checked in test mode, 12 Dec 2026): nothing paid yet and
+	// a first charge still to come is a free trial.
+	const trialEndsAt =
+		row.status === "active" &&
+		row.payments_count === 0 &&
+		nextPayment &&
+		Date.parse(nextPayment) > Date.now()
+			? nextPayment
+			: undefined;
 	return {
 		providerSubscriptionId: planCode,
 		...subscriptionStatusOf(row.status),
+		...(trialEndsAt ? { status: "trialing" as const, trialEndsAt } : {}),
 		...(row.subscription_code ? { providerSubscriptionRef: row.subscription_code } : {}),
 		...(row.email_token ? { providerSubscriptionToken: row.email_token } : {}),
 		...(nextPayment ? { currentPeriodEnd: nextPayment } : {}),
@@ -1255,7 +1231,10 @@ async function startTerminalPayment(
 	const customer = await call<{ customer_code?: string }>(ctx, {
 		client,
 		path: "/customer",
-		body: { email: input.customer.email, ...(input.customer.phone ? { phone: input.customer.phone } : {}) },
+		body: {
+			email: input.customer.email,
+			...(input.customer.phone ? { phone: input.customer.phone } : {}),
+		},
 	});
 	if (!customer.customer_code) throw new Error("Paystack returned no customer code");
 	const request = await call<PaystackPaymentRequestData>(ctx, {
@@ -1307,7 +1286,9 @@ function paymentRequestSuccessEvent(data: unknown, raw: unknown): NormalizedPaym
 	if (!code.startsWith(PAYMENT_REQUEST_PREFIX)) return unhandled;
 	const metaDraft = metadataOf(d.metadata)?.orderDraftId;
 	const described =
-		typeof d.description === "string" ? /order draft ([0-9a-f]{32})\b/.exec(d.description)?.[1] : undefined;
+		typeof d.description === "string"
+			? /order draft ([0-9a-f]{32})\b/.exec(d.description)?.[1]
+			: undefined;
 	const orderDraftId =
 		typeof metaDraft === "string" && /^[0-9a-f]{32}$/.test(metaDraft) ? metaDraft : described;
 	const amount =
@@ -1318,7 +1299,8 @@ function paymentRequestSuccessEvent(data: unknown, raw: unknown): NormalizedPaym
 				: undefined;
 	const currency = typeof d.currency === "string" ? d.currency.trim().toUpperCase() : "";
 	if (!orderDraftId || amount === undefined || !currency) return unhandled;
-	const customer = d.customer && typeof d.customer === "object" ? (d.customer as Record<string, unknown>) : {};
+	const customer =
+		d.customer && typeof d.customer === "object" ? (d.customer as Record<string, unknown>) : {};
 	return {
 		type: "charge.succeeded",
 		orderDraftId,
@@ -1330,6 +1312,87 @@ function paymentRequestSuccessEvent(data: unknown, raw: unknown): NormalizedPaym
 		currency,
 		customer: { email: typeof customer.email === "string" ? customer.email : "" },
 		channel: "Terminal",
+		raw,
+	};
+}
+
+/**
+ * Dispute webhooks. Paystack's docs name the events but do not show the
+ * payload, so it is read defensively from the Dispute object's fields and
+ * anything missing leaves the event unhandled rather than guessed.
+ */
+interface PaystackDisputeWebhookData {
+	id?: number | string;
+	status?: string;
+	resolution?: string | null;
+	refund_amount?: number | null;
+	currency?: string;
+	dueAt?: string | null;
+	due_at?: string | null;
+	category?: string;
+	transaction?: { reference?: string; amount?: number; currency?: string };
+}
+
+const DISPUTE_EVENTS = new Set([
+	"charge.dispute.create",
+	"charge.dispute.remind",
+	"charge.dispute.resolve",
+]);
+
+/** `merchant-accepted` means the customer is refunded; `declined` means the shop keeps it. */
+const DISPUTE_RESOLUTION: Record<string, "won" | "lost"> = {
+	"merchant-accepted": "lost",
+	declined: "won",
+};
+
+function disputeEvent(
+	eventName: string,
+	data: PaystackDisputeWebhookData | undefined,
+	raw: unknown,
+): NormalizedPaymentEvent {
+	const unhandled: NormalizedPaymentEvent = {
+		type: "unhandled",
+		providerEventType: eventName,
+		raw,
+	};
+	const id = data?.id;
+	const reference = data?.transaction?.reference;
+	if ((typeof id !== "number" && typeof id !== "string") || String(id) === "" || !reference) {
+		return unhandled;
+	}
+	let status: "open" | "won" | "lost";
+	if (data?.resolution) {
+		const resolved = DISPUTE_RESOLUTION[data.resolution];
+		if (!resolved) return unhandled;
+		status = resolved;
+	} else if (eventName === "charge.dispute.resolve" || data?.status === "resolved") {
+		return unhandled;
+	} else {
+		status = "open";
+	}
+	const amount =
+		typeof data?.refund_amount === "number" && data.refund_amount > 0
+			? data.refund_amount
+			: data?.transaction?.amount;
+	const currency = data?.currency ?? data?.transaction?.currency;
+	if (typeof amount !== "number" || !currency) return unhandled;
+	const dueAt = data?.dueAt ?? data?.due_at;
+	const due = dueAt ? new Date(dueAt) : undefined;
+	return {
+		type: "dispute.updated",
+		providerId: "paystack",
+		// No event id from Paystack: the event name, dispute id and outcome
+		// stand in, as for refunds. The outcome keeps a later resolve that
+		// reverses an earlier one (lost, then won) from being skipped as a
+		// repeat, while a true redelivery is still deduped.
+		providerEventId: `${eventName}:${String(id)}:${status}`,
+		providerDisputeId: String(id),
+		paymentReference: reference,
+		status,
+		amount,
+		currency: currency.toUpperCase(),
+		...(data?.category ? { reason: data.category } : {}),
+		...(due && !Number.isNaN(due.getTime()) ? { dueAt: due.toISOString() } : {}),
 		raw,
 	};
 }
@@ -1371,7 +1434,10 @@ export const paystackPaymentProvider: PaymentProvider = {
 		splits: true,
 		// Disabling stops renewals; the paid period stays (see cancelSubscription).
 		subscriptionCancel: "period_end",
+		// A small card check, refunded, then a subscription with a start date.
+		subscriptionTrials: "card_check",
 	},
+	cardCheckAmounts: CARD_CHECK_AMOUNTS,
 
 	logo: PAYSTACK_LOGO,
 	description: "Card and M-Pesa payments for African shoppers, settled in your local currency.",
@@ -1382,6 +1448,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 	// In Kenya and South Africa a vendor's payout account is created
 	// without a confirmed name and saved unverified.
 	payoutVerificationCountries: ["NG", "GH"],
+	listPayoutCountries: accountPayoutCountries,
 
 	// Counter sales: an M-PESA prompt on the customer's phone, Paystack's
 	// own checkout page opened on their phone (a QR code or shared link), or
@@ -1444,6 +1511,8 @@ export const paystackPaymentProvider: PaymentProvider = {
 		const checkoutRef = paystackReferenceFor(input.orderDraftId);
 
 		let data: PaystackInitializeData;
+		// Checked before the plan is created, so a refusal creates nothing.
+		const cardCheck = plan?.trial ? cardCheckAmount(currency) : undefined;
 		try {
 			// One plan per subscription, for the renewal amount (the items,
 			// their tax and shipping), which planFor has checked equals the
@@ -1467,20 +1536,36 @@ export const paystackPaymentProvider: PaymentProvider = {
 			data = await call<PaystackInitializeData>(ctx, {
 				client,
 				path: "/transaction/initialize",
-				body: {
-					email,
-					amount: input.amount,
-					currency,
-					reference: checkoutRef,
-					callback_url: paystackCallbackUrl(input.successUrl),
-					metadata: {
-						...input.metadata,
-						orderDraftId: input.orderDraftId,
-					},
-					...(channels ? { channels } : {}),
-					...(split ? { split } : {}),
-					...(planCode ? { plan: planCode } : {}),
-				},
+				body: cardCheck
+					? {
+							// A trial's card check: no plan, so Paystack doesn't subscribe
+							// (and bill) now; startTrialSubscription does, with a start date.
+							email,
+							amount: cardCheck,
+							currency,
+							reference: checkoutRef,
+							callback_url: paystackCallbackUrl(input.successUrl),
+							metadata: {
+								...input.metadata,
+								orderDraftId: input.orderDraftId,
+								[TRIAL_PLAN_KEY]: planCode,
+							},
+							channels: ["card"],
+						}
+					: {
+							email,
+							amount: input.amount,
+							currency,
+							reference: checkoutRef,
+							callback_url: paystackCallbackUrl(input.successUrl),
+							metadata: {
+								...input.metadata,
+								orderDraftId: input.orderDraftId,
+							},
+							...(channels ? { channels } : {}),
+							...(split ? { split } : {}),
+							...(planCode ? { plan: planCode } : {}),
+						},
 			});
 		} catch (err) {
 			// An account not enabled for the currency (Paystack answers 403
@@ -1498,17 +1583,20 @@ export const paystackPaymentProvider: PaymentProvider = {
 			throw err;
 		}
 
+		const trial = cardCheck ? { cardCheck: { amount: cardCheck } } : {};
 		if (input.checkoutStyle === "on_page") {
 			return {
 				kind: "on_page",
 				checkoutReference: data.reference,
 				client: { accessCode: data.access_code },
+				...trial,
 			};
 		}
 		return {
 			kind: "redirect",
 			redirectUrl: data.authorization_url,
 			checkoutReference: data.reference,
+			...trial,
 		};
 	},
 
@@ -1546,10 +1634,6 @@ export const paystackPaymentProvider: PaymentProvider = {
 			return refundEvent(event.event, event.data as unknown as PaystackRefundWebhookData, event);
 		}
 
-		if (DISPUTE_EVENTS.has(event.event)) {
-			return disputeEvent(event.event, event.data as unknown as PaystackDisputeWebhookData, event);
-		}
-
 		if (event.event.startsWith("subscription.") || event.event === "invoice.payment_failed") {
 			return subscriptionEvent(
 				event.event,
@@ -1560,6 +1644,10 @@ export const paystackPaymentProvider: PaymentProvider = {
 
 		if (event.event === "paymentrequest.success") {
 			return paymentRequestSuccessEvent(event.data, event);
+		}
+
+		if (DISPUTE_EVENTS.has(event.event)) {
+			return disputeEvent(event.event, event.data as unknown as PaystackDisputeWebhookData, event);
 		}
 
 		// Paystack documents `charge.success` for completed payments. It has no
@@ -1712,16 +1800,11 @@ export const paystackPaymentProvider: PaymentProvider = {
 			}
 		}
 		const planCode = planCodeOf(data.plan, data.plan_object);
-		const splitSettlement =
-			status === "succeeded" && data.currency
-				? splitSettlementFrom(data.split, data.currency.toUpperCase())
-				: undefined;
 		return {
 			status: status ?? "pending",
 			paymentReference: data.reference,
 			amount: data.amount,
 			currency: data.currency?.toUpperCase(),
-			...(splitSettlement ? { splitSettlement } : {}),
 			reason: status ? data.gateway_response : `Unrecognised Paystack status: ${data.status}`,
 			...(planCode
 				? {
@@ -1755,11 +1838,17 @@ export const paystackPaymentProvider: PaymentProvider = {
 	 */
 	async cancelSubscription(
 		ctx: PaymentProviderRuntimeContext,
-		input: { providerSubscriptionId: string; atPeriodEnd?: boolean },
+		input: ProviderSubscriptionActionInput & { atPeriodEnd?: boolean },
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo> {
 		const client = toPaystackClient(credentials);
-		const row = await subscriptionAction(ctx, client, input.providerSubscriptionId, "disable");
+		const row = await subscriptionAction(
+			ctx,
+			client,
+			input.providerSubscriptionId,
+			"disable",
+			input,
+		);
 		const paidUntil = isoDate(row.next_payment_date);
 		return {
 			...subscriptionInfo(input.providerSubscriptionId, row),
@@ -1769,23 +1858,67 @@ export const paystackPaymentProvider: PaymentProvider = {
 		};
 	},
 
-	async resumeSubscription(
+	// No resumeSubscription: Paystack won't re-enable a subscription once it
+	// has been disabled ("Subscription has been cancelled, and cannot be
+	// reactivated"), so core offers no Resume for Paystack subscriptions.
+
+	/**
+	 * Subscribe the card that paid a trial's card check to the trial's plan,
+	 * first billed when the trial ends. The plan code rides on the check's
+	 * metadata. A plan already holding a subscription (a retry after the
+	 * create went through) returns that one instead of making a second.
+	 */
+	async startTrialSubscription(
 		ctx: PaymentProviderRuntimeContext,
-		input: ProviderSubscriptionActionInput,
+		input: StartTrialSubscriptionInput,
 		credentials: PaymentProviderCredentials,
 	): Promise<ProviderSubscriptionInfo> {
 		const client = toPaystackClient(credentials);
-		const row = await subscriptionAction(ctx, client, input.providerSubscriptionId, "enable");
+		const check = await call<PaystackVerifyData>(ctx, {
+			client,
+			method: "GET",
+			path: `/transaction/verify/${encodeURIComponent(input.paymentReference)}`,
+		});
+		if (check.status !== "success") {
+			throw new Error(`Paystack reports the card check as ${check.status}`);
+		}
+		const planCode = metadataOf(check.metadata)?.[TRIAL_PLAN_KEY];
+		if (typeof planCode !== "string" || !planCode.startsWith("PLN_")) {
+			throw new Error("The card check names no Paystack plan");
+		}
+		const auth = check.authorization;
+		if (!auth?.authorization_code || !isReusable(auth.reusable)) {
+			throw new TrialNotPossibleError(
+				"Paystack can't charge this card again, so the trial can't start",
+			);
+		}
+
+		let existing: PaystackSubscriptionRow | undefined;
+		try {
+			existing = await subscriptionForPlan(ctx, client, planCode);
+		} catch (err) {
+			if (!(err instanceof SubscriptionActionRefusedError)) throw err;
+		}
+		const row =
+			existing ??
+			(await call<PaystackSubscriptionRow>(ctx, {
+				client,
+				path: "/subscription",
+				body: {
+					customer: check.customer?.customer_code || check.customer?.email || input.customerEmail,
+					plan: planCode,
+					authorization: auth.authorization_code,
+					start_date: input.trialEndsAt,
+				},
+			}));
+		const info = subscriptionInfo(planCode, row);
 		return {
-			...subscriptionInfo(input.providerSubscriptionId, row),
-			status: "active",
-			cancelAtPeriodEnd: false,
+			...info,
+			status: "trialing",
+			trialEndsAt: isoDate(row.next_payment_date) ?? input.trialEndsAt,
+			...(info.currency ? {} : { currency: input.currency.toUpperCase() }),
 		};
 	},
-
-	// No keepSubscription: Paystack refuses to re-enable a non-renewing
-	// subscription ("Subscription has been cancelled, and cannot be
-	// reactivated"), so a cancellation at period end can't be undone here.
 
 	async refund(
 		ctx: PaymentProviderRuntimeContext,
@@ -1810,7 +1943,7 @@ export const paystackPaymentProvider: PaymentProvider = {
 			throw new Error("Paystack refund requires paymentReference");
 		}
 		if (transactionRef.startsWith(PAYMENT_REQUEST_PREFIX)) {
-			throw new RefundRefusedError(
+			throw new Error(
 				"This counter sale was paid on a Paystack terminal; refund it in your Paystack dashboard",
 			);
 		}

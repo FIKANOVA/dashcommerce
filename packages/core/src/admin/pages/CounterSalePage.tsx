@@ -13,7 +13,18 @@
  */
 
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Card, Input, Loading, Select, Table, confirm, usePluginAPI } from "../kit";
+import {
+	AdminApiError,
+	Alert,
+	Button,
+	Card,
+	Input,
+	Loading,
+	Select,
+	Table,
+	confirm,
+	usePluginAPI,
+} from "../kit";
 import { format as formatMoney, type Money } from "../../money";
 import { type ShareInput, smsLink, whatsAppLink } from "../counter-share";
 import { encodeQr, qrPath } from "../qr";
@@ -82,8 +93,7 @@ interface SaleState {
 
 /** HTTP status of a failed admin API call, when it has one. */
 function errorStatus(err: unknown): number | undefined {
-	const status = (err as { status?: unknown } | null)?.status;
-	return typeof status === "number" ? status : undefined;
+	return err instanceof AdminApiError ? err.status : undefined;
 }
 
 /** A 4xx other than 409/429 won't change by asking again. */
@@ -223,13 +233,13 @@ export function ShareLink({ sale, share, email }: { sale: SaleState; share: Shar
 					Copy link
 				</Button>
 			</div>
-			<p role="status" style={{ margin: 0, color: T.textMuted, fontSize: 13 }}>
+			<output style={{ display: "block", margin: 0, color: T.textMuted, fontSize: 13 }}>
 				{copied === "yes"
 					? "Link copied."
 					: copied === "no"
 						? "Couldn't copy; select the link above and copy it."
 						: "WhatsApp and SMS open on this device with the message ready; nothing is sent until you tap send."}
-			</p>
+			</output>
 			{sale.linkEmailed !== undefined && (
 				<p style={{ margin: 0, color: T.textMuted, fontSize: 13 }}>
 					{sale.linkEmailed
@@ -283,6 +293,8 @@ export function CounterSalePage() {
 	const [counterOff, setCounterOff] = useState(false);
 
 	const [query, setQuery] = useState("");
+	// Bumped by New sale, so the list shows stock after the last sale.
+	const [listVersion, setListVersion] = useState(0);
 	const [results, setResults] = useState<ProductRow[]>([]);
 	const [searching, setSearching] = useState(false);
 
@@ -323,7 +335,8 @@ export function CounterSalePage() {
 			});
 	}, [api, wantedCurrency]);
 
-	// Debounced product search.
+	// Debounced product search, run again by New sale (listVersion).
+	// biome-ignore lint/correctness/useExhaustiveDependencies: listVersion reloads the list after a sale
 	useEffect(() => {
 		if (!setup?.available) return;
 		const controller = new AbortController();
@@ -343,7 +356,7 @@ export function CounterSalePage() {
 			clearTimeout(timer);
 			controller.abort();
 		};
-	}, [api, query, setup]);
+	}, [api, query, setup, listVersion]);
 
 	const stopPolling = useCallback(() => {
 		if (pollTimer.current) clearTimeout(pollTimer.current);
@@ -502,6 +515,7 @@ export function CounterSalePage() {
 		setEmail("");
 		setCustomerPhone("");
 		setSaleError(null);
+		setListVersion((v) => v + 1);
 	}
 
 	if (counterOff) {

@@ -84,8 +84,9 @@ function shop(opts: ShopOptions = {}) {
 				ZAR: { amount: 22_000 },
 				USD: { amount: 1_200 },
 			},
-			virtual: true,
-			manage_stock: false,
+			is_virtual: true,
+			manage_stock: true,
+			stock_quantity: 10,
 		},
 	});
 	// A vendor's product.
@@ -96,7 +97,7 @@ function shop(opts: ShopOptions = {}) {
 			title: "Vendor cap",
 			type: "simple",
 			prices: { KES: { amount: 100_000 } },
-			virtual: true,
+			is_virtual: true,
 			manage_stock: false,
 			vendor_id: "v1",
 		},
@@ -477,29 +478,21 @@ describe("vendor products at the counter", () => {
 		expect(started[0]?.platformRemainderMinor).toBe(170_000);
 	});
 
-	it("records the vendor's share on the order when the status check creates it first", async () => {
+	it("records the provider's split from the webhook that follows the status check", async () => {
 		const { ctx, getCol, setLive } = shop({ splitMethods: ["link"] });
 		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, { input: VENDOR_SALE });
 		const draft = String(res.body.orderDraftId);
-		// The provider reports no settlement: the shares core sent are recorded.
 		setLive({ status: "succeeded", amount: 260_000, currency: "KES" });
 		expect((await status(ctx, draft)).body.status).toBe("paid");
-		const order = Array.from(getCol("orders").values())[0] as Order;
-		expect(order.providerSplits).toMatchObject({
-			providerId: "mock",
-			allocations: [
-				{ vendorId: "v1", accountReference: "ACCT_v1", amount: { amount: 90_000, currency: "KES" } },
-			],
-			platformRemainder: { amount: 170_000, currency: "KES" },
-		});
-	});
+		// The status lookup reports no split, so the order has none yet.
+		expect((Array.from(getCol("orders").values())[0] as Order).providerSplits).toBeUndefined();
 
-	it("prefers the settlement the provider reports when the status check creates the order", async () => {
-		const { ctx, getCol, setLive } = shop({ splitMethods: ["link"] });
-		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, { input: VENDOR_SALE });
-		const draft = String(res.body.orderDraftId);
-		setLive({
-			status: "succeeded",
+		const payload = JSON.stringify({
+			id: "evt_vendor_1",
+			type: "charge.succeeded",
+			orderDraftId: draft,
+			paymentReference: `mock_counter_${draft}`,
+			checkoutReference: `mock_counter_${draft}`,
 			amount: 260_000,
 			currency: "KES",
 			splitSettlement: {
@@ -509,9 +502,13 @@ describe("vendor products at the counter", () => {
 				currency: "KES",
 			},
 		});
-		await status(ctx, draft);
-		const order = Array.from(getCol("orders").values())[0] as Order;
-		expect(order.providerSplits).toMatchObject({
+		const late = await deliverWebhook(ctx, payload, { "x-mock-signature": "test-secret" });
+		expect(await late.json()).toMatchObject({ duplicate: true });
+
+		const orders = Array.from(getCol("orders").values()) as Order[];
+		expect(orders).toHaveLength(1);
+		expect(orders[0]?.providerSplits).toMatchObject({
+			providerId: "mock",
 			allocations: [{ vendorId: "v1", amount: { amount: 90_000, currency: "KES" } }],
 			platformRemainder: { amount: 166_100, currency: "KES" },
 			providerFee: { amount: 3_900, currency: "KES" },

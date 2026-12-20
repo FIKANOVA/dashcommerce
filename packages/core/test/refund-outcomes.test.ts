@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import type { PluginContext, RouteContext } from "emdash";
+import { recordRefundFromWebhook } from "../src/orders/refund";
 import {
 	type PaymentProvider,
 	RefundRefusedError,
@@ -16,11 +17,11 @@ import {
 	registerPaymentProvider,
 	resetPaymentProviders,
 } from "../src/payment-provider";
-import { recordRefundFromWebhook } from "../src/orders/refund";
 import { adminApiRoutes } from "../src/routes/admin-api";
 import type { Order } from "../src/types";
 import {
 	ADMIN_USER,
+	EDITOR_USER,
 	deliverWebhook,
 	makeRouteContext,
 	startCheckout,
@@ -44,7 +45,43 @@ const settings = {
  */
 type Next = "ok" | "refuse" | "timeout" | "lost";
 
-async function paidOrder() {
+/** Swap the harness's read-only catalogue for one that tracks stock. */
+function trackStock(
+	ctx: PluginContext,
+	getCol: (name: string) => Map<string, unknown>,
+	kvStore: Map<string, unknown>,
+	start: number,
+) {
+	// Stock-tracked checkout lists cart locks by key prefix.
+	(ctx.kv as unknown as { list: unknown }).list = async (prefix: string) =>
+		Array.from(kvStore.entries())
+			.filter(([key]) => key.startsWith(prefix))
+			.map(([key, value]) => ({ key, value }));
+	const data: Record<string, unknown> = {
+		title: "Matchday ticket",
+		type: "simple",
+		prices: { KES: { amount: 150000 } },
+		is_virtual: true,
+		manage_stock: true,
+		stock_quantity: start,
+	};
+	(ctx as unknown as { content: unknown }).content = {
+		async get(collection: string, id: string) {
+			return collection === "products" && id === "prod_ticket"
+				? { id, status: "published", data }
+				: null;
+		},
+		async update(_collection: string, _id: string, patch: Record<string, unknown>) {
+			Object.assign(data, patch);
+		},
+	};
+	return () => {
+		const row = getCol("stock_levels").get("p:prod_ticket") as { onHand?: number } | undefined;
+		return row?.onHand ?? (data.stock_quantity as number);
+	};
+}
+
+async function paidOrder(opts: { stock?: number } = {}) {
 	const created = new Map<string, number>();
 	let calls = 0;
 	const script: Next[] = [];
@@ -69,7 +106,11 @@ async function paidOrder() {
 	};
 	registerPaymentProvider(provider);
 
-	const { ctx, getCol } = makeRouteContext(settings);
+	const { ctx, getCol, kvStore } = makeRouteContext(settings);
+	const stock =
+		opts.stock === undefined
+			? () => undefined
+			: trackStock(ctx, getCol as (name: string) => Map<string, unknown>, kvStore, opts.stock);
 	const draftId = await startCheckout(ctx, `sess_${Math.random()}`);
 	const paid = await deliverWebhook(
 		ctx,
@@ -90,6 +131,7 @@ async function paidOrder() {
 		getCol,
 		order,
 		created,
+		stock,
 		calls: () => calls,
 		next: (...steps: Next[]) => script.push(...steps),
 	};
@@ -102,6 +144,24 @@ async function refund(ctx: PluginContext, orderId: string, input: Record<string,
 		user: ADMIN_USER,
 	} as unknown as RouteContext;
 	const res = (await adminApiRoutes["admin/orders/refund"].handler(routeCtx, ctx)) as Response;
+	return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+async function discard(
+	ctx: PluginContext,
+	orderId: string,
+	input: Record<string, unknown>,
+	user = ADMIN_USER,
+) {
+	const routeCtx = {
+		request: new Request(`http://test/admin/orders/refund-hold/discard?id=${orderId}`, {
+			method: "POST",
+		}),
+		input,
+		user,
+	} as unknown as RouteContext;
+	const handler = adminApiRoutes["admin/orders/refund-hold/discard"].handler;
+	const res = (await handler(routeCtx, ctx)) as Response;
 	return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
@@ -289,6 +349,39 @@ describe("refund outcomes", () => {
 			expect((await detail(ctx, order.id)).unconfirmedRefund).toBeNull();
 		});
 
+		it("restocks once when the admin asked for Restock", async () => {
+			const { ctx, order, getCol, next, stock } = await paidOrder({ stock: 10 });
+			expect(stock()).toBe(9);
+			next("lost", "ok", "ok");
+			const ask = { amount: 150_000, refundRequestId: "refund:restock", restock: true };
+			await refund(ctx, order.id, ask);
+			await webhookRecords(ctx, getCol, "refund:restock", 150_000, true);
+			expect(stock()).toBe(9);
+
+			const retry = await refund(ctx, order.id, ask);
+			expect(retry.status).toBe(200);
+			expect(retry.body.refund).toMatchObject({ restocked: true });
+			expect(stock()).toBe(10);
+
+			// Pressed again: the same refund, and the stock goes back only once.
+			expect((await refund(ctx, order.id, ask)).status).toBe(200);
+			expect(stock()).toBe(10);
+			expect(getCol("refunds").size).toBe(1);
+		});
+
+		it("leaves the stock alone when the admin didn't ask for Restock", async () => {
+			const { ctx, order, getCol, next, stock } = await paidOrder({ stock: 10 });
+			next("lost", "ok");
+			const ask = { amount: 150_000, refundRequestId: "refund:keep" };
+			await refund(ctx, order.id, ask);
+			await webhookRecords(ctx, getCol, "refund:keep", 150_000, true);
+
+			const retry = await refund(ctx, order.id, ask);
+			expect(retry.status).toBe(200);
+			expect(retry.body.refund).toMatchObject({ restocked: false });
+			expect(stock()).toBe(9);
+		});
+
 		it("links an untagged webhook row instead of locking the order", async () => {
 			// A refund made before refunds carried their request id.
 			const { ctx, order, getCol, next } = await paidOrder();
@@ -306,9 +399,85 @@ describe("refund outcomes", () => {
 		});
 	});
 
+	it("keeps the held refund's lines and sends them again on a retry that leaves them out", async () => {
+		const { ctx, order, getCol, next } = await paidOrder();
+		const itemId = Array.from(getCol("order_items").keys())[0] as string;
+		const lines = [{ orderItemId: itemId, quantity: 1, amount: 10_000, currency: "KES" }];
+		next("timeout", "ok");
+		const first = await refund(ctx, order.id, {
+			amount: 10_000,
+			refundRequestId: "refund:lines",
+			lineItemRefunds: lines,
+		});
+		expect(first.status).toBe(409);
+		expect((await detail(ctx, order.id)).unconfirmedRefund).toMatchObject({
+			lineItemRefunds: lines,
+		});
+
+		const retry = await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:lines" });
+		expect(retry.status).toBe(200);
+		expect(retry.body.refund).toMatchObject({
+			lineItemRefunds: [{ orderItemId: itemId, quantity: 1 }],
+		});
+	});
+
+	describe("discarding a hold", () => {
+		it("ends the hold, so a new refund can be issued", async () => {
+			const { ctx, order, next, calls } = await paidOrder();
+			next("timeout", "ok");
+			await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:stuck" });
+
+			const res = await discard(ctx, order.id, { refundRequestId: "refund:stuck" });
+			expect(res.status).toBe(200);
+			expect(res.body.unconfirmedRefund).toBeNull();
+			expect((await detail(ctx, order.id)).unconfirmedRefund).toBeNull();
+			expect(calls()).toBe(1);
+
+			const fresh = await refund(ctx, order.id, { amount: 5_000, refundRequestId: "refund:new" });
+			expect(fresh.status).toBe(200);
+		});
+
+		it("leaves a different held refund alone and names it", async () => {
+			const { ctx, order, next } = await paidOrder();
+			next("timeout");
+			await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:held" });
+
+			const res = await discard(ctx, order.id, { refundRequestId: "refund:other" });
+			expect(res.status).toBe(409);
+			expect(res.body.error).toMatchObject({
+				code: "REFUND_UNCONFIRMED",
+				refundRequestId: "refund:held",
+			});
+			expect((await detail(ctx, order.id)).unconfirmedRefund).toMatchObject({
+				refundRequestId: "refund:held",
+			});
+		});
+
+		it("answers with no hold when there is none, and needs a request id", async () => {
+			const { ctx, order } = await paidOrder();
+			const res = await discard(ctx, order.id, { refundRequestId: "refund:none" });
+			expect(res.status).toBe(200);
+			expect(res.body.unconfirmedRefund).toBeNull();
+			expect((await discard(ctx, order.id, {})).status).toBe(400);
+		});
+
+		it("is for admins only", async () => {
+			const { ctx, order, next } = await paidOrder();
+			next("timeout");
+			await refund(ctx, order.id, { amount: 10_000, refundRequestId: "refund:mine" });
+			const res = await discard(ctx, order.id, { refundRequestId: "refund:mine" }, EDITOR_USER);
+			expect(res.status).toBe(403);
+			expect((await detail(ctx, order.id)).unconfirmedRefund).not.toBeNull();
+		});
+	});
+
 	it("keeps 400 for bad input and 404 for an unknown order", async () => {
-		const { ctx, order } = await paidOrder();
+		const { ctx, order, calls } = await paidOrder();
 		expect((await refund(ctx, order.id, { amount: "10" })).status).toBe(400);
+		expect((await refund(ctx, order.id, { amount: 10.5 })).status).toBe(400);
+		expect((await refund(ctx, order.id, { amount: 2 ** 53 })).status).toBe(400);
+		expect((await refund(ctx, order.id, { amount: 0 })).status).toBe(400);
+		expect(calls()).toBe(0);
 		expect((await refund(ctx, "no_such_order", { amount: 100 })).status).toBe(404);
 	});
 });

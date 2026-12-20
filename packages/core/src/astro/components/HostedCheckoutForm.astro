@@ -3,13 +3,9 @@
  * Hosted checkout form — redirects to Stripe Checkout.
  *
  * Flow, server-side of Stripe:
- *   1. Customer picks the ship-to country by name, from the countries the
- *      shop's zones cover. The form then asks for the region when a zone
- *      names regions in that country, the area (town or estate) when a
- *      zone lists areas there, and offers an optional postcode where a zone
- *      lists postcodes. The postcode never blocks: without one the shopper
- *      gets the country, region or area rates, pickup included. Changing
- *      any of them once rates show re-quotes shipping.
+ *   1. Customer picks ship-to country (+ postal code, if they have one,
+ *      the region, when a shipping zone names regions in that country, and
+ *      the area, when a zone lists areas there).
  *   2. Storefront fetches `cart/shipping-methods` and shows radio options.
  *   3. Customer picks a method; storefront calls `cart/shipping-method`.
  *   4. Customer clicks "Pay with Stripe" → `checkout/create-session`
@@ -24,6 +20,10 @@
  * Pay button. A local pickup method shows where and when to collect,
  * and the form stops asking for a delivery address.
  */
+import { COUNTRY_TABLE } from "../countries";
+import { scriptJson, t } from "../storefront-text";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
+
 export interface Props {
   /** When true, the customer's cart is all digital — skip the ship-to step. */
   digitalOnly?: boolean;
@@ -45,10 +45,14 @@ export interface Props {
   onPage?: boolean;
   /**
    * ISO-2 country the form starts on, usually the shop's own. Without it
-   * the ship-to country starts on "US", as before, and a digital order's
-   * country starts empty.
+   * both country dropdowns start on "US".
    */
   defaultCountry?: string;
+  /**
+   * The provider's card-check amounts by currency, when it starts free
+   * trials with a card check. A cart with a trial then says so above Pay.
+   */
+  cardCheckAmounts?: Readonly<Record<string, number>>;
 }
 const {
   digitalOnly = false,
@@ -58,31 +62,72 @@ const {
   collectsDetails = true,
   onPage = false,
   defaultCountry,
+  cardCheckAmounts,
 } = Astro.props;
+const selectedCountry = (defaultCountry ?? "US").toUpperCase();
 const isStripe = providerId === "stripe";
-const startCountry = defaultCountry ?? "US";
-/** The start country's name, so the dropdown reads well before the list loads. */
-const startCountryName = (() => {
-  try {
-    return new Intl.DisplayNames(["en"], { type: "region" }).of(startCountry) ?? startCountry;
-  } catch {
-    return startCountry;
-  }
-})();
 const hasProviderChoice = providerChoices.length > 1;
-const payAction = hasProviderChoice ? "Continue to payment →" : `Pay with ${providerLabel} →`;
+const text = await loadStorefrontTextOverrides();
+const addressKind = digitalOnly
+  ? t("checkout.addressKindBilling", text)
+  : t("checkout.addressKindFull", text);
+const payAction = hasProviderChoice
+  ? t("checkout.continueToPayment", text)
+  : t("checkout.payWith", text, { provider: providerLabel });
 const payHint = hasProviderChoice
-  ? "Your selected provider will open a secure payment page."
+  ? t("checkout.payHintChoice", text)
   : onPage
-  ? `${providerLabel} opens over this page to take payment. We never see your card or mobile money details.`
+  ? t("checkout.payHintOnPage", text, { provider: providerLabel })
   : isStripe
-    ? `You'll be redirected to Stripe to enter your email, ${digitalOnly ? "billing address, " : "full address, "}and card details. We never see your card.`
-    : `You'll be redirected to ${providerLabel} to pay. We never see your card or mobile money details.`;
+    ? t("checkout.payHintStripe", text, { addressKind })
+    : t("checkout.payHintRedirect", text, { provider: providerLabel });
+const hcText = {
+  lookingUpRates: t("checkout.lookingUpRates", text),
+  getRates: t("checkout.getRates", text),
+  saveLocationFailed: t("checkout.saveLocationFailed", text),
+  loadRatesFailed: t("checkout.loadRatesFailed", text),
+  noShipping: t("checkout.noShipping", text),
+  saveMethodFailed: t("checkout.saveMethodFailed", text),
+  daysRange: t("checkout.daysRange", text),
+  daysMin: t("checkout.daysMin", text),
+  saveDetailsFailedTpl: t("checkout.saveDetailsFailed", text),
+  startFailed: t("checkout.startFailed", text),
+  couldNotStart: t("checkout.couldNotStart", text),
+  paymentNotCompleted: t("checkout.paymentNotCompleted", text),
+  redirecting: t("checkout.redirecting", text, { provider: providerLabel }),
+  openingPayment: t("checkout.openingPayment", text),
+  getFree: t("checkout.getFree", text),
+  freeHint: t("checkout.freeHint", text),
+  placingFreeOrder: t("checkout.placingFreeOrder", text),
+  openingProvider: t("checkout.openingProvider", text, { provider: providerLabel }),
+  noCheckoutUrl: t("checkout.noCheckoutUrl", text, { provider: providerLabel }),
+  onPageMissing: t("checkout.onPageMissing", text, { provider: providerLabel }),
+  payHintOnPage: t("checkout.payHintOnPage", text, { provider: providerLabel }),
+  payHintStripeBilling: t("checkout.payHintStripe", text, {
+    addressKind: t("checkout.addressKindBilling", text),
+  }),
+  payHintRedirect: t("checkout.payHintRedirect", text, { provider: providerLabel }),
+  payHintStripeFull: t("checkout.payHintStripe", text, {
+    addressKind: t("checkout.addressKindFull", text),
+  }),
+  payHintStripePickup: t("checkout.payHintStripePickup", text),
+  pickupFrom: t("checkout.pickupFrom", text),
+  pickupHours: t("checkout.pickupHours", text),
+  pickupDirections: t("checkout.pickupDirections", text),
+  regionChoose: t("checkout.regionChoose", text),
+  regionElsewhere: t("checkout.regionElsewhere", text),
+  areaChoose: t("checkout.areaChoose", text),
+  areaElsewhere: t("checkout.areaElsewhere", text),
+  trialNote: t("checkout.trialNote", text),
+  trialFirstPayment: t("checkout.trialFirstPayment", text),
+};
 ---
+<script type="application/json" id="hc-text" set:html={scriptJson(hcText)} />
 
 <section
   class="hc"
   data-collects-details={collectsDetails ? "1" : "0"}
+  data-card-check={cardCheckAmounts ? JSON.stringify(cardCheckAmounts) : undefined}
   data-digital-only={digitalOnly ? "1" : "0"}
   data-provider-id={providerId}
   data-provider-label={providerLabel}
@@ -93,33 +138,40 @@ const payHint = hasProviderChoice
     <div class="hc-step" id="hc-step-location">
       <div class="hc-step-header">
         <span class="hc-step-num">1</span>
-        <h2 class="hc-step-title">Where does this ship to?</h2>
+        <h2 class="hc-step-title">{t("checkout.shipToTitle", text)}</h2>
       </div>
-      <p class="hc-step-hint">Choose your country and we'll show the shipping options. {collectsDetails ? `${providerLabel} collects your full address on the next page.` : "You'll add your full address before paying."}</p>
+      <p class="hc-step-hint">{collectsDetails ? t("checkout.shipToHintProvider", text, { provider: providerLabel }) : t("checkout.shipToHintLocal", text)}</p>
 
       <form id="hc-location-form" class="hc-form">
-        <label class="hc-label">
-          <span>Country</span>
-          <select required id="hc-country-select" autocomplete="shipping country">
-            <option value={startCountry} selected>{startCountryName}</option>
-          </select>
+        <div class="hc-row-2">
+          <label class="hc-label">
+            <span>{t("checkout.country", text)}</span>
+            <select required id="hc-country" autocomplete="shipping country">
+              {COUNTRY_TABLE.map((c) => (
+                <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          <label class="hc-label">
+            <span>{t("checkout.postal", text)} <small>{t("checkout.optional", text)}</small></span>
+            <input id="hc-postal" autocomplete="shipping postal-code" />
+          </label>
+        </div>
+        <label class="hc-label" id="hc-region-text-field">
+          <span>{t("checkout.region", text)} <small>{t("checkout.optional", text)}</small></span>
+          <input id="hc-region-text" autocomplete="shipping address-level1" />
         </label>
-        <input type="hidden" id="hc-country" value={defaultCountry ?? "US"} />
         <label class="hc-label" id="hc-region-field" hidden>
           <span id="hc-region-label">Region</span>
           <select id="hc-region" autocomplete="shipping address-level1"></select>
         </label>
         <label class="hc-label" id="hc-area-field" hidden>
-          <span>Area</span>
-          <select id="hc-area" autocomplete="shipping address-level2"></select>
-        </label>
-        <label class="hc-label" id="hc-postal-field" hidden>
-          <span>Postcode <small id="hc-postal-hint">(for local rates)</small></span>
-          <input id="hc-postal" autocomplete="shipping postal-code" maxlength="16" />
+          <span>{t("checkout.area", text)}</span>
+          <select id="hc-area" autocomplete="off"></select>
         </label>
         <p id="hc-location-error" class="hc-error" role="alert"></p>
         <button id="hc-location-submit" type="submit" class="btn-secondary hc-submit">
-          Get shipping options →
+          {t("checkout.getRates", text)}
         </button>
       </form>
     </div>
@@ -129,11 +181,11 @@ const payHint = hasProviderChoice
     <div class="hc-step" id="hc-step-method" hidden>
       <div class="hc-step-header">
         <span class="hc-step-num">2</span>
-        <h2 class="hc-step-title" id="hc-method-title">Choose shipping</h2>
+        <h2 class="hc-step-title">{t("checkout.chooseShipping", text)}</h2>
       </div>
-      <div id="hc-method-options" class="hc-method-list" role="radiogroup" aria-labelledby="hc-method-title"></div>
+      <div id="hc-method-options" class="hc-method-list"></div>
       <div id="hc-pickup" class="hc-pickup" aria-live="polite" hidden>
-        <h3 class="hc-pickup-title">Pickup details</h3>
+        <h3 class="hc-pickup-title">{t("checkout.pickupTitle", text)}</h3>
         <dl class="hc-pickup-list"></dl>
       </div>
       <p id="hc-method-error" class="hc-error" role="alert"></p>
@@ -143,53 +195,56 @@ const payHint = hasProviderChoice
   <div class="hc-step" id="hc-step-pay" data-ready={digitalOnly ? "1" : "0"}>
     <div class="hc-step-header">
       <span class="hc-step-num">{digitalOnly ? 1 : 3}</span>
-      <h2 class="hc-step-title">Pay securely</h2>
+      <h2 class="hc-step-title">{t("checkout.paySecurely", text)}</h2>
     </div>
     <p class="hc-step-hint">{payHint}</p>
-    {!collectsDetails && (
-      <form id="hc-details-form" class="hc-form" novalidate>
+    {/* Hidden when the provider's page collects these; a free cart never reaches that page. */}
+    <form id="hc-details-form" class="hc-form" novalidate hidden={collectsDetails}>
         <fieldset class="hc-fieldset">
-          <legend class="hc-legend">Your details</legend>
+          <legend class="hc-legend">{t("checkout.yourDetails", text)}</legend>
           <label class="hc-label">
-            <span>Email</span>
-            <input required type="email" id="hc-email" autocomplete="email" placeholder="you@example.com" />
+            <span>{t("checkout.email", text)}</span>
+            <input required type="email" id="hc-email" autocomplete="email" placeholder={t("checkout.emailPlaceholder", text)} />
           </label>
           <div class="hc-row-2">
             <label class="hc-label">
-              <span>First name</span>
+              <span>{t("checkout.firstName", text)}</span>
               <input required id="hc-first" autocomplete="given-name" />
             </label>
             <label class="hc-label">
-              <span>Last name</span>
+              <span>{t("checkout.lastName", text)}</span>
               <input required id="hc-last" autocomplete="family-name" />
             </label>
           </div>
           <label class="hc-label">
-            <span>Phone <small>(optional)</small></span>
+            <span>{t("checkout.phone", text)} <small>{t("checkout.optional", text)}</small></span>
             <input type="tel" id="hc-phone" autocomplete="tel" placeholder="+254 7…" />
           </label>
           <div class="hc-ship-only">
             <label class="hc-label">
-              <span>Address</span>
+              <span>{t("checkout.address", text)}</span>
               <input required id="hc-line1" autocomplete="shipping address-line1" />
             </label>
             <label class="hc-label">
-              <span>Town or city</span>
-              <input required id="hc-city" autocomplete="shipping address-level2" maxlength="80" />
+              <span>{t("checkout.city", text)}</span>
+              <input required id="hc-city" autocomplete="shipping address-level2" />
             </label>
           </div>
           <div class="hc-digital-only">
             <label class="hc-label">
-              <span>Country <small>(ISO-2)</small></span>
-              <input required id="hc-details-country" value={defaultCountry} maxlength="2" autocomplete="country" placeholder="KE" />
+              <span>{t("checkout.country", text)}</span>
+              <select required id="hc-details-country" autocomplete="country">
+                {COUNTRY_TABLE.map((c) => (
+                  <option value={c.code} selected={c.code === selectedCountry}>{c.name}</option>
+                ))}
+              </select>
             </label>
           </div>
         </fieldset>
       </form>
-    )}
     {hasProviderChoice && (
       <fieldset class="hc-fieldset hc-provider-choices">
-        <legend class="hc-legend">Payment provider</legend>
+        <legend class="hc-legend">{t("checkout.paymentProvider", text)}</legend>
         {providerChoices.map((provider) => (
           <label class="hc-provider-choice">
             <input type="radio" name="hc-provider" value={provider.id} checked={provider.id === providerId} />
@@ -198,6 +253,7 @@ const payHint = hasProviderChoice
         ))}
       </fieldset>
     )}
+    <p id="hc-trial-note" class="hc-trial-note" hidden></p>
     <p id="hc-pay-error" class="hc-error" role="alert"></p>
     <button id="hc-pay-btn" type="button" class="btn-primary hc-submit" disabled={!digitalOnly}>
       <span class="hc-lock" aria-hidden="true">🔒</span>
@@ -208,6 +264,7 @@ const payHint = hasProviderChoice
 
 <style>
   .hc-provider-choices { margin-block: 1rem; }
+  .hc-trial-note { margin: 0 0 .75rem; font-size: .9rem; line-height: 1.45; }
   .hc-provider-choice {
     display: flex;
     gap: 0.5rem;
@@ -245,11 +302,8 @@ const payHint = hasProviderChoice
   }
 
   .hc-form { display: grid; gap: 1rem; max-width: 30rem; }
+  .hc-form[hidden] { display: none; }
   .hc-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem; }
-  @media (max-width: 400px) {
-    .hc-row-2 { grid-template-columns: 1fr; }
-  }
-  .hc-label select { width: 100%; min-width: 0; }
   .hc-fieldset {
     border: 0;
     padding: 0;
@@ -275,6 +329,10 @@ const payHint = hasProviderChoice
     font-family: var(--font-sans); font-size: .9rem;
     transition: border-color .2s, box-shadow .2s;
   }
+  /* Fill the column, and let it shrink below the fields' default width on narrow phones. */
+  .hc-label input,
+  .hc-label select { inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
+  .hc-label select { min-block-size: 2.6rem; }
   .hc-label input:focus,
   .hc-label select:focus {
     outline: none;
@@ -282,56 +340,40 @@ const payHint = hasProviderChoice
     box-shadow: 0 0 0 3px var(--gold-dim);
   }
 
-  /*
-   * The options are built in the browser, so they don't carry this
-   * component's scoped-style attribute: style them through :global() under
-   * the list. One row each (radio · name · price), compact enough for ten
-   * or more options at 360px.
-   */
-  .hc-method-list { display: grid; gap: .375rem; max-width: 30rem; }
-  .hc-method-list :global(.hc-method-option) {
-    display: flex; align-items: center; gap: .625rem;
-    min-height: 2.75rem;
-    padding: .5rem .75rem;
+  .hc-method-list { display: grid; gap: .5rem; max-width: 30rem; }
+  .hc-method-option {
+    display: flex; align-items: center; gap: .875rem;
+    padding: .9rem 1rem;
     background: var(--bg-3);
     border: 1px solid var(--border-mid);
     border-radius: var(--radius);
     cursor: pointer;
     transition: border-color .15s, background .15s;
   }
-  .hc-method-list :global(.hc-method-option:hover) { border-color: var(--text-mid); }
-  .hc-method-list :global(.hc-method-option input[type="radio"]) {
-    flex: none;
-    margin: 0;
+  .hc-method-option:hover { border-color: var(--text-mid); }
+  .hc-method-option input[type="radio"] {
     accent-color: var(--gold);
     width: 1rem; height: 1rem;
   }
-  .hc-method-list :global(.hc-method-option.is-selected) {
+  .hc-method-option.is-selected {
     border-color: var(--gold);
     background: var(--gold-dim);
   }
-  .hc-method-list :global(.hc-method-name) {
-    flex: 1; min-width: 0;
-    font-size: .9rem; line-height: 1.3; color: var(--text);
-    overflow-wrap: anywhere;
-  }
-  .hc-method-list :global(.hc-method-delivery) {
-    display: block;
+  .hc-method-name { flex: 1; font-size: .9rem; color: var(--text); }
+  .hc-method-delivery {
     font-size: .75rem;
     color: var(--text-muted);
   }
-  .hc-method-list :global(.hc-method-price) {
-    flex: none;
-    white-space: nowrap;
+  .hc-method-price {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
     color: var(--text);
-    font-size: .9rem;
+    font-size: .95rem;
   }
 
   .hc-pickup {
     max-width: 30rem;
-    margin: 0 0 .25rem;
+    margin-top: 1rem;
     padding: .9rem 1rem;
     background: var(--bg-3);
     border: 1px solid var(--border-mid);
@@ -342,8 +384,8 @@ const payHint = hasProviderChoice
   .hc-pickup[hidden] { display: none; }
   .hc-pickup-title { font-size: .9rem; font-weight: 600; margin: 0 0 .5rem; }
   .hc-pickup-list { margin: 0; display: grid; gap: .5rem; }
-  .hc-pickup-list :global(dt) { font-size: .75rem; color: var(--text-muted); }
-  .hc-pickup-list :global(dd) { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+  .hc-pickup-list dt { font-size: .75rem; color: var(--text-muted); }
+  .hc-pickup-list dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 
   .hc-error { color: var(--ember); font-size: .875rem; margin: 0; display: none; }
   .hc-error:not(:empty) { display: block; }
@@ -352,14 +394,24 @@ const payHint = hasProviderChoice
 </style>
 
 <script>
-  import type { OnPageCheckoutClient } from "../../payment-provider/types";
-  import { format as formatMinor } from "../../money";
-  import { shippingOptionName } from "../shipping-option-name";
+  import { minorUnitsFactor } from "../minor-units";
+
+  type OnPageCheckoutClient = {
+    open(
+      client: Record<string, string>,
+      callbacks: {
+        onFinished(): void;
+        onClosed(): void;
+        onError(message: string): void;
+      },
+    ): void;
+  };
   type Money = { amount: number; currency: string };
   type CartState = {
     sessionId: string;
     currency: string;
-    items: Array<{ lineId: string; isDigital?: boolean }>;
+    items: Array<{ lineId: string; title?: string; isDigital?: boolean }>;
+    unshippableLineIds?: string[];
     shippingAddress?: { country: string; postalCode: string };
     shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
     total: Money;
@@ -375,6 +427,21 @@ const payHint = hasProviderChoice
   };
 
   const API = "/_emdash/api/plugins/dashcommerce";
+  const TXT = (() => {
+    try {
+      const raw = document.getElementById("hc-text")?.textContent ?? "{}";
+      return JSON.parse(raw) as Record<string, string>;
+    } catch {
+      return {} as Record<string, string>;
+    }
+  })();
+  function fillTpl(tpl: string | undefined, vars: Record<string, string | number>, fallback: string): string {
+    const base = tpl && tpl.trim() ? tpl : fallback;
+    return base.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, (match, name: string) => {
+      const value = vars[name];
+      return value === undefined ? match : String(value);
+    });
+  }
 
   const hcRoot   = document.querySelector<HTMLElement>(".hc");
   const locStep  = document.getElementById("hc-step-location");
@@ -410,18 +477,23 @@ const payHint = hasProviderChoice
     const delivered = !digitalOnly && !isPickup;
     for (const el of detailsForm.querySelectorAll<HTMLElement>(".hc-ship-only")) {
       el.hidden = !delivered;
-      for (const input of el.querySelectorAll("input")) input.required = delivered;
+      for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) {
+        input.required = delivered;
+      }
     }
     for (const el of detailsForm.querySelectorAll<HTMLElement>(".hc-digital-only")) {
       el.hidden = !digitalOnly;
-      for (const input of el.querySelectorAll("input")) input.required = digitalOnly;
+      for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")) {
+        input.required = digitalOnly;
+      }
     }
   }
 
   applyDetailsLayout();
 
   function fieldValue(id: string): string {
-    return (document.getElementById(id) as HTMLInputElement | null)?.value.trim() ?? "";
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    return el?.value.trim() ?? "";
   }
 
   /**
@@ -430,7 +502,7 @@ const payHint = hasProviderChoice
    * form's own messages shown) when something required is missing.
    */
   async function saveCustomerDetails(): Promise<boolean> {
-    if (collectsDetails || !detailsForm) return true;
+    if ((collectsDetails && !freeOrder) || !detailsForm) return true;
     if (!detailsForm.reportValidity()) return false;
     const country = (digitalOnly ? fieldValue("hc-details-country") : fieldValue("hc-country")).toUpperCase();
     const delivered = !digitalOnly && !isPickup;
@@ -439,7 +511,7 @@ const payHint = hasProviderChoice
       lastName: fieldValue("hc-last"),
       line1: delivered ? fieldValue("hc-line1") : "",
       city: delivered ? fieldValue("hc-city") : "",
-      region: digitalOnly ? "" : (chosenRegion() ?? ""),
+      region: digitalOnly ? "" : chosenRegion(),
       postalCode: digitalOnly ? "" : fieldValue("hc-postal"),
       country,
       ...(fieldValue("hc-phone") ? { phone: fieldValue("hc-phone") } : {}),
@@ -452,23 +524,39 @@ const payHint = hasProviderChoice
         email: fieldValue("hc-email"),
         billingAddress: address,
         ...(delivered ? { shippingAddress: address } : {}),
+        // The chosen area is the shipping town, so the rate quoted for it holds.
         ...(delivered && chosenArea() ? { area: chosenArea() } : {}),
       }),
     });
-    if (!res.ok) throw new Error(`Could not save your details (${res.status})`);
+    if (!res.ok) throw new Error(fillTpl(TXT.saveDetailsFailedTpl, { status: res.status }, `Could not save your details (${res.status})`));
     return true;
   }
 
   /**
    * A readable message from an error response. DashCommerce routes answer
-   * `{ error: "…" }`; EmDash wraps a crashed route as
-   * `{ error: { code, message: "Plugin route error" } }`, which is no use to
-   * a customer, so that falls back to `fallback`.
+   * `{ error: "…" }`; EmDash answers `{ error: { code, message } }` (for
+   * example STORAGE_INDEXES_NOT_READY). Keep this in sync with
+   * `extractErrorMessage` in src/astro/extract-error-message.ts — this
+   * script is inline, so it cannot import that helper.
    */
+  function extractErrorMessage(err: unknown, fallback: string): string {
+    if (typeof err === "string" && err.trim()) return err.trim();
+    if (err && typeof err === "object") {
+      const nested = (err as { error?: unknown }).error;
+      if (typeof nested === "string" && nested.trim()) return nested.trim();
+      if (nested && typeof nested === "object") {
+        const message = (nested as { message?: unknown }).message;
+        if (typeof message === "string" && message.trim()) return message.trim();
+      }
+      const message = (err as { message?: unknown }).message;
+      if (typeof message === "string" && message.trim()) return message.trim();
+    }
+    return fallback;
+  }
+
   async function errorMessage(res: Response, fallback: string): Promise<string> {
     const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-    if (typeof body.error === "string" && body.error) return body.error;
-    return fallback;
+    return extractErrorMessage(body, fallback);
   }
 
   function setError(el: HTMLElement | null, msg: string | null) {
@@ -485,15 +573,15 @@ const payHint = hasProviderChoice
     applyDetailsLayout();
     if (providerId === "stripe" && hcRoot?.dataset.onPage !== "1" && payStepHint) {
       payStepHint.textContent = isPickup
-        ? "You'll be redirected to Stripe to enter your email and card details. We never see your card."
-        : "You'll be redirected to Stripe to enter your email, full address, and card details. We never see your card.";
+        ? TXT.payHintStripePickup || "You'll be redirected to Stripe to enter your email and card details. We never see your card."
+        : TXT.payHintStripeFull || "You'll be redirected to Stripe to enter your email, full address, and card details. We never see your card.";
     }
     if (!pickupBox) return;
     const list = pickupBox.querySelector("dl");
     const rows: Array<[string, string | undefined]> = [
-      ["Collect from", opt?.pickup?.location],
-      ["Opening hours", opt?.pickup?.hours],
-      ["Directions", opt?.pickup?.instructions],
+      [TXT.pickupFrom || "Collect from", opt?.pickup?.location],
+      [TXT.pickupHours || "Opening hours", opt?.pickup?.hours],
+      [TXT.pickupDirections || "Directions", opt?.pickup?.instructions],
     ];
     list?.replaceChildren();
     for (const [term, value] of rows) {
@@ -505,9 +593,6 @@ const payHint = hasProviderChoice
       list?.append(dt, dd);
     }
     pickupBox.hidden = !isPickup || !list?.hasChildNodes();
-    // Show the details right under the chosen pickup option.
-    const chosen = methList?.querySelector<HTMLInputElement>('input[name="hc-method"]:checked');
-    chosen?.closest(".hc-method-option")?.after(pickupBox);
   }
 
   /**
@@ -516,6 +601,18 @@ const payHint = hasProviderChoice
    * hint to drop the shipping-address mention, and enable the Pay
    * button immediately.
    */
+  /** A cart that costs nothing skips the payment provider: the server places the order. */
+  let freeOrder = false;
+  function applyFreeLayout() {
+    freeOrder = true;
+    if (detailsForm) detailsForm.hidden = false;
+    if (providerChoices) providerChoices.hidden = true;
+    if (payStepHint) payStepHint.textContent = TXT.freeHint ?? "Nothing to pay.";
+    const waiting = payBtn?.disabled ?? false;
+    resetPayButton();
+    if (payBtn) payBtn.disabled = waiting;
+  }
+
   function applyDigitalOnlyLayout() {
     digitalOnly = true;
     hcRoot?.setAttribute("data-digital-only", "1");
@@ -526,10 +623,10 @@ const payHint = hasProviderChoice
     if (payStepHint && !providerChoices) {
       payStepHint.textContent =
         hcRoot?.dataset.onPage === "1"
-          ? `${providerLabel} opens over this page to take payment. We never see your card or mobile money details.`
+          ? (TXT.payHintOnPage ?? `${providerLabel} opens over this page to take payment. We never see your card or mobile money details.`)
           : providerId === "stripe"
-            ? "You'll be redirected to Stripe to enter your email, billing address, and card details. We never see your card."
-            : `You'll be redirected to ${providerLabel} to pay. We never see your card or mobile money details.`;
+            ? (TXT.payHintStripeBilling ?? "You'll be redirected to Stripe to enter your email, billing address, and card details. We never see your card.")
+            : (TXT.payHintRedirect ?? `You'll be redirected to ${providerLabel} to pay. We never see your card or mobile money details.`);
     }
     if (payBtn) payBtn.disabled = false;
     applyDetailsLayout();
@@ -540,18 +637,64 @@ const payHint = hasProviderChoice
   // collapse to the one-step Pay layout. We debounce this on an
   // outstanding `digitalOnly` hint to skip the roundtrip when the
   // Astro prop already set things up correctly.
+  // A free trial on a provider that starts trials with a card check: say
+  // what the shopper pays now and when the first real payment is.
+  const cardCheckAmounts = (() => {
+    try {
+      return JSON.parse(hcRoot?.dataset.cardCheck ?? "null") as Record<string, number> | null;
+    } catch {
+      return null;
+    }
+  })();
+  function showTrialNote(cart: {
+    currency?: string;
+    total?: { amount: number; currency: string };
+    items?: Array<{ subscriptionConfig?: { trialDays?: number } }>;
+  }): void {
+    const note = document.getElementById("hc-trial-note");
+    const currency = cart.currency ?? cart.total?.currency;
+    const check = currency ? cardCheckAmounts?.[currency] : undefined;
+    const trialDays = Math.max(0, ...(cart.items ?? []).map((l) => l.subscriptionConfig?.trialDays ?? 0));
+    if (!note || !check || !currency || trialDays <= 0) return;
+    const money = (minor: number) =>
+      new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
+    const firstPayment = new Date(Date.now() + trialDays * 86_400_000).toLocaleDateString(undefined, {
+      day: "numeric",
+      month: "short",
+    });
+    const trialNote = fillTpl(
+      TXT.trialNote,
+      { days: trialDays, check: money(check) },
+      "Your free trial lasts {days} days. We'll check your card with {check} and refund it straight away.",
+    );
+    const firstPaymentNote = cart.total
+      ? fillTpl(
+          TXT.trialFirstPayment,
+          { amount: money(cart.total.amount), date: firstPayment },
+          "Your first payment of {amount} is on {date}.",
+        )
+      : "";
+    note.textContent = firstPaymentNote ? `${trialNote} ${firstPaymentNote}` : trialNote;
+    note.hidden = false;
+  }
+
   (async () => {
-    if (digitalOnly) return;
     try {
       const res = await fetch(`${API}/cart`, { credentials: "include" });
       if (!res.ok) return;
       const body = (await res.json()) as {
-        cart?: { items?: Array<{ isDigital?: boolean }> };
+        cart?: {
+          currency?: string;
+          total?: Money;
+          items?: Array<{ isDigital?: boolean; subscriptionConfig?: { trialDays?: number } }>;
+        };
       };
       const items = body.cart?.items ?? [];
-      if (items.length > 0 && items.every((l) => l.isDigital === true)) {
+      if (!digitalOnly && items.length > 0 && items.every((l) => l.isDigital === true)) {
         applyDigitalOnlyLayout();
       }
+      if (items.length > 0 && body.cart?.total?.amount === 0) applyFreeLayout();
+      if (body.cart) showTrialNote(body.cart);
     } catch {
       /* network error → leave default layout; nothing is broken */
     }
@@ -559,124 +702,84 @@ const payHint = hasProviderChoice
 
   // --- 1. Ship-to location form -------------------------------------------
   //
-  // The country is a dropdown of the countries the zones cover, named in
-  // the shopper's language; the hidden `hc-country` keeps its ISO-2 code,
-  // which is what the server gets. When a shipping zone names regions in
-  // the chosen country (Nairobi City in Kenya, say), ask which one, with
-  // "Elsewhere" for the rest of the country. When zones list areas there
-  // (Westlands), ask for the area, with "Somewhere else" falling through to
-  // the region or country rate. `cart/shipping-regions` lists all of them;
-  // shops without regional zones list none, and the fields stay hidden.
+  // When a shipping zone names regions in the chosen country (Nairobi City
+  // in Kenya, say), ask which one, with "Elsewhere" for the rest of the
+  // country. `cart/shipping-regions` lists them; shops without regional
+  // zones list none, and the region field stays hidden.
   type RegionChoices = Record<string, { label: string; regions: Array<{ code: string; name: string }> }>;
-  type AreaChoices = Record<string, { country: string[]; regions: Record<string, string[]> }>;
   const ELSEWHERE = "elsewhere";
-  /** Not an area name: a merchant's area can't be empty after trimming. */
-  const SOMEWHERE_ELSE = "";
-  const countryInput = document.getElementById("hc-country") as HTMLInputElement | null;
-  const countrySelect = document.getElementById("hc-country-select") as HTMLSelectElement | null;
+  const countryInput = document.getElementById("hc-country") as HTMLInputElement | HTMLSelectElement | null;
+  const regionTextField = document.getElementById("hc-region-text-field");
   const regionField = document.getElementById("hc-region-field");
   const regionLabel = document.getElementById("hc-region-label");
   const regionSelect = document.getElementById("hc-region") as HTMLSelectElement | null;
-  const areaField = document.getElementById("hc-area-field");
-  const areaSelect = document.getElementById("hc-area") as HTMLSelectElement | null;
-  const postalField = document.getElementById("hc-postal-field");
-  const postalInput = document.getElementById("hc-postal") as HTMLInputElement | null;
   let regionChoices: RegionChoices = {};
-  let areaChoices: AreaChoices = {};
-  /** Countries where a zone lists postcodes: a postcode can get a local rate there. */
-  let postcodeCountries: string[] = [];
-
-  function currentCountry(): string {
-    return countryInput?.value.trim().toUpperCase() ?? "";
-  }
-
-  /**
-   * Fill the country dropdown with the countries the shop ships to, named
-   * in the shopper's language and sorted by name. Values stay ISO-2.
-   */
-  function showCountries(codes: string[]) {
-    if (!countrySelect || codes.length === 0) return;
-    let names: Intl.DisplayNames | null = null;
-    try {
-      names = new Intl.DisplayNames([...navigator.languages, "en"], { type: "region" });
-    } catch {
-      /* no DisplayNames: show the codes */
-    }
-    const named = codes
-      .map((code) => ({ code, name: names?.of(code) ?? code }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const current = currentCountry();
-    countrySelect.replaceChildren();
-    if (!codes.includes(current)) {
-      const prompt = new Option("Choose your country", "", true, true);
-      prompt.disabled = true;
-      countrySelect.add(prompt);
-      if (countryInput) countryInput.value = "";
-    }
-    for (const c of named) countrySelect.add(new Option(c.name, c.code, false, c.code === current));
-  }
-
-  /**
-   * Offer the postcode only in countries where a zone lists postcodes, and
-   * never require it: without one the shopper gets the wider rates.
-   */
-  function showPostcodeRule() {
-    if (!postalInput || !postalField) return;
-    const offered = postcodeCountries.includes(currentCountry());
-    postalField.hidden = !offered;
-    postalInput.required = false;
-    if (!offered) postalInput.value = "";
-  }
 
   function showRegions() {
-    showPostcodeRule();
     if (!regionField || !regionSelect) return;
-    const country = currentCountry();
+    const country = countryInput?.value.trim().toUpperCase() ?? "";
     const choice = regionChoices[country];
     regionField.hidden = !choice;
     regionSelect.required = Boolean(choice);
+    // Elsewhere the free-text state or region stays, for region tax rates.
+    if (regionTextField) regionTextField.hidden = Boolean(choice);
     // Rebuild only when the country's options change. A country with no
     // options yet (the regions list may still be loading) is not remembered,
     // so the options are built once the list arrives.
-    if (choice && regionSelect.dataset.country === country) {
-      showAreas();
-      return;
-    }
+    if (choice && regionSelect.dataset.country === country) return;
     regionSelect.replaceChildren();
     if (!choice) {
       delete regionSelect.dataset.country;
-      showAreas();
       return;
     }
     regionSelect.dataset.country = country;
     if (regionLabel) regionLabel.textContent = choice.label;
-    const prompt = new Option(`Choose your ${choice.label.toLowerCase()}`, "", true, true);
+    const prompt = new Option(
+      fillTpl(TXT.regionChoose, { label: choice.label.toLowerCase() }, "Choose your {label}"),
+      "",
+      true,
+      true,
+    );
     prompt.disabled = true;
     regionSelect.add(prompt);
     for (const r of choice.regions) regionSelect.add(new Option(r.name, r.code));
-    regionSelect.add(new Option("Elsewhere", ELSEWHERE));
-    showAreas();
-  }
-
-  /** The chosen region code, "" for elsewhere, or undefined when not asked. */
-  function chosenRegion(): string | undefined {
-    if (!regionSelect || !regionField || regionField.hidden) return undefined;
-    return regionSelect.value === ELSEWHERE ? "" : regionSelect.value;
+    regionSelect.add(new Option(TXT.regionElsewhere || "Elsewhere", ELSEWHERE));
   }
 
   /**
-   * The areas for the chosen country and region: the region's own, then
-   * the country-wide ones. Names come from the merchant, so they go in as
-   * option text, never as markup.
+   * The region to send: the chosen region code ("" for elsewhere) where a
+   * zone names regions, otherwise the typed state or region, if any.
    */
+  function chosenRegion(): string {
+    if (regionSelect && regionField && !regionField.hidden) {
+      return regionSelect.value === ELSEWHERE ? "" : regionSelect.value;
+    }
+    return fieldValue("hc-region-text");
+  }
+
+  // When zones list delivery areas (Westlands, Kilimani) for the chosen
+  // country or region, ask which one, with "Somewhere else" falling through
+  // to the region or country rates. The area becomes the address's town.
+  type AreaChoices = Record<string, { country: string[]; regions: Record<string, string[]> }>;
+  const areaField = document.getElementById("hc-area-field");
+  const areaSelect = document.getElementById("hc-area") as HTMLSelectElement | null;
+  let areaChoices: AreaChoices = {};
+  // Not an area name: the server refuses "<" in areas.
+  const AREA_ELSEWHERE = "<elsewhere>";
+
+  /** Areas compare without case, accents or extra spaces, as the server does. */
+  const areaKey = (a: string) =>
+    a.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+  /** The areas for the chosen country and region: the region's own, then the country's. */
   function areasHere(): string[] {
-    const choice = areaChoices[currentCountry()];
+    const choice = areaChoices[countryInput?.value.trim().toUpperCase() ?? ""];
     if (!choice) return [];
     const region = chosenRegion();
     const list = [...(region ? (choice.regions[region] ?? []) : []), ...choice.country];
     const seen = new Set<string>();
     return list.filter((a) => {
-      const key = a.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+      const key = areaKey(a);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -686,98 +789,81 @@ const payHint = hasProviderChoice
   function showAreas() {
     if (!areaField || !areaSelect) return;
     const areas = areasHere();
-    const key = `${currentCountry()}|${chosenRegion() ?? ""}`;
     areaField.hidden = areas.length === 0;
     areaSelect.required = areas.length > 0;
+    const key = areas.join("\n");
     if (areaSelect.dataset.key === key) return;
     const previous = areaSelect.value;
     areaSelect.dataset.key = key;
     areaSelect.replaceChildren();
     if (areas.length === 0) return;
-    const prompt = new Option("Choose your area", "", true, true);
+    const prompt = new Option(TXT.areaChoose || "Choose your area", "", true, true);
     prompt.disabled = true;
     areaSelect.add(prompt);
     for (const a of areas) areaSelect.add(new Option(a, a, false, a === previous));
-    areaSelect.add(new Option("Somewhere else", ELSEWHERE));
+    areaSelect.add(
+      new Option(TXT.areaElsewhere || "Somewhere else", AREA_ELSEWHERE, false, previous === AREA_ELSEWHERE),
+    );
   }
 
-  /** The chosen area, "" for somewhere else or when not asked. */
-  function chosenArea(): string {
-    if (!areaSelect || !areaField || areaField.hidden) return SOMEWHERE_ELSE;
-    return areaSelect.value === ELSEWHERE ? SOMEWHERE_ELSE : areaSelect.value;
+  /** The area to send: the chosen one, "" for somewhere else, or null when not asked. */
+  function chosenArea(): string | null {
+    if (!areaSelect || !areaField || areaField.hidden) return null;
+    return areaSelect.value === AREA_ELSEWHERE ? "" : areaSelect.value;
   }
 
-  /** Pre-fill the address step's town or city from the area, unless the shopper typed one. */
-  function prefillCity() {
+  /**
+   * The chosen area is the town: rates were quoted for it, and the server
+   * stores it as the city. So the address step's town or city shows it and
+   * can't be changed; "Somewhere else" (or no area list) frees the field,
+   * cleared if it held an area.
+   */
+  function syncCity() {
     const city = document.getElementById("hc-city") as HTMLInputElement | null;
     if (!city) return;
     const area = chosenArea();
-    if (city.value.trim() === "" || city.dataset.fromArea === "1") {
+    if (area) {
       city.value = area;
-      city.dataset.fromArea = area ? "1" : "";
+      city.readOnly = true;
+      city.dataset.fromArea = "1";
+    } else if (city.dataset.fromArea === "1") {
+      city.value = "";
+      city.readOnly = false;
+      city.dataset.fromArea = "";
     }
   }
 
   if (!digitalOnly && locForm) {
-    countrySelect?.addEventListener("change", () => {
-      if (countryInput) countryInput.value = countrySelect?.value ?? "";
+    // The country field may be a select or a text box: listen for both.
+    const showChoices = () => {
       showRegions();
+      showAreas();
+      syncCity();
+    };
+    countryInput?.addEventListener("change", showChoices);
+    countryInput?.addEventListener("input", showChoices);
+    regionSelect?.addEventListener("change", () => {
+      showAreas();
+      syncCity();
     });
-    regionSelect?.addEventListener("change", showAreas);
-    areaSelect?.addEventListener("change", prefillCity);
+    areaSelect?.addEventListener("change", syncCity);
     (async () => {
       try {
         const res = await fetch(`${API}/cart/shipping-regions`, { credentials: "include" });
         if (!res.ok) return;
-        const body = (await res.json()) as {
-          countries?: RegionChoices;
-          postcodes?: string[];
-          shipsTo?: string[];
-          areas?: AreaChoices;
-        };
+        const body = (await res.json()) as { countries?: RegionChoices; areas?: AreaChoices };
         regionChoices = body.countries ?? {};
-        postcodeCountries = body.postcodes ?? [];
         areaChoices = body.areas ?? {};
-        showCountries(body.shipsTo ?? []);
         showRegions();
+        showAreas();
       } catch {
         /* network error → no region field; rates match on the country */
       }
     })();
   }
 
-  // A changed postcode can change the zone, so once rates are showing,
-  // fetch them again for the new postcode, and keep Pay off until then.
-  if (!digitalOnly && locForm) {
-    // Tell the order summary the old shipping and tax no longer apply.
-    const markShippingPending = () =>
-      window.dispatchEvent(new CustomEvent("dashcommerce:shipping-pending"));
-    postalInput?.addEventListener("change", () => {
-      markShippingPending();
-      if (!methStep || methStep.hidden) return;
-      methStep.hidden = true;
-      if (payBtn) payBtn.disabled = true;
-      if (payStep) payStep.dataset.ready = "0";
-      locForm.requestSubmit();
-    });
-    // So does a changed country, region or area.
-    for (const select of [countrySelect, regionSelect, areaSelect]) {
-      select?.addEventListener("change", () => {
-        markShippingPending();
-        if (!methStep || methStep.hidden) return;
-        // Old rates no longer apply: hide them and keep Pay off, then fetch
-        // new ones once the shopper has filled in what's now required.
-        methStep.hidden = true;
-        if (payBtn) payBtn.disabled = true;
-        if (payStep) payStep.dataset.ready = "0";
-        if (locForm.checkValidity()) locForm.requestSubmit();
-      });
-    }
-  }
-
-  // Sends a minimal `{country, region?, postalCode, area}` to
-  // `cart/shipping-location`; the postcode and area may be empty, and the
-  // region is sent only when asked for.
+  // Sends a minimal `{country, region, postalCode, area?}` to
+  // `cart/shipping-location`; the region, postcode and area may be empty.
   // That writes a placeholder shipping address on the server cart so
   // that `cart/shipping-methods` can compute rates. Stripe will collect
   // the full address (line1, city, region) after we redirect.
@@ -785,80 +871,100 @@ const payHint = hasProviderChoice
     locForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       setError(locErr, null);
-      if (locBtn) { locBtn.disabled = true; locBtn.textContent = "Looking up rates…"; }
+      if (locBtn) { locBtn.disabled = true; locBtn.textContent = TXT.lookingUpRates ?? "Looking up rates…"; }
 
-      const country = (document.getElementById("hc-country") as HTMLInputElement).value.trim().toUpperCase();
-      const postalCode = (document.getElementById("hc-postal") as HTMLInputElement).value.trim();
+      const country = fieldValue("hc-country").toUpperCase();
+      const postalCode = fieldValue("hc-postal");
       const region = chosenRegion();
       const area = chosenArea();
-      prefillCity();
 
       try {
         const locRes = await fetch(`${API}/cart/shipping-location`, {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ country, postalCode, area, ...(region === undefined ? {} : { region }) }),
+          body: JSON.stringify({ country, region, postalCode, ...(area === null ? {} : { area }) }),
         });
         if (!locRes.ok) {
-          throw new Error(await errorMessage(locRes, "Couldn't save your location. Please try again."));
+          throw new Error(await errorMessage(locRes, TXT.saveLocationFailed ?? "Couldn't save your location. Please try again."));
+        }
+        syncCity();
+        // Lines whose seller doesn't ship to this country. Checkout refuses
+        // them, so say which before the shopper goes any further.
+        const { cart } = (await locRes.json()) as { cart?: CartState };
+        // The server cleared the chosen shipping for the new location, so the
+        // order summary must drop the old shipping, tax and total now, even
+        // if no rates come back for it.
+        window.dispatchEvent(
+          new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
+        );
+        const unshippable = (cart?.items ?? []).filter((l) => cart?.unshippableLineIds?.includes(l.lineId));
+        if (unshippable.length > 0) {
+          setError(locErr, `These items can't be shipped to that location: ${unshippable.map((l) => l.title).join(", ")}. Remove them from your cart to continue.`);
+          return;
         }
 
         const optsRes = await fetch(`${API}/cart/shipping-methods`, { credentials: "include" });
         if (!optsRes.ok) {
-          throw new Error(await errorMessage(optsRes, "Couldn't load shipping options. Please try again."));
+          throw new Error(await errorMessage(optsRes, TXT.loadRatesFailed ?? "Couldn't load shipping options. Please try again."));
         }
-        const { options } = (await optsRes.json()) as { options: ShippingOption[] };
+        const { options, required } = (await optsRes.json()) as { options: ShippingOption[]; required?: boolean };
+        // Every line ships from its seller for that seller's own fee, shown
+        // in the order summary: there is no method to choose.
+        if (required === false) {
+          if (methStep) methStep.hidden = true;
+          window.dispatchEvent(
+            new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
+          );
+          if (payBtn) payBtn.disabled = false;
+          if (payStep) payStep.dataset.ready = "1";
+          return;
+        }
         if (!options || options.length === 0) {
-          setError(locErr, "We don't ship to that location yet.");
+          setError(locErr, TXT.noShipping ?? "We don't ship to that location yet.");
           return;
         }
         renderMethods(options);
         if (methStep) methStep.hidden = false;
         methStep?.scrollIntoView({ behavior: "smooth", block: "start" });
       } catch (err) {
-        setError(locErr, err instanceof Error ? err.message : "Could not load shipping options.");
+        setError(locErr, err instanceof Error ? err.message : (TXT.loadRatesFailed ?? "Could not load shipping options."));
       } finally {
-        if (locBtn) { locBtn.disabled = false; locBtn.textContent = "Get shipping options →"; }
+        if (locBtn) { locBtn.disabled = false; locBtn.textContent = TXT.getRates ?? "Get shipping options →"; }
       }
     });
   }
 
   // --- 2. Render shipping-method radios -----------------------------------
-  /** Minor units to a price, so ¥500 (amount 500, no minor unit) reads ¥500. */
   function formatMoney(m: Money): string {
-    return formatMinor(m, navigator.language);
+    try {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: m.currency }).format(m.amount / minorUnitsFactor(m.currency));
+    } catch {
+      const factor = minorUnitsFactor(m.currency);
+      return `${(m.amount / factor).toFixed(String(factor).length - 1)} ${m.currency}`;
+    }
   }
-  /** One radio per option. Labels are the merchant's text: textContent only. */
   function renderMethods(options: ShippingOption[]) {
     if (!methList) return;
-    // Keep the pickup box (it may sit under an old option) out of the reset.
-    if (pickupBox && methList.contains(pickupBox)) methList.after(pickupBox);
-    methList.replaceChildren();
+    methList.innerHTML = "";
     options.forEach((opt, i) => {
       const label = document.createElement("label");
       label.className = "hc-method-option" + (i === 0 ? " is-selected" : "");
-      const radio = document.createElement("input");
-      radio.type = "radio";
-      radio.name = "hc-method";
-      radio.value = opt.methodId;
-      radio.checked = i === 0;
-      const name = document.createElement("span");
-      name.className = "hc-method-name";
-      name.textContent = opt.label;
-      const estimate = opt.deliveryEstimate ? fmtEstimate(opt.deliveryEstimate) : "";
-      if (estimate) {
-        const delivery = document.createElement("span");
-        delivery.className = "hc-method-delivery";
-        delivery.textContent = estimate;
-        name.append(delivery);
-      }
-      const price = document.createElement("span");
-      price.className = "hc-method-price";
-      price.textContent = opt.amount.amount === 0 ? "Free" : formatMoney(opt.amount);
-      // Named by the option and its price, not announced by the method's id.
-      radio.setAttribute("aria-label", shippingOptionName(opt.label, price.textContent, estimate));
-      label.append(radio, name, price);
+      // Fixed markup only. Method titles are typed by store staff and rates
+      // can come from a provider, so each value is set below as text.
+      label.innerHTML = `
+        <input type="radio" name="hc-method" />
+        <div class="hc-method-name"><div class="hc-method-delivery"></div></div>
+        <div class="hc-method-price"></div>
+      `;
+      const input = label.querySelector("input")!;
+      input.value = opt.methodId;
+      input.checked = i === 0;
+      label.querySelector(".hc-method-name")!.prepend(opt.label);
+      const delivery = label.querySelector(".hc-method-delivery")!;
+      if (opt.deliveryEstimate) delivery.textContent = fmtEstimate(opt.deliveryEstimate);
+      else delivery.remove();
+      label.querySelector(".hc-method-price")!.textContent = formatMoney(opt.amount);
       methList.appendChild(label);
     });
     methList.querySelectorAll<HTMLInputElement>('input[name="hc-method"]').forEach((input) => {
@@ -876,20 +982,15 @@ const payHint = hasProviderChoice
             body: JSON.stringify({ methodId: input.value }),
           });
           if (!res.ok) {
-            throw new Error(await errorMessage(res, "Couldn't save that. Please try again."));
+            throw new Error(await errorMessage(res, TXT.saveMethodFailed ?? "Couldn't save that. Please try again."));
           }
-          // The location changed while this was on its way: its rates are
-          // gone, so don't confirm the old choice or turn Pay back on.
-          if (!methStep || methStep.hidden) return;
           window.dispatchEvent(
-            new CustomEvent("dashcommerce:cart-updated", {
-              detail: { silent: true, shippingChosen: true },
-            }),
+            new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
           );
           if (payBtn) payBtn.disabled = false;
           if (payStep) payStep.dataset.ready = "1";
         } catch (err) {
-          setError(methErr, err instanceof Error ? err.message : "Could not save shipping method.");
+          setError(methErr, err instanceof Error ? err.message : (TXT.saveMethodFailed ?? "Could not save shipping method."));
         }
       });
     });
@@ -898,8 +999,8 @@ const payHint = hasProviderChoice
       ?.dispatchEvent(new Event("change"));
   }
   function fmtEstimate(e: { min?: number; max?: number }): string {
-    if (e.min && e.max && e.min !== e.max) return `${e.min}–${e.max} business days`;
-    if (e.min) return `${e.min}+ business days`;
+    if (e.min && e.max && e.min !== e.max) return fillTpl(TXT.daysRange, { min: e.min, max: e.max }, `${e.min}–${e.max} business days`);
+    if (e.min) return fillTpl(TXT.daysMin, { min: e.min }, `${e.min}+ business days`);
     return "";
   }
 
@@ -916,15 +1017,15 @@ const payHint = hasProviderChoice
     }).DashCommerceCheckoutClients;
     const onPageClient = clients?.[id];
     if (!onPageClient) {
-      throw new Error(`${providerLabel} on-page checkout isn't loaded on this page.`);
+      throw new Error(TXT.onPageMissing ?? `${providerLabel} on-page checkout isn't loaded on this page.`);
     }
-    payBtn!.textContent = `Opening ${providerLabel}…`;
+    payBtn!.textContent = TXT.openingProvider ?? `Opening ${providerLabel}…`;
     onPageClient.open(client, {
       onFinished() {
         if (returnUrl) window.location.href = returnUrl;
       },
       onClosed() {
-        setError(payErr, "Payment not completed. You can try again.");
+        setError(payErr, TXT.paymentNotCompleted ?? "Payment not completed. You can try again.");
         resetPayButton();
       },
       onError(message) {
@@ -942,7 +1043,7 @@ const payHint = hasProviderChoice
     lock.className = "hc-lock";
     lock.setAttribute("aria-hidden", "true");
     lock.textContent = "🔒";
-    payBtn.replaceChildren(lock, document.createTextNode(payAction));
+    payBtn.replaceChildren(lock, document.createTextNode(freeOrder ? (TXT.getFree ?? "Get it free →") : payAction));
   }
   payBtn?.addEventListener("click", async () => {
     setError(payErr, null);
@@ -955,15 +1056,15 @@ const payHint = hasProviderChoice
         if (providerChoices) providerChoices.disabled = false;
         return;
       }
-      payBtn.textContent = selectedProvider ? "Opening payment page…" : `Redirecting to ${providerLabel}…`;
+      payBtn.textContent = freeOrder ? (TXT.placingFreeOrder ?? "Placing your order…") : selectedProvider ? (TXT.openingPayment ?? "Opening payment page…") : (TXT.redirecting ?? `Redirecting to ${providerLabel}…`);
       const res = await fetch(`${API}/checkout/create-session`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(selectedProvider ? { providerId: selectedProvider.value } : {}),
+        body: JSON.stringify(selectedProvider && !freeOrder ? { providerId: selectedProvider.value } : {}),
       });
       if (!res.ok) {
-        throw new Error(await errorMessage(res, "Payment couldn't start. Please try again in a moment."));
+        throw new Error(await errorMessage(res, TXT.startFailed ?? "Payment couldn't start. Please try again in a moment."));
       }
       const body = (await res.json()) as {
         kind?: "redirect" | "on_page";
@@ -977,10 +1078,10 @@ const payHint = hasProviderChoice
         openOnPage(body.providerId ?? providerId, body.client ?? {}, body.returnUrl);
         return;
       }
-      if (!body.url) throw new Error(`${providerLabel} did not return a checkout URL`);
+      if (!body.url) throw new Error(TXT.noCheckoutUrl ?? `${providerLabel} did not return a checkout URL`);
       window.location.href = body.url;
     } catch (err) {
-      setError(payErr, err instanceof Error ? err.message : "Could not start checkout.");
+      setError(payErr, err instanceof Error ? err.message : (TXT.couldNotStart ?? "Could not start checkout."));
       resetPayButton();
     }
   });

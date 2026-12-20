@@ -10,7 +10,6 @@ import sandbox from "../src/sandbox-entry";
 import type { Order, Vendor } from "../src/types";
 import { makeRouteContext, ticketCart } from "./helpers/route-harness";
 
-// Leave no provider registered for the next test file.
 afterEach(() => resetPaymentProviders());
 
 const DRAFT_ID = "0123456789abcdef0123456789abcdef";

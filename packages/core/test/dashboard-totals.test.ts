@@ -62,8 +62,7 @@ it("returns the full past-due count while limiting the preview", async () => {
 		},
 	} as unknown as PluginContext;
 	const response = await adminApiRoutes["admin/widgets/failed-subscriptions"].handler(route, ctx);
-	// Each preview row is the admin's subscription row (with its actions).
-	expect(await response.json()).toMatchObject({
+	expect(await response.json()).toEqual({
 		count: 64,
 		items: [{ id: "sub-1", status: "past_due" }],
 	});

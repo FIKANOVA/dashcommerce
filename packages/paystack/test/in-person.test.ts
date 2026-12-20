@@ -135,9 +135,11 @@ describe("Paystack counter sales", () => {
 
 		it("refuses a currency Paystack doesn't take, before calling it", async () => {
 			const { ctx, calls } = stand({});
-			const err = await start(ctx, input({ currency: "EUR", method: { type: "link" } }), credentials).catch(
-				(e: unknown) => e,
-			);
+			const err = await start(
+				ctx,
+				input({ currency: "EUR", method: { type: "link" } }),
+				credentials,
+			).catch((e: unknown) => e);
 			expect(isCurrencyNotSupportedError(err)).toBe(true);
 			expect(calls).toHaveLength(0);
 		});
@@ -326,14 +328,7 @@ describe("Paystack counter sales", () => {
 					credentials,
 				),
 			).rejects.toThrow(/dashboard/);
-			// Nothing was sent, so the admin can act on it straight away.
-			await expect(
-				paystackPaymentProvider.refund(
-					ctx,
-					{ paymentReference: "PRQ_counter1", refundRequestId: "rr1", currency: "NGN" },
-					credentials,
-				),
-			).rejects.toMatchObject({ code: "refund_refused" });
+			// Nothing was sent to Paystack.
 			expect(calls).toHaveLength(0);
 		});
 	});

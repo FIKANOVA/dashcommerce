@@ -357,6 +357,27 @@ export const REGION_TABLE: Readonly<Record<string, CountryRegions>> = {
 			{ code: "47", name: "Okinawa" },
 		],
 	},
+	GH: {
+		label: "Region",
+		regions: [
+			{ code: "AF", name: "Ahafo" },
+			{ code: "AH", name: "Ashanti" },
+			{ code: "BO", name: "Bono" },
+			{ code: "BE", name: "Bono East" },
+			{ code: "CP", name: "Central" },
+			{ code: "EP", name: "Eastern" },
+			{ code: "AA", name: "Greater Accra" },
+			{ code: "NE", name: "North East" },
+			{ code: "NP", name: "Northern" },
+			{ code: "OT", name: "Oti" },
+			{ code: "SV", name: "Savannah" },
+			{ code: "UE", name: "Upper East" },
+			{ code: "UW", name: "Upper West" },
+			{ code: "TV", name: "Volta" },
+			{ code: "WP", name: "Western" },
+			{ code: "WN", name: "Western North" },
+		],
+	},
 };
 
 /** The region's name, or its code when the country has no names here. */
@@ -383,12 +404,6 @@ function nameKey(value: string): string {
 }
 
 /**
- * The ISO 3166-2 subdivision part for a region a shopper or a payment page
- * gave: `KE-30` becomes `30` when the country is KE, and a name the table
- * knows ("Nairobi", "nairobi city") becomes its code. Anything else comes
- * back trimmed, as given.
- */
-/**
  * Codes ISO 3166-2 has since replaced, mapped to the current ones, so data
  * saved with an older code still matches (India's 2023 update).
  */
@@ -396,6 +411,12 @@ const REGION_ALIASES: Record<string, Record<string, string>> = {
 	IN: { UT: "UK", CT: "CG", TG: "TS", OR: "OD", DD: "DH", DN: "DH" },
 };
 
+/**
+ * The ISO 3166-2 subdivision part for a region a shopper or a payment page
+ * gave: `KE-30` becomes `30` when the country is KE, and a name the table
+ * knows ("Nairobi", "nairobi city") or an old code it replaced becomes its
+ * code. Anything else comes back trimmed, as given.
+ */
 export function regionCode(country: string, value: string): string {
 	const cc = country.trim().toUpperCase();
 	let region = value.trim();

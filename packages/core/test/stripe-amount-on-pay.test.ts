@@ -1,18 +1,20 @@
 /**
- * Stripe Elements fixes the amount when the customer presses Pay, like
- * every other checkout: the card form starts without a PaymentIntent, and
+ * Stripe Elements fixes the amount when the shopper presses Pay, as hosted
+ * checkout does: the card form starts without a PaymentIntent, and
  * checkout/create-intent prices the cart at that moment. Pressing Pay
  * again must not lock the shopper out of the stock they already hold.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { RouteContext } from "emdash";
 import {
 	type PayableCart,
 	cartReadyForPayment,
 	deferredElementsOptions,
 } from "../src/astro/islands/CheckoutFormIsland";
-import { deleteLock } from "../src/cart/lock";
+import { deleteLock, lockKey, sweepExpiredLocks } from "../src/cart/lock";
 import {
 	createMockPaymentProvider,
 	registerPaymentProvider,
@@ -30,13 +32,13 @@ describe("the card form before Pay", () => {
 		shippingAddress: { country: "KE" },
 		total: kes(174615),
 		currency: "KES",
-		updatedAt: "2026-11-26T09:00:00.000Z",
 	};
 
 	it("waits for the contact step", () => {
 		expect(cartReadyForPayment(cart)).toBe(true);
 		expect(cartReadyForPayment({ ...cart, customerEmail: undefined })).toBe(false);
 		expect(cartReadyForPayment({ ...cart, shippingAddress: undefined })).toBe(false);
+		expect(cartReadyForPayment(null)).toBe(false);
 	});
 
 	it("starts Stripe Elements in payment mode with the cart's amount, no intent", () => {
@@ -48,7 +50,11 @@ describe("the card form before Pay", () => {
 	});
 });
 
-/** A shop on Stripe Elements selling one mug, with exactly one left. */
+/**
+ * A shop on Stripe Elements selling one stock-tracked item with exactly one
+ * left. It's a download (a numbered print run), so checkout needs no
+ * delivery option and the tests stay about the total and the hold.
+ */
 function shop(settings: Record<string, unknown> = {}) {
 	let created = 0;
 	const { ctx, kvStore } = makeRouteContext(
@@ -59,15 +65,7 @@ function shop(settings: Record<string, unknown> = {}) {
 			...settings,
 		},
 		async (url, init) => {
-			// Pressing Pay again cancels the earlier attempt's intent.
-			const cancel = url.match(/\/v1\/payment_intents\/([^/]+)\/cancel$/);
-			if (cancel && init?.method === "POST") {
-				return new Response(JSON.stringify({ id: cancel[1], status: "canceled" }), {
-					status: 200,
-					headers: { "Content-Type": "application/json" },
-				});
-			}
-			if (url.endsWith("/v1/payment_intents") && init?.method === "POST") {
+			if (url.includes("/v1/payment_intents") && init?.method === "POST") {
 				created += 1;
 				const params = new URLSearchParams(String(init.body ?? ""));
 				return new Response(
@@ -95,6 +93,7 @@ function shop(settings: Record<string, unknown> = {}) {
 					type: "simple",
 					prices: { KES: { amount: 50000 } },
 					manage_stock: true,
+					is_virtual: true,
 					stock_quantity: 1,
 				},
 			};
@@ -123,7 +122,7 @@ function shop(settings: Record<string, unknown> = {}) {
 					productId: "prod_mug",
 					quantity: 1,
 					title: "Enamel Mug",
-					isDigital: false,
+					isDigital: true,
 					unitPrice: kes(50000),
 					lineSubtotal: kes(50000),
 				},
@@ -135,7 +134,6 @@ function shop(settings: Record<string, unknown> = {}) {
 			shippingTotal: kes(0),
 			taxTotal: kes(0),
 			total: kes(50000),
-			shippingMethod: { id: "pickup", label: "Store pickup", amount: kes(0) },
 			createdAt: "2026-11-26T08:00:00.000Z",
 			updatedAt: "2026-11-26T08:00:00.000Z",
 		} as unknown as CartState;
@@ -167,7 +165,7 @@ function shop(settings: Record<string, unknown> = {}) {
 			)
 			.map(([, value]) => (value as { orderDraftId: string }).orderDraftId);
 
-	return { ctx, kvStore, addShopper, pay, locksFor };
+	return { ctx, kvStore, addShopper, pay, locksFor, intentsMade: () => created };
 }
 
 describe("checkout/create-intent", () => {
@@ -205,13 +203,49 @@ describe("the total the customer saw", () => {
 		expect(res.body.total).toEqual(kes(50000));
 	});
 
-	it("is refused when the cart now costs something else, with the new total to show", async () => {
-		const { addShopper, pay } = shop();
+	it("is refused when the cart now costs something else, with no intent and no hold", async () => {
+		const { addShopper, pay, locksFor, intentsMade } = shop();
 		await addShopper("sess_a");
 		const res = await pay("sess_a", { expectedTotal: kes(45000) });
 		expect(res.status).toBe(409);
 		expect(res.body.code).toBe("cart_totals_changed");
 		expect((res.body.cart as CartState).total).toEqual(kes(50000));
+		expect(locksFor("sess_a")).toEqual([]);
+		expect(intentsMade()).toBe(0);
+	});
+
+	it("is refused when the currency differs, and compares codes in any case", async () => {
+		const { addShopper, pay } = shop();
+		await addShopper("sess_a");
+		expect(
+			(await pay("sess_a", { expectedTotal: { amount: 50000, currency: "USD" } })).status,
+		).toBe(409);
+		expect(
+			(await pay("sess_a", { expectedTotal: { amount: 50000, currency: "kes" } })).status,
+		).toBe(200);
+	});
+
+	it("must be an amount and a currency when it's sent", async () => {
+		const { addShopper, pay, intentsMade } = shop();
+		await addShopper("sess_a");
+		for (const bad of [
+			null,
+			"50000",
+			{ amount: "50000", currency: "KES" },
+			{ amount: 500.5, currency: "KES" },
+			{ amount: 50000 },
+		]) {
+			expect((await pay("sess_a", { expectedTotal: bad })).status).toBe(400);
+		}
+		expect(intentsMade()).toBe(0);
+	});
+
+	it("is optional: without it create-intent works as before", async () => {
+		const { addShopper, pay, intentsMade } = shop();
+		await addShopper("sess_a");
+		const res = await pay("sess_a");
+		expect(res.status).toBe(200);
+		expect(intentsMade()).toBe(1);
 	});
 });
 
@@ -233,6 +267,16 @@ describe("holds across attempts", () => {
 		expect(locksFor("sess_a")).toEqual([retry.body.orderDraftId as string]);
 	});
 
+	it("forgets the hold when it expires and is swept", async () => {
+		const { ctx, kvStore, addShopper, pay } = shop();
+		await addShopper("sess_a");
+		const draft = (await pay("sess_a")).body.orderDraftId as string;
+		const lock = kvStore.get(lockKey(draft)) as { expiresAt: string };
+		await ctx.kv.set(lockKey(draft), { ...lock, expiresAt: "2000-01-01T00:00:00.000Z" });
+		expect(await sweepExpiredLocks(ctx)).toBe(1);
+		expect(kvStore.has("hold:sess_a")).toBe(false);
+	});
+
 	it("lets a shopper press Pay again on hosted checkout too", async () => {
 		registerPaymentProvider(createMockPaymentProvider());
 		const { ctx, addShopper, pay, locksFor } = shop({
@@ -244,15 +288,46 @@ describe("holds across attempts", () => {
 		await addShopper("sess_a");
 		const first = await pay("sess_a", {}, "checkout/create-session");
 		expect(first.status).toBe(200);
-		// The test shop has no shipping zones, so re-pricing drops the
-		// made-up option; put it back as a real chosen option would stay.
-		const stored = (await ctx.kv.get<CartState>("cart:sess_a")) as CartState;
-		await ctx.kv.set("cart:sess_a", {
-			...stored,
-			shippingMethod: { id: "pickup", label: "Store pickup", amount: kes(0) },
-		});
 		const second = await pay("sess_a", {}, "checkout/create-session");
 		expect(second.status).toBe(200);
 		expect(locksFor("sess_a")).toHaveLength(1);
+	});
+});
+
+describe("the card form's Pay flow", () => {
+	const src = readFileSync(
+		fileURLToPath(new URL("../src/astro/islands/CheckoutFormIsland.tsx", import.meta.url)),
+		"utf8",
+	);
+
+	it("makes no intent before Pay, and validates the card form first", () => {
+		expect(src).not.toContain("options={{ clientSecret");
+		const submit = src.indexOf("await elements.submit()");
+		const create = src.indexOf("await createIntent(cart.total)");
+		const confirm = src.indexOf("await stripe.confirmPayment(");
+		expect(submit).toBeGreaterThan(-1);
+		expect(create).toBeGreaterThan(submit);
+		expect(confirm).toBeGreaterThan(create);
+		expect(src).toContain("clientSecret: intent.clientSecret");
+	});
+
+	it("sends the total the shopper saw, and shows the new total when it changed", () => {
+		expect(src).toContain("JSON.stringify({ expectedTotal: shown })");
+		expect(src).toContain('body.code === "cart_totals_changed"');
+		expect(src).toContain('t("checkout.totalChanged", text');
+	});
+
+	it("guards Pay against a double tap and a total of nothing", () => {
+		expect(src).toContain("if (!stripe || !elements || busyRef.current) return;");
+		expect(src).toContain("if (cart.total.amount <= 0) {");
+	});
+
+	it("follows the cart while the form is open", () => {
+		expect(src).toContain('window.addEventListener("dashcommerce:cart-updated", onCartUpdated)');
+		expect(src).toContain("options={deferredElementsOptions(cart)}");
+	});
+
+	it("uses the currency's own minor unit for the changed total", () => {
+		expect(src).toContain("m.amount / minorUnitsFactor(m.currency)");
 	});
 });

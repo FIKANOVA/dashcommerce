@@ -70,7 +70,7 @@ async function payWithStripe(cartRegion: string, state: string, billingState = s
 	const key = `draft:${draftId}`;
 	const draft = kvStore.get(key) as CheckoutDraftSnapshot;
 	const shipTo = { ...draft.cart.shippingAddress, country: "KE", region: cartRegion };
-	// The draft came from the mock provider; the payment arrives as Stripe's.
+	// Pretend Stripe made the session: the webhook checks the draft's provider and reference.
 	kvStore.set(key, {
 		...draft,
 		providerId: "stripe",
@@ -78,7 +78,12 @@ async function payWithStripe(cartRegion: string, state: string, billingState = s
 		cart: { ...draft.cart, shippingAddress: shipTo },
 	});
 
-	const address = (s: string) => ({ line1: "Moi Avenue", city: "Nairobi", state: s, country: "KE" });
+	const address = (s: string) => ({
+		line1: "Moi Avenue",
+		city: "Nairobi",
+		state: s,
+		country: "KE",
+	});
 	const payload = JSON.stringify({
 		id: "evt_region",
 		type: "checkout.session.completed",
@@ -101,7 +106,9 @@ async function payWithStripe(cartRegion: string, state: string, billingState = s
 			},
 		},
 	});
-	const res = await deliverWebhook(ctx, payload, { "stripe-signature": await stripeSignature(payload) });
+	const res = await deliverWebhook(ctx, payload, {
+		"stripe-signature": await stripeSignature(payload),
+	});
 	expect(res.status).toBe(200);
 	const orders = [...getCol("orders").values()] as unknown as Order[];
 	expect(orders).toHaveLength(1);
