@@ -37,6 +37,9 @@ jobs:
       - name: Build
         run: bun run build
 
+      - name: Packed import graph
+        run: bun scripts/check-packed-imports.ts
+
       - name: Test
         run: bun run test
   
@@ -141,6 +144,7 @@ jobs:
           - "1.5.0"   # 1.5 hashed-dist patch (version-exact)
           - "1.6.0"   # 1.6 hashed-dist patch (version-exact)
           - "1.7.0"   # 1.7 hashed-dist patch (version-exact)
+          - "1.8.0"   # 1.8 bounded-body and raw-response patch
           - "1.7.1"   # 1.7.1 renamed hashed chunks (version-exact)
           # Add new versions as they're tested and verified
     steps:
@@ -159,6 +163,11 @@ jobs:
           bun install --frozen-lockfile
           bun add -d emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
           bun add -d --cwd packages/core emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
+          # Mailer/newsletter sandbox + admin entries import emdash / @emdash-cms/admin.
+          # Leave them on 1.7.1 and Vite follows that copy into the starter build,
+          # then emdash 1.7.1 asks for admin internals older admin packages lack.
+          bun add -d --cwd packages/mailer emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
+          bun add -d --cwd packages/newsletter emdash@${{ matrix.emdash-version }} @emdash-cms/admin@${{ matrix.emdash-version }}
           bun add --cwd packages/starter emdash@${{ matrix.emdash-version }} @emdash-cms/cloudflare@${{ matrix.emdash-version }}
 
       - name: Typecheck core + create

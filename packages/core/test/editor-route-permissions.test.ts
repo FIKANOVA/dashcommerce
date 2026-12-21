@@ -19,9 +19,13 @@ const EDITOR_ROUTES = [
 	"admin/customers/item",
 	"admin/coupons",
 	"admin/coupons/item",
+	"admin/products",
+	"admin/variants",
+	"admin/variants/item",
 	"admin/shipping",
 	"admin/shipping/zones",
 	"admin/shipping/zones/item",
+	"admin/shipping/check",
 	"admin/shipping/methods",
 	"admin/shipping/methods/item",
 	"admin/shipping/classes",
@@ -43,8 +47,10 @@ const EDITOR_ROUTES = [
 	"admin/widgets/recent-orders",
 	"admin/widgets/pending-reviews",
 	"admin/widgets/failed-subscriptions",
+	"admin/vendor-applications",
 	"admin/settings",
 	"admin/settings/validate",
+	"admin/skins",
 	"admin/counter/setup",
 	"admin/counter/products",
 	"admin/counter/sale",
@@ -54,17 +60,25 @@ const EDITOR_ROUTES = [
 /** Admin-only throughout: no permission, so EmDash's `plugins:manage` default applies. */
 const ADMIN_ONLY_ROUTES = [
 	"admin/orders/refund",
-	"admin/shipping/check",
+	"admin/orders/refund-hold/discard",
 	"admin/subscriptions/action",
+	"admin/subscription-invoice/refunds",
 	"admin/vendors/onboard-link",
+	"admin/vendors/settings-link",
 	"admin/vendors/payout-account",
 	"admin/vendors/payout-account/resolve",
 	"admin/vendors/refresh",
 	"admin/vendors/payouts",
+	"admin/vendor-applications/approve",
+	"admin/vendor-applications/decline",
+	"admin/vendor-applications/item",
 	"admin/stripe/ping",
 	"admin/payments/check-connection",
-	"admin/stock",
-	"admin/stock/drafts",
+	"admin/skins/upload",
+	"admin/skins/upload-zip",
+	"admin/skins/delete",
+	"admin/skins/activate",
+	"admin/skins/colors",
 ];
 
 const native = toNativeRoutes(ROUTES);
@@ -193,13 +207,13 @@ it("finds EmDash's route dispatch on EmDash 1.x", () => {
 
 describe.skipIf(dispatch === null)("EmDash's route policy", () => {
 	it("lets an Editor reach the editor routes", async () => {
-		for (const name of ["admin/orders", "admin/settings", "admin/counter/sale"]) {
+		for (const name of ["admin/orders", "admin/settings", "admin/widgets/recent-orders"]) {
 			expect({ name, ...(await call(name, EDITOR)) }).toEqual({ name, status: 200, reached: true });
 		}
 	});
 
 	it("refuses an Editor on Admin-only routes before the handler runs", async () => {
-		for (const name of ["admin/orders/refund", "admin/stock", "admin/vendors/payouts"]) {
+		for (const name of ["admin/orders/refund", "admin/stripe/ping", "admin/vendors/payouts"]) {
 			expect({ name, ...(await call(name, EDITOR)) }).toEqual({
 				name,
 				status: 403,
@@ -209,7 +223,7 @@ describe.skipIf(dispatch === null)("EmDash's route policy", () => {
 	});
 
 	it("lets an Admin reach both", async () => {
-		for (const name of ["admin/orders", "admin/orders/refund", "admin/stock"]) {
+		for (const name of ["admin/orders", "admin/orders/refund", "admin/vendors/payouts"]) {
 			expect({ name, ...(await call(name, ADMIN)) }).toEqual({ name, status: 200, reached: true });
 		}
 	});

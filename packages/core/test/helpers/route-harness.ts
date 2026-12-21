@@ -6,7 +6,6 @@
 import type { PluginContext, RouteContext } from "emdash";
 import { isTrackedProduct, readLiveOnHand, recordStamp } from "../../src/inventory/stock";
 import { normalizeProductFields } from "../../src/products/normalize";
-import { getVariant } from "../../src/products/variants";
 import sandbox from "../../src/sandbox-entry";
 import { DASHCOMMERCE_STORAGE } from "../../src/storage-collections";
 import type { CartState } from "../../src/types";
@@ -52,6 +51,8 @@ export function makeRouteContext(
 	},
 ) {
 	const kvStore = new Map<string, unknown>(Object.entries(initialKv));
+	const kvRevisions = new Map<string, string>();
+	let kvRevision = 0;
 	const collections = new Map<string, Map<string, Row>>();
 	const getCol = (name: string) => {
 		let col = collections.get(name);
@@ -113,10 +114,7 @@ export function makeRouteContext(
 						if (where) assertIndexed(prop, where);
 						if (opts?.orderBy) assertIndexed(prop, opts.orderBy, "order by");
 						const items = where
-							? all.filter((item) =>
-									// null matches a missing field, like EmDash's IS NULL.
-									Object.entries(where).every(([k, v]) => (item.data[k] ?? null) === v),
-								)
+							? all.filter((item) => Object.entries(where).every(([k, v]) => item.data[k] === v))
 							: all;
 						return { items, hasMore: false };
 					},
@@ -124,7 +122,7 @@ export function makeRouteContext(
 						if (!where) return col.size;
 						assertIndexed(prop, where);
 						return [...col.values()].filter((data) =>
-							Object.entries(where).every(([k, v]) => (data[k] ?? null) === v),
+							Object.entries(where).every(([k, v]) => data[k] === v),
 						).length;
 					},
 					async updateIf(
@@ -163,7 +161,23 @@ export function makeRouteContext(
 					title: "Matchday ticket",
 					type: "simple",
 					prices: { KES: { amount: 150000 } },
-					virtual: true,
+					is_virtual: true,
+					manage_stock: false,
+				},
+			},
+		],
+		[
+			"prod_free",
+			{
+				id: "prod_free",
+				status: "published",
+				data: {
+					title: "Free skin",
+					type: "simple",
+					prices: { KES: { amount: 0 } },
+					is_virtual: true,
+					is_downloadable: true,
+					downloadable_files: [{ name: "skin.zip", url: "https://files.example/skin.zip" }],
 					manage_stock: false,
 				},
 			},
@@ -185,9 +199,6 @@ export function makeRouteContext(
 		],
 	]);
 
-	/** Draft revisions staged by `content.update`, by product id. */
-	const drafts = new Map<string, Row>();
-
 	const logs: Array<{ level: string; msg: string; meta?: unknown }> = [];
 	const log =
 		(level: string) =>
@@ -202,9 +213,22 @@ export function makeRouteContext(
 			},
 			async set(key: string, value: unknown) {
 				kvStore.set(key, value);
+				kvRevisions.set(key, String(++kvRevision));
 			},
 			async delete(key: string) {
 				kvStore.delete(key);
+				kvRevisions.delete(key);
+			},
+			async getVersioned<T>(key: string) {
+				if (!kvStore.has(key)) return null;
+				return { value: kvStore.get(key) as T, revision: kvRevisions.get(key) ?? "initial" };
+			},
+			async compareAndSet(key: string, expected: string | null, value: unknown) {
+				const current = kvStore.has(key) ? (kvRevisions.get(key) ?? "initial") : null;
+				if (current !== expected) return { applied: false };
+				kvStore.set(key, value);
+				kvRevisions.set(key, String(++kvRevision));
+				return { applied: true, revision: kvRevisions.get(key) };
 			},
 			async list(prefix = "") {
 				return [...kvStore.entries()]
@@ -214,19 +238,16 @@ export function makeRouteContext(
 		},
 		storage,
 		content: {
+			/** `prod_ticket:<vendorId>` is the ticket as sold by that vendor. */
 			async get(collection: string, id: string) {
-				return collection === "products" ? (products.get(id) ?? null) : null;
+				if (collection !== "products") return null;
+				const [base, vendorId] = id.split(":");
+				const product = products.get(base ?? id);
+				if (!product || !vendorId) return product ?? null;
+				return { ...product, id, data: { ...product.data, vendor_id: vendorId } };
 			},
 			async list(collection: string) {
 				return { items: collection === "products" ? [...products.values()] : [], hasMore: false };
-			},
-			// Like EmDash 1.6's updateDraftAware on a collection with
-			// revisions: the write is staged as a draft and the live row
-			// (what `get` returns) doesn't change.
-			async update(collection: string, id: string, patch: Row) {
-				const product = collection === "products" ? products.get(id) : undefined;
-				if (product) drafts.set(id, { ...(drafts.get(id) ?? product.data), ...patch });
-				return product ?? null;
 			},
 		},
 		http: { fetch: fetchImpl },
@@ -235,7 +256,7 @@ export function makeRouteContext(
 		log: { debug: log("debug"), info: log("info"), warn: log("warn"), error: log("error") },
 	} as unknown as PluginContext;
 
-	return { ctx, getCol, kvStore, logs, products, drafts };
+	return { ctx, getCol, kvStore, logs, products };
 }
 
 export function ticketCart(sessionId: string): CartState {
@@ -316,25 +337,19 @@ export const ADMIN_USER = {
 	role: 50,
 	createdAt: "2026-01-01T00:00:00.000Z",
 };
-export const EDITOR_USER = { ...ADMIN_USER, id: "user_editor", email: "editor@example.com", name: "Editor", role: 40 };
+export const EDITOR_USER = {
+	...ADMIN_USER,
+	id: "user_editor",
+	email: "editor@example.com",
+	name: "Editor",
+	role: 40,
+};
 
-/** DashCommerce's live stock for a product (or variant), as checkout sees it. */
-export async function liveStock(
-	ctx: PluginContext,
-	productId: string,
-	variantId?: string,
-): Promise<number | null> {
+/** DashCommerce's live stock for a product, as checkout sees it. */
+export async function liveStock(ctx: PluginContext, productId: string): Promise<number | null> {
 	const record = await ctx.content?.get("products", productId);
 	if (!record) return null;
 	const fields = normalizeProductFields(record.data as Record<string, unknown>);
-	const variant = variantId ? await getVariant(ctx, variantId) : null;
-	if (variant && variant.stockQuantity !== null) {
-		return readLiveOnHand(ctx, productId, {
-			variantId: variant.id,
-			contentQuantity: variant.stockQuantity,
-			...(variant.updatedAt ? { baselineAt: variant.updatedAt } : {}),
-		});
-	}
 	if (!isTrackedProduct(fields)) return null;
 	const stamp = recordStamp(record);
 	return readLiveOnHand(ctx, productId, {

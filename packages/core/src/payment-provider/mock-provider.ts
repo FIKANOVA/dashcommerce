@@ -114,6 +114,8 @@ export function createMockPaymentProvider(
 				amount?: number;
 				currency?: string;
 				email?: string;
+				/** Passed through as the provider's reported split settlement. */
+				splitSettlement?: Extract<NormalizedPaymentEvent, { type: "charge.succeeded" }>["splitSettlement"];
 			};
 			try {
 				event = JSON.parse(rawBody) as typeof event;
@@ -157,6 +159,7 @@ export function createMockPaymentProvider(
 					currency: event.currency ?? "KES",
 					customer: { email: event.email ?? "test@example.com" },
 					channel: "Mock",
+					...(event.splitSettlement ? { splitSettlement: event.splitSettlement } : {}),
 					raw: event,
 				};
 			}

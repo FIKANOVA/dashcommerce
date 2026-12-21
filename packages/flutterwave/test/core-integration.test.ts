@@ -24,15 +24,6 @@ const SECRET_KEY = "FLWSECK_TEST-1234567890abcdef-X";
 const SECRET_HASH = "flw-test-secret-hash";
 const PUBLIC_KEY = "FLWPUBK_TEST-1234567890abcdef-X";
 
-/** A signed-in EmDash Admin (role 50): refunds and payment settings are admin-only. */
-const ADMIN_USER = {
-	id: "user_admin",
-	email: "admin@example.com",
-	name: "Admin",
-	role: 50,
-	createdAt: "2026-01-01T00:00:00.000Z",
-};
-
 function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -316,8 +307,13 @@ function makeContext(
 		},
 		storage,
 		content: {
+			/** `<productId>:<vendorId>` is that product as sold by that vendor. */
 			async get(collection: string, id: string) {
-				return collection === "products" ? (products.get(id) ?? null) : null;
+				if (collection !== "products") return null;
+				const [base, vendorId] = id.split(":");
+				const product = products.get(base ?? id);
+				if (!product || !vendorId) return product ?? null;
+				return { ...product, id, data: { ...product.data, vendor_id: vendorId } };
 			},
 		},
 		http: { fetch: fetchImpl },
@@ -739,7 +735,6 @@ describe("@dashcommerce/flutterwave through core", () => {
 					request: new Request(`http://test/admin/orders/refund?id=${order.id}`, {
 						method: "POST",
 					}),
-					user: ADMIN_USER,
 					input: { amount, currency: "KES", refundRequestId },
 					user: ADMIN_USER,
 				} as unknown as import("emdash").RouteContext,
@@ -946,8 +941,8 @@ describe("@dashcommerce/flutterwave through core", () => {
 		const base = cart.items[0];
 		if (!base) throw new Error("ticket cart has no line");
 		cart.items = [
-			{ ...base, lineId: "l1", vendorId: "v1" },
-			{ ...base, lineId: "l2", vendorId: "v2" },
+			{ ...base, lineId: "l1", productId: `${base.productId}:v1`, vendorId: "v1" },
+			{ ...base, lineId: "l2", productId: `${base.productId}:v2`, vendorId: "v2" },
 		];
 		cart.subtotal = { amount: 300_000, currency: "KES" };
 		cart.total = { amount: 300_000, currency: "KES" };
@@ -1050,7 +1045,6 @@ describe("@dashcommerce/flutterwave through core", () => {
 		const { ctx } = makeContext({}, fakeFlutterwave().fetch);
 		const routeCtx = {
 			request: new Request("http://test/admin/settings", { method: "POST" }),
-			user: ADMIN_USER,
 			input: {
 				paymentProvider: "flutterwave",
 				flutterwaveSecretKey: SECRET_KEY,
@@ -1067,7 +1061,6 @@ describe("@dashcommerce/flutterwave through core", () => {
 		const bad = (await sandbox.routes["admin/settings"].handler(
 			{
 				request: new Request("http://test/admin/settings", { method: "POST" }),
-				user: ADMIN_USER,
 				input: { flutterwaveSecretKey: PUBLIC_KEY },
 				user: ADMIN_USER,
 			} as unknown as import("emdash").RouteContext,
@@ -1090,7 +1083,6 @@ describe("@dashcommerce/flutterwave through core", () => {
 		const refundRes = (await sandbox.routes["admin/orders/refund"].handler(
 			{
 				request: new Request(`http://test/admin/orders/refund?id=${order.id}`, { method: "POST" }),
-				user: ADMIN_USER,
 				input: { amount: 50000, currency: "KES" },
 				user: ADMIN_USER,
 			} as unknown as import("emdash").RouteContext,

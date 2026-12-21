@@ -83,6 +83,61 @@ const heroSlidesCollection = {
 			help: "Relative or absolute URL the primary button navigates to.",
 		},
 		// ── Background: gradient / image / video ──
+		// Layout: full width (text over the background) or side by side
+		// (text left, the slide's own image or video in a panel right).
+		// "auto" picks full width when the slide has an image or video.
+		{
+			slug: "layout",
+			label: "Layout",
+			type: "select",
+			required: false,
+			defaultValue: "auto",
+			options: [
+				{ value: "auto", label: "Auto (full width with an image or video, side by side otherwise)" },
+				{ value: "full", label: "Full width (text over the background)" },
+				{ value: "split", label: "Side by side (text left, image or video right)" },
+			],
+			help: "Side by side moves the slide's image or video into a panel next to the text. With no image or video, the panel shows the featured product. Every skin supports both layouts.",
+		},
+		{
+			slug: "panel_style",
+			label: "Text panel",
+			type: "select",
+			required: false,
+			defaultValue: "card",
+			options: [
+				{ value: "card", label: "Card (background behind the copy)" },
+				{ value: "none", label: "None (no background; shadow over photos)" },
+			],
+			help: "Card is the default. None removes the panel fill; a text shadow keeps the copy readable over an image or video.",
+		},
+		{
+			slug: "panel_width",
+			label: "Panel width",
+			type: "select",
+			required: false,
+			defaultValue: "auto",
+			options: [
+				{ value: "auto", label: "Auto (up to about 720px, then wrap)" },
+				{ value: "narrow", label: "Narrow" },
+				{ value: "wide", label: "Wide" },
+				{ value: "full", label: "Full width of the slide" },
+			],
+			help: "Auto grows the panel up to about 720px, then wraps. Narrow, wide and full set a fixed max.",
+		},
+		{
+			slug: "panel_align",
+			label: "Panel align",
+			type: "select",
+			required: false,
+			defaultValue: "left",
+			options: [
+				{ value: "left", label: "Left" },
+				{ value: "center", label: "Center" },
+				{ value: "right", label: "Right" },
+			],
+			help: "Where the text panel sits in the slide.",
+		},
 		// How the background is resolved at render time:
 		//   1. If a Video URL is set → video wins.
 		//   2. Else if a Background image is uploaded → image wins.

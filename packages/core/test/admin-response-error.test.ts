@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { AdminApiError, adminApiError, responseErrorMessage } from "../src/admin/response-error";
+import { AdminApiError, responseError, responseErrorMessage } from "../src/admin/response-error";
 
 const fallback = "Request failed with 409";
 const json = (body: unknown, status = 409) =>
@@ -11,13 +11,13 @@ const json = (body: unknown, status = 409) =>
 
 describe("admin request error message", () => {
 	it("shows a DashCommerce route's error text", async () => {
-		const res = json({
-			error:
-				"Paystack refused to resume this subscription: Subscription has been cancelled, and cannot be reactivated",
-			code: "subscription_action_refused",
-		});
-		expect(await responseErrorMessage(res, fallback)).toBe(
-			"Paystack refused to resume this subscription: Subscription has been cancelled, and cannot be reactivated",
+		// What core's refund route returns when Paystack refuses a refund below its minimum.
+		const res = json(
+			{ error: "The minimum amount you may send in a single refund at this time is: KES5.00" },
+			400,
+		);
+		expect(await responseErrorMessage(res, "Request failed with 400")).toBe(
+			"The minimum amount you may send in a single refund at this time is: KES5.00",
 		);
 	});
 
@@ -35,15 +35,30 @@ describe("admin request error message", () => {
 	});
 
 	it("falls back when the body isn't JSON or has no message", async () => {
-		expect(await responseErrorMessage(new Response("Bad Gateway", { status: 502 }), fallback)).toBe(fallback);
+		expect(await responseErrorMessage(new Response("Bad Gateway", { status: 502 }), fallback)).toBe(
+			fallback,
+		);
 		expect(await responseErrorMessage(json({ ok: false }), fallback)).toBe(fallback);
 		expect(await responseErrorMessage(json({ error: "   " }), fallback)).toBe(fallback);
+	});
+
+	it("keeps the body on the thrown error, so a form can mark each field", async () => {
+		const res = json(
+			{ error: "invalid_settings", errors: { stripeSecretKey: "Must start with sk_" } },
+			400,
+		);
+		const err = await responseError(res, "Request failed with 400");
+		expect(err.message).toBe("invalid_settings");
+		expect(err.body).toEqual({
+			error: "invalid_settings",
+			errors: { stripeSecretKey: "Must start with sk_" },
+		});
 	});
 });
 
 describe("admin request error details", () => {
 	it("keeps the status, code and other fields of a structured error", async () => {
-		const err = await adminApiError(
+		const err = await responseError(
 			json({
 				error: {
 					code: "REFUND_UNCONFIRMED",
@@ -63,14 +78,14 @@ describe("admin request error details", () => {
 	});
 
 	it("has no code for a plain string error or a body that isn't JSON", async () => {
-		const plain = await adminApiError(json({ error: "Order not found" }, 404), fallback);
+		const plain = await responseError(json({ error: "Order not found" }, 404), fallback);
 		expect(plain).toMatchObject({
 			message: "Order not found",
 			status: 404,
 			code: undefined,
 			details: {},
 		});
-		const html = await adminApiError(
+		const html = await responseError(
 			new Response("Bad Gateway", { status: 502 }),
 			"Request failed with 502",
 		);

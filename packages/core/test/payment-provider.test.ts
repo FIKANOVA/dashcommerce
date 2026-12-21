@@ -171,7 +171,7 @@ describe("checkoutReference vs paymentReference", () => {
 		let form: Record<string, string> = {};
 		let idempotency: string | null = null;
 		const ctx = runtimeCtx((url, init) => {
-			expect(url).toContain("/refunds");
+			if (!url.includes("/refunds")) return { id: "pi_test_abc" };
 			form = parseForm(typeof init?.body === "string" ? init.body : undefined);
 			idempotency =
 				(init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"] ?? null;
@@ -250,6 +250,9 @@ describe("Stripe refund: refused, unconfirmed or already made", () => {
 						return new Response(
 							JSON.stringify({ object: "list", data: page.slice(0, 1), has_more: page.length > 1 }),
 						);
+					}
+					if (method === "GET" && parsed.pathname === "/v1/payment_intents/pi_1") {
+						return new Response(JSON.stringify({ id: "pi_1", object: "payment_intent" }));
 					}
 					if (method === "POST" && parsed.pathname === "/v1/refunds") return create();
 					throw new Error(`Unexpected Stripe call: ${method} ${url}`);
@@ -362,6 +365,44 @@ describe("Stripe refund: refused, unconfirmed or already made", () => {
 			.catch((e: unknown) => e);
 		expect(isRefundRefusedError(err)).toBe(true);
 		expect(calls).toEqual([]);
+	});
+
+	/** Refund `pi_vendor` after Stripe reports `paymentIntent` for it; returns the refund form. */
+	async function refundForm(paymentIntent: Record<string, unknown>) {
+		let form: Record<string, string> = {};
+		const ctx = runtimeCtx((url, init) => {
+			if (url.includes("/payment_intents/pi_vendor")) return { id: "pi_vendor", ...paymentIntent };
+			form = parseForm(typeof init?.body === "string" ? init.body : undefined);
+			return { id: "re_vendor", amount: 500, currency: "usd", status: "succeeded" };
+		});
+		await stripePaymentProvider.refund(
+			ctx,
+			{ paymentReference: "pi_vendor", refundRequestId: "refund_req_v", currency: "USD", amount: 500 },
+			{ secretKey: "sk_test_x" },
+		);
+		return form;
+	}
+
+	it("takes a vendor order's refund back from the vendor and returns the platform fee", async () => {
+		const form = await refundForm({
+			transfer_data: { destination: "acct_vendor" },
+			application_fee_amount: 250,
+		});
+		expect(form.reverse_transfer).toBe("true");
+		expect(form.refund_application_fee).toBe("true");
+		expect(form.amount).toBe("500");
+	});
+
+	it("reverses the transfer alone when the vendor charge carried no platform fee", async () => {
+		const form = await refundForm({ transfer_data: { destination: "acct_vendor" } });
+		expect(form.reverse_transfer).toBe("true");
+		expect(form.refund_application_fee).toBeUndefined();
+	});
+
+	it("leaves a platform-only order's refund as it was", async () => {
+		const form = await refundForm({});
+		expect(form.reverse_transfer).toBeUndefined();
+		expect(form.refund_application_fee).toBeUndefined();
 	});
 });
 
@@ -576,7 +617,8 @@ describe("refund idempotency", () => {
 
 	it("two same-amount partials against one payment use distinct Stripe idempotency keys", async () => {
 		const keys: string[] = [];
-		const ctx = runtimeCtx((_url, init) => {
+		const ctx = runtimeCtx((url, init) => {
+			if (!url.includes("/refunds")) return { id: "pi_shared" };
 			keys.push((init?.headers as Record<string, string>)["Idempotency-Key"] ?? "");
 			return { id: `re_${keys.length}`, amount: 500, currency: "usd", status: "succeeded" };
 		});

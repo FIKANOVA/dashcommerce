@@ -1,60 +1,59 @@
 /**
  * Counter sales (in-person checkout) — admin routes.
  *
- *   GET  /admin/counter/setup?currency=    provider, currencies, methods, terminals
- *   GET  /admin/counter/products?q=&currency=   products staff can sell
- *   POST /admin/counter/sale               price the lines, hold stock, store the
- *                                          draft and ask the provider for payment
- *   GET  /admin/counter/status?draft=      pending | paid (order number) | failed
+ *   GET  /admin/counter/setup?currency=        provider, currencies, methods, terminals
+ *   GET  /admin/counter/products?q=&currency=  products staff can sell
+ *   POST /admin/counter/sale                   price the lines, hold stock, store the
+ *                                              draft and ask the provider for payment
+ *   GET  /admin/counter/status?draft=          pending | paid (order number) | failed
  *
  * Staff add products at the counter; the customer pays by a prompt on their
- * phone (M-PESA), on a card terminal, or on the provider's own payment page
- * opened on their phone ("Pay on their phone": a QR code or a shared link).
- * The order is created through the same path as an online order (stock,
- * coupons, receipt email), from the signed webhook or from the status check,
- * whichever confirms first, marked `channel: "in_person"` with the staff
- * member in `soldBy` (and their name or email in `soldByName`).
+ * phone (M-PESA and other mobile money), on a card terminal, or on the
+ * provider's own payment page opened on their phone ("Pay on their phone":
+ * a QR code or a shared link), whichever the shop's provider offers. The order is created through the same path as an
+ * online order (stock, coupons, receipt email), from the signed webhook or
+ * from the status check, whichever confirms first, marked
+ * `channel: "in_person"` with the staff member in `soldBy` (and their name
+ * or email in `soldByName`).
  *
  * Counter sales are off until an admin turns them on in Settings; until then
  * every route here answers 404. Editors and Admins may sell. Refunds stay
- * admin-only (routes/admin-api.ts).
+ * admin-only.
  */
 
 import type { PluginContext, RouteContext } from "emdash";
 import { recalculate } from "../cart/calculate";
-import { holdStock, linkAttempts, releaseLock } from "../cart/lock";
+import { createLock, newLock, releaseLock } from "../cart/lock";
 import { newCart } from "../cart/store";
+import { normalizeCurrencyList } from "../data/currencies";
 import { sendCounterPaymentLink } from "../emails/counter-link";
 import { COUNTER_STAND_IN_NAME } from "../emails/format";
+import { isTrackedProduct, readLiveOnHand, recordStamp } from "../inventory/stock";
 import { WALK_IN_CUSTOMER_EMAIL, findOrderByPaymentIntent } from "../orders/create";
 import {
 	DEFAULT_PAYMENT_PROVIDER_ID,
 	getPaymentProvider,
 	isCurrencyNotSupportedError,
 	loadPaymentProviderCredentials,
+	verifyHostedCheckoutPayment,
 	type InPersonMethodType,
 	type PaymentProvider,
 	type PaymentProviderCredentials,
 	type PaymentProviderSplitAllocation,
 	type StartInPersonPaymentInput,
+	type StartInPersonPaymentResult,
 } from "../payment-provider";
-import { normalizeCurrencyList } from "../data/currencies";
 import { normalizeProductFields } from "../products/normalize";
-import { isTrackedProduct, readLiveOnHand, recordStamp } from "../inventory/stock";
 import { resolvePrice } from "../products/pricing";
+import { readPricingPolicy } from "../cart/pricing-policy";
 import { DEFAULT_COUNTER_IDLE_MINUTES } from "../settings/schema";
 import type { Address, CartLineItem, CartState } from "../types";
 import { randomId } from "../util/ids";
 import { getPublicSiteUrl } from "../util/site-url";
 import { computeProviderSplit } from "../vendors/provider-split";
-import {
-	type CheckoutDraftSnapshot,
-	draftKey,
-	readPricingPolicy,
-	repriceAndCheckStock,
-} from "./checkout";
+import { type CheckoutDraftSnapshot, draftKey, repriceAndCheckStock } from "./checkout";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
-import { handleNormalizedChargeSucceeded } from "./webhook";
+import { settleVerifiedHostedPayment } from "./webhook";
 
 /** EmDash's `Role.EDITOR`. Plugin routes see the caller's role as a number. */
 const EMDASH_EDITOR_ROLE = 40;
@@ -62,8 +61,8 @@ const EMDASH_EDITOR_ROLE = 40;
 const HOLD_TTL_MS = 15 * 60 * 1000;
 /**
  * How long the page waits for the customer before calling it timed out and
- * releasing the stock. An M-PESA prompt expires on the phone well before
- * this; a terminal needs the customer to walk up to it.
+ * releasing the stock. A phone prompt expires on the phone well before this;
+ * a terminal needs the customer to walk up to it.
  */
 const COUNTER_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_LINES = 50;
@@ -93,14 +92,8 @@ export interface CounterSaleRecord {
 	paymentReference: string;
 	/** `link` only: the provider's payment page, shown while the sale waits. */
 	paymentUrl?: string;
-	/** `link` only: the link was emailed to the customer. */
+	/** `link` only: whether the link was emailed to the customer. */
 	linkEmailed?: boolean;
-	/**
-	 * The vendor shares core sent with the payment, so an order the status
-	 * check creates carries the split as a webhook-created one does.
-	 */
-	allocations?: PaymentProviderSplitAllocation[];
-	platformRemainderMinor?: number;
 	amount: number;
 	currency: string;
 	soldBy: string;
@@ -115,6 +108,11 @@ export interface CounterSaleRecord {
 
 function counterKey(orderDraftId: string): string {
 	return `counter:${orderDraftId}`;
+}
+
+/** The draft holding a staff member's stock, so a retry replaces it. */
+function holdKey(staffId: string): string {
+	return `counter-hold:${staffId}`;
 }
 
 /** Whether a provider's error is about the payer's email address. */
@@ -138,6 +136,8 @@ function getCtx(routeCtx: RouteContext, ctx?: PluginContext): PluginContext {
 	return (ctx ?? (routeCtx as unknown as PluginContext)) as PluginContext;
 }
 
+type Seller = { id: string; email?: string; name?: string };
+
 /** The signed-in Editor or Admin, or null for anyone else (or no user). */
 function seller(routeCtx: RouteContext): Seller | null {
 	const user = routeCtx.user;
@@ -149,8 +149,6 @@ function seller(routeCtx: RouteContext): Seller | null {
 		...(typeof user.name === "string" && user.name.trim() !== "" ? { name: user.name.trim() } : {}),
 	};
 }
-
-type Seller = { id: string; email?: string; name?: string };
 
 /** How the order names the seller: their name, else their email. */
 function sellerLabel(staff: Seller): string | undefined {
@@ -233,8 +231,8 @@ async function enabledCurrencies(ctx: PluginContext): Promise<string[]> {
 
 /**
  * Whether the counter may sell in this currency. With no list turned on in
- * Settings, any currency the provider takes, as before; with one, the
- * currencies on it and the default.
+ * Settings, any currency the provider takes; with one, the currencies on it
+ * and the default.
  */
 async function currencyTurnedOn(ctx: PluginContext, currency: string): Promise<boolean> {
 	const enabled = normalizeCurrencyList(
@@ -242,6 +240,17 @@ async function currencyTurnedOn(ctx: PluginContext, currency: string): Promise<b
 	);
 	if (enabled.length === 0) return true;
 	return (await enabledCurrencies(ctx)).includes(currency);
+}
+
+/**
+ * Products the counter can't sell: subscriptions, and vendors' products
+ * unless a method can split the payment.
+ */
+function notSoldAtCounter(
+	fields: ReturnType<typeof normalizeProductFields>,
+	vendorsSellable: boolean,
+): boolean {
+	return Boolean(fields.subscriptionConfig) || (Boolean(fields.vendorId) && !vendorsSellable);
 }
 
 /**
@@ -301,6 +310,9 @@ export function normalisePhone(raw: string): string | null {
 	return /^(\+\d{8,15}|0\d{8,14}|[1-9]\d{10,14})$/.test(phone) ? phone : null;
 }
 
+const PHONE_HELP =
+	"Enter the customer's phone number with its leading 0 or country code, for example 0712345678 or +254712345678.";
+
 function parseSaleInput(raw: unknown): SaleInput | string {
 	if (!raw || typeof raw !== "object") return "Send the sale as JSON.";
 	const body = raw as Record<string, unknown>;
@@ -311,11 +323,10 @@ function parseSaleInput(raw: unknown): SaleInput | string {
 	for (const entry of body.lines) {
 		if (!entry || typeof entry !== "object") return "Each line needs a product and a quantity.";
 		const line = entry as Record<string, unknown>;
-		const productId = line.productId;
-		const variantId = line.variantId;
-		const quantity = line.quantity;
-		if (typeof productId !== "string" || !ID_RE.test(productId))
+		const { productId, variantId, quantity } = line;
+		if (typeof productId !== "string" || !ID_RE.test(productId)) {
 			return "A line has no valid product.";
+		}
 		if (
 			variantId !== undefined &&
 			variantId !== null &&
@@ -332,8 +343,7 @@ function parseSaleInput(raw: unknown): SaleInput | string {
 			return `Quantities must be whole numbers from 1 to ${MAX_QUANTITY}.`;
 		}
 		const key = `${productId}:${typeof variantId === "string" ? variantId : ""}`;
-		const prev = merged.get(key);
-		const total = (prev?.quantity ?? 0) + quantity;
+		const total = (merged.get(key)?.quantity ?? 0) + quantity;
 		if (total > MAX_QUANTITY) return `Quantities must be whole numbers from 1 to ${MAX_QUANTITY}.`;
 		merged.set(key, {
 			productId,
@@ -346,14 +356,13 @@ function parseSaleInput(raw: unknown): SaleInput | string {
 	let parsedMethod: CounterMethod;
 	if (method?.type === "phone") {
 		const phone = typeof method.phone === "string" ? normalisePhone(method.phone) : null;
-		if (!phone) {
-			return "Enter the customer's phone number with its leading 0 or country code, for example 0712345678 or +254712345678.";
-		}
+		if (!phone) return PHONE_HELP;
 		parsedMethod = { type: "phone", phone };
 	} else if (method?.type === "terminal") {
 		const terminalId = method.terminalId;
-		if (typeof terminalId !== "string" || !TERMINAL_ID_RE.test(terminalId))
+		if (typeof terminalId !== "string" || !TERMINAL_ID_RE.test(terminalId)) {
 			return "Choose a terminal.";
+		}
 		parsedMethod = { type: "terminal", terminalId };
 	} else if (method?.type === "link") {
 		parsedMethod = { type: "link" };
@@ -362,11 +371,7 @@ function parseSaleInput(raw: unknown): SaleInput | string {
 	}
 
 	let customerEmail: string | undefined;
-	if (
-		body.customerEmail !== undefined &&
-		body.customerEmail !== null &&
-		body.customerEmail !== ""
-	) {
+	if (body.customerEmail !== undefined && body.customerEmail !== null && body.customerEmail !== "") {
 		if (typeof body.customerEmail !== "string") return "The customer's email is not valid.";
 		const email = body.customerEmail.trim().toLowerCase();
 		if (email.length > 254 || !EMAIL_RE.test(email)) return "The customer's email is not valid.";
@@ -374,22 +379,17 @@ function parseSaleInput(raw: unknown): SaleInput | string {
 	}
 
 	let customerPhone: string | undefined;
-	if (
-		body.customerPhone !== undefined &&
-		body.customerPhone !== null &&
-		body.customerPhone !== ""
-	) {
+	if (body.customerPhone !== undefined && body.customerPhone !== null && body.customerPhone !== "") {
 		const phone = typeof body.customerPhone === "string" ? normalisePhone(body.customerPhone) : null;
-		if (!phone) {
-			return "Enter the customer's phone number with its leading 0 or country code, for example 0712345678 or +254712345678.";
-		}
+		if (!phone) return PHONE_HELP;
 		customerPhone = phone;
 	}
 
 	let retryOf: string | undefined;
 	if (body.retryOf !== undefined && body.retryOf !== null) {
-		if (typeof body.retryOf !== "string" || !DRAFT_ID_RE.test(body.retryOf))
+		if (typeof body.retryOf !== "string" || !DRAFT_ID_RE.test(body.retryOf)) {
 			return "Invalid retry.";
+		}
 		retryOf = body.retryOf;
 	}
 
@@ -477,8 +477,8 @@ async function startSale(
 		);
 	}
 
-	// Products: published, sold in this currency and not a subscription. A
-	// vendor's product needs a method that can split the payment.
+	// Products: published and not a subscription. A vendor's product needs a
+	// method that can split the payment.
 	if (!ctx.content) return fail("Products are unavailable.", 500);
 	const splitMethods = provider.inPersonSplitMethods ?? [];
 	const items: CartLineItem[] = [];
@@ -513,8 +513,6 @@ async function startSale(
 		});
 	}
 
-	// One hold per staff member: starting again (Retry) replaces the hold of
-	// their earlier, unpaid attempt rather than reserving the stock twice.
 	const sessionId = `counter:${staff.id}`;
 	const country = ((await ctx.kv.get<string>("settings:storeCountry")) ?? "KE").toUpperCase();
 	const phone =
@@ -527,10 +525,7 @@ async function startSale(
 	const shopEmail = typeof storeEmail === "string" && EMAIL_RE.test(storeEmail) ? storeEmail : undefined;
 	const payerEmail = input.customerEmail ?? shopEmail ?? staff.email;
 	if (!payerEmail || !EMAIL_RE.test(payerEmail)) {
-		return fail(
-			"Enter the customer's email, or add a shop email for walk-in sales in Settings.",
-			400,
-		);
+		return fail("Enter the customer's email, or add a shop email for walk-in sales in Settings.", 400);
 	}
 	const address = counterAddress(country, phone);
 	const base: CartState = {
@@ -542,9 +537,7 @@ async function startSale(
 	};
 
 	const { items: priced, errors, stockEntries } = await repriceAndCheckStock(ctx, base);
-	if (errors.length > 0) {
-		return fail("Some products can't be sold.", 409, { errors });
-	}
+	if (errors.length > 0) return fail("Some products can't be sold.", 409, { errors });
 	const cart = recalculate({ ...base, items: priced }, await readPricingPolicy(ctx));
 	if (cart.total.amount <= 0) return fail("The total must be more than zero.", 400);
 
@@ -561,11 +554,16 @@ async function startSale(
 		}
 	}
 
+	// One hold per staff member: starting again (Retry) replaces the hold of
+	// their earlier, unpaid attempt rather than reserving the stock twice.
 	const orderDraftId = randomId();
-	await holdStock(ctx, orderDraftId, sessionId, stockEntries, { ttlMs: HOLD_TTL_MS });
-	// If the earlier attempt is still paid late as well, its order is held
-	// for review as a second payment for one sale (see earlierPaidAttempt).
-	if (input.retryOf) await linkAttempts(ctx, input.retryOf, orderDraftId);
+	const previous = await ctx.kv.get<string>(holdKey(staff.id));
+	if (previous) await releaseLock(ctx, previous);
+	if (stockEntries.length > 0) {
+		await createLock(ctx, newLock(orderDraftId, sessionId, stockEntries, { ttlMs: HOLD_TTL_MS }));
+	}
+	await ctx.kv.set(holdKey(staff.id), orderDraftId);
+
 	const snapshot: CheckoutDraftSnapshot = {
 		cart,
 		ttlMs: HOLD_TTL_MS,
@@ -577,7 +575,7 @@ async function startSale(
 	};
 	await ctx.kv.set(draftKey(orderDraftId), snapshot);
 
-	let started: Awaited<ReturnType<NonNullable<PaymentProvider["startInPersonPayment"]>>>;
+	let started: StartInPersonPaymentResult;
 	try {
 		// Checked in counterProvider.
 		const start = provider.startInPersonPayment as NonNullable<
@@ -622,8 +620,8 @@ async function startSale(
 			error: message,
 		});
 		// No customer email was entered, so the shop's or the seller's stood
-		// in, and the provider refused it (Paystack refuses a dev sign-in's
-		// `dev@emdash.local`, say).
+		// in, and the provider refused it (a dev sign-in's `dev@emdash.local`,
+		// say).
 		if (!input.customerEmail && refusesEmail(message)) {
 			return fail(
 				shopEmail
@@ -655,12 +653,8 @@ async function startSale(
 		providerId: provider.id,
 		method: input.method.type,
 		paymentReference: started.paymentReference,
-		...(input.method.type === "link" && started.paymentUrl
-			? { paymentUrl: started.paymentUrl }
-			: {}),
+		...(input.method.type === "link" && started.paymentUrl ? { paymentUrl: started.paymentUrl } : {}),
 		...(linkEmailed !== undefined ? { linkEmailed } : {}),
-		...(allocations ? { allocations } : {}),
-		...(platformRemainderMinor !== undefined ? { platformRemainderMinor } : {}),
 		amount: cart.total.amount,
 		currency,
 		soldBy: staff.id,
@@ -735,9 +729,7 @@ async function settleFailed(
 ): Promise<CounterSaleRecord> {
 	// The draft stays, so a payment that still lands late becomes the order
 	// (through the webhook, or the status check asking again); only the
-	// stock is let go. Paystack offers no way to void a request already on
-	// a terminal (archiving one only stops it being verified), so nothing is
-	// cancelled at the provider.
+	// stock is let go.
 	await releaseLock(ctx, record.orderDraftId);
 	const failed: CounterSaleRecord = {
 		...record,
@@ -766,6 +758,10 @@ async function markPaid(
 	return paid;
 }
 
+function timedOut(record: CounterSaleRecord): boolean {
+	return Date.now() - Date.parse(record.startedAt) > COUNTER_TIMEOUT_MS;
+}
+
 async function checkStatus(
 	ctx: PluginContext,
 	record: CounterSaleRecord,
@@ -777,21 +773,24 @@ async function checkStatus(
 	const existing = await findOrderByPaymentIntent(ctx, record.paymentReference);
 	if (existing) return markPaid(ctx, record, existing);
 	// A declined phone prompt is final. A timed-out sale, or any terminal
-	// sale (a card can still be tapped after we stop waiting, and providers
-	// may not send a webhook core maps), is asked about again so a late
-	// payment still becomes the order.
+	// sale (a card can still be tapped after we stop waiting), is asked about
+	// again so a late payment still becomes the order.
 	const recheck =
 		record.status === "pending" || record.failure === "timed_out" || record.method === "terminal";
 	if (!recheck) return record;
 	const settled = record.status === "failed";
 
-	const provider = getPaymentProvider(record.providerId);
-	const credentials = await loadPaymentProviderCredentials(ctx.kv, record.providerId);
-	if (!provider?.getPaymentStatus || !credentials) return record;
-
-	let live: Awaited<ReturnType<NonNullable<PaymentProvider["getPaymentStatus"]>>>;
+	// The same check as a hosted payment on its return page: the provider's
+	// answer must match this sale's reference, amount and currency.
+	let verified: Awaited<ReturnType<typeof verifyHostedCheckoutPayment>>;
 	try {
-		live = await provider.getPaymentStatus(ctx, record.paymentReference, credentials);
+		verified = await verifyHostedCheckoutPayment(ctx, {
+			providerId: record.providerId,
+			draftId: record.orderDraftId,
+			checkoutReference: record.paymentReference,
+			amountMinor: record.amount,
+			currency: record.currency,
+		});
 	} catch (err) {
 		ctx.log.warn("Counter sale: status check failed; still waiting", {
 			orderDraftId: record.orderDraftId,
@@ -800,71 +799,27 @@ async function checkStatus(
 		return !settled && timedOut(record) ? settleFailed(ctx, record, "timed_out") : record;
 	}
 
-	if (live.status === "succeeded") {
-		try {
-			await handleNormalizedChargeSucceeded(ctx, {
-				type: "charge.succeeded",
-				orderDraftId: record.orderDraftId,
-				providerId: record.providerId,
-				providerEventId: `counter:${record.orderDraftId}`,
-				checkoutReference: record.paymentReference,
-				paymentReference: live.paymentReference ?? record.paymentReference,
-				amount: live.amount ?? record.amount,
-				currency: live.currency ?? record.currency,
-				customer: { email: "" },
-				...splitSettlementFor(record, live),
-				raw: null,
-			});
-		} catch (err) {
-			// The webhook may have won the race to create the order.
-			ctx.log.warn("Counter sale: order creation from the status check failed", {
-				orderDraftId: record.orderDraftId,
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
+	if (verified.status === "verified") {
+		await settleVerifiedHostedPayment(ctx, verified.payment, undefined);
 		const order =
-			(await findOrderByPaymentIntent(ctx, live.paymentReference ?? record.paymentReference)) ??
+			(await findOrderByPaymentIntent(ctx, verified.payment.paymentReference)) ??
 			(await findOrderByPaymentIntent(ctx, record.paymentReference));
 		return order ? markPaid(ctx, record, order) : record;
+	}
+	if (verified.status === "review") {
+		// Left for the webhook and for staff to look at; no order from here.
+		ctx.log.warn("Counter sale: the provider's answer doesn't match the sale", {
+			orderDraftId: record.orderDraftId,
+			reason: verified.reason,
+		});
 	}
 	if (settled) return record;
 	// On the provider's page a customer whose card is declined can try
 	// another card or channel, so a link sale waits until it times out.
-	if (live.status === "failed" && record.method !== "link") {
-		return settleFailed(ctx, record, "declined", live.reason);
+	if (verified.status === "failed" && record.method !== "link") {
+		return settleFailed(ctx, record, "declined", verified.reason);
 	}
 	return timedOut(record) ? settleFailed(ctx, record, "timed_out") : record;
-}
-
-/**
- * The split to record on an order the status check creates: what the
- * provider reports it settled, or else the shares core sent with the
- * payment, so the order matches one the webhook would have created.
- */
-function splitSettlementFor(
-	record: CounterSaleRecord,
-	live: Awaited<ReturnType<NonNullable<PaymentProvider["getPaymentStatus"]>>>,
-): { splitSettlement?: NonNullable<typeof live.splitSettlement> } {
-	if (live.splitSettlement && live.splitSettlement.allocations.length > 0) {
-		return { splitSettlement: live.splitSettlement };
-	}
-	if (!record.allocations || record.allocations.length === 0) return {};
-	return {
-		splitSettlement: {
-			allocations: record.allocations.map((a) => ({
-				accountReference: a.accountReference,
-				amountMinor: a.amountMinor,
-			})),
-			...(record.platformRemainderMinor !== undefined
-				? { platformRemainderMinor: record.platformRemainderMinor }
-				: {}),
-			currency: record.currency,
-		},
-	};
-}
-
-function timedOut(record: CounterSaleRecord): boolean {
-	return Date.now() - Date.parse(record.startedAt) > COUNTER_TIMEOUT_MS;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -949,17 +904,14 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 	const result = await ctx.content.list("products", { limit: 200 });
 	const items = [];
 	for (const row of result.items) {
-		if (
-			(row as { status?: string }).status !== undefined &&
-			(row as { status?: string }).status !== "published"
-		) {
-			continue;
-		}
+		const status = (row as { status?: string }).status;
+		if (status !== undefined && status !== "published") continue;
 		const fields = normalizeProductFields(row.data as Record<string, unknown>);
 		if (q && !fields.title.toLowerCase().includes(q)) continue;
-		if (fields.subscriptionConfig || (fields.vendorId && !vendorsSellable)) continue;
+		if (notSoldAtCounter(fields, vendorsSellable)) continue;
 		const price = resolvePrice({ product: fields, variant: null, currency });
 		if (!price) continue;
+		const stamp = recordStamp(row);
 		items.push({
 			productId: row.id,
 			title: fields.title,
@@ -967,7 +919,7 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 			stockQuantity: isTrackedProduct(fields)
 				? await readLiveOnHand(ctx, row.id, {
 						contentQuantity: fields.stockQuantity,
-						...(recordStamp(row) ? { baselineAt: recordStamp(row) } : {}),
+						...(stamp ? { baselineAt: stamp } : {}),
 					})
 				: null,
 			...(fields.vendorId ? { vendor: true } : {}),

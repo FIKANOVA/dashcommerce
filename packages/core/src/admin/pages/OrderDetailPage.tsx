@@ -8,6 +8,8 @@
  */
 
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { orderTotalRows } from "../../astro/order-total-rows";
+import { regionName } from "../../data/regions";
 import { format as formatMoney, minorUnitsFactor } from "../../money";
 import {
 	AdminApiError,
@@ -36,8 +38,6 @@ import type {
 	Refund,
 } from "../../types";
 import { T } from "../theme";
-import { type OrderTotalsLike, orderTotalsRows } from "../../astro/totals-rows";
-import { regionName } from "../../data/regions";
 
 /** Stable id for one refund attempt, so a retry after a timeout is idempotent. */
 function newRefundRequestId(): string {
@@ -72,6 +72,16 @@ const DESTRUCTIVE_STATUSES: ReadonlySet<OrderStatus> = new Set([
 	"failed",
 ]);
 
+/**
+ * Completing an order means it shipped. With a dispute still open, ask first:
+ * the customer may get the money back, and shipping loses the goods too.
+ */
+export function completeWarning(order: Pick<Order, "disputes">, next: OrderStatus): string | null {
+	if (next !== "completed") return null;
+	if (!(order.disputes ?? []).some((d) => d.status === "open")) return null;
+	return "This order has an open dispute. If the customer wins it, they get the money back, so don't ship until it's resolved.";
+}
+
 const STATUS_LABEL: Record<OrderStatus, string> = {
 	pending: "Pending",
 	processing: "Processing",
@@ -82,6 +92,167 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 	"partially-refunded": "Partially refunded",
 	failed: "Failed",
 };
+
+/**
+ * One reason core recorded for putting a paid order on hold. A figure the
+ * stored values can't give is null, and its line leaves that figure out.
+ */
+export type HoldReason =
+	| { kind: "amount"; expected: Order["total"] | null; received: Order["total"] | null }
+	| { kind: "currency"; expectedCurrency: string; receivedCurrency: string | null }
+	| { kind: "oversold" }
+	| { kind: "duplicate"; firstOrder: DuplicateOf | null };
+
+/** The first order a late duplicate payment repeats, as the admin order route gives it. */
+export interface DuplicateOf {
+	id: string;
+	orderNumber: string;
+}
+
+function nonEmptyString(value: unknown): string | null {
+	return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+function money(amount: unknown, currency: string | null): Order["total"] | null {
+	return typeof amount === "number" && currency ? { amount, currency } : null;
+}
+
+/**
+ * Why an on-hold order is held, from the flags `orders/create.ts` stores in
+ * its metadata. Empty when the order isn't on hold or staff held it by hand.
+ * Every recorded flag gives a line; a stored value that is missing or
+ * unusable only drops that figure from the line.
+ */
+export function holdReasons(
+	order: Pick<Order, "status" | "metadata">,
+	duplicateOf?: DuplicateOf | null,
+): HoldReason[] {
+	if (order.status !== "on-hold") return [];
+	const meta = order.metadata ?? {};
+	const reasons: HoldReason[] = [];
+	const expectedCurrency = nonEmptyString(meta.expectedCurrency);
+	const receivedCurrency = nonEmptyString(meta.receivedCurrency);
+	const currencyMismatch = meta.paymentCurrencyMismatch === true;
+	if (meta.paymentAmountMismatch === true) {
+		// The amount received is in the payment's own currency.
+		const paidIn = currencyMismatch ? receivedCurrency : expectedCurrency;
+		const expected = money(meta.expectedAmount, expectedCurrency);
+		reasons.push({
+			kind: "amount",
+			expected,
+			received: money(meta.receivedAmount, paidIn),
+		});
+	}
+	if (currencyMismatch) {
+		if (expectedCurrency) {
+			reasons.push({ kind: "currency", expectedCurrency, receivedCurrency });
+		} else if (!reasons.some((reason) => reason.kind === "amount")) {
+			// Nothing usable to name: the general "doesn't match" line.
+			reasons.push({ kind: "amount", expected: null, received: null });
+		}
+	}
+	if (meta.stockOversold === true) reasons.push({ kind: "oversold" });
+	if (nonEmptyString(meta.duplicateOfOrderId)) {
+		// The route leaves `duplicateOf` out when the first order is gone.
+		const firstOrder =
+			duplicateOf && duplicateOf.id === meta.duplicateOfOrderId ? duplicateOf : null;
+		reasons.push({ kind: "duplicate", firstOrder });
+	}
+	return reasons;
+}
+
+const CHECK_WITH_PROVIDER = "Check the payment with your provider before releasing this order.";
+
+function HoldReasonLine({ reason }: { reason: HoldReason }) {
+	switch (reason.kind) {
+		case "amount":
+			if (!reason.expected) {
+				return <>The payment received doesn't match this order. {CHECK_WITH_PROVIDER}</>;
+			}
+			if (!reason.received) {
+				return (
+					<>
+						The payment received doesn't match the order total (
+						<MoneyDisplay value={reason.expected} />
+						). {CHECK_WITH_PROVIDER}
+					</>
+				);
+			}
+			return (
+				<>
+					The payment received (<MoneyDisplay value={reason.received} />) doesn't match the order
+					total (<MoneyDisplay value={reason.expected} />
+					). {CHECK_WITH_PROVIDER}
+				</>
+			);
+		case "currency":
+			if (!reason.receivedCurrency) {
+				return (
+					<>
+						The payment provider didn't say which currency this payment was made in. The order is in{" "}
+						{reason.expectedCurrency}. {CHECK_WITH_PROVIDER}
+					</>
+				);
+			}
+			return (
+				<>
+					The payment was made in {reason.receivedCurrency}, but the order is in{" "}
+					{reason.expectedCurrency}. {CHECK_WITH_PROVIDER}
+				</>
+			);
+		case "oversold":
+			return (
+				<>
+					Stock ran out before this payment arrived, so some or all of this order's stock wasn't
+					taken. Add stock and set the order to Processing, or refund it.
+				</>
+			);
+		case "duplicate":
+			return (
+				<>
+					Duplicate payment of{" "}
+					{reason.firstOrder ? (
+						<>
+							order{" "}
+							<a href={`#/orders/${encodeURIComponent(reason.firstOrder.id)}`}>
+								{reason.firstOrder.orderNumber}
+							</a>
+						</>
+					) : (
+						"an earlier order"
+					)}
+					: an earlier checkout from the same cart was paid after that order. Refund this order in
+					full and turn on Restock items to put the stock back.
+				</>
+			);
+		default: {
+			// A new kind without a line here fails to compile.
+			const _unhandled: never = reason;
+			return null;
+		}
+	}
+}
+
+/** Tells staff what to check before releasing a held order. */
+export function HoldReasonsNotice({
+	order,
+	duplicateOf,
+}: {
+	order: Pick<Order, "status" | "metadata">;
+	duplicateOf?: DuplicateOf | null;
+}) {
+	const reasons = holdReasons(order, duplicateOf);
+	if (reasons.length === 0) return null;
+	return (
+		<Alert type="warning" title="Why this order is on hold">
+			{reasons.map((reason) => (
+				<p key={reason.kind} style={{ margin: "4px 0 0" }}>
+					<HoldReasonLine reason={reason} />
+				</p>
+			))}
+		</Alert>
+	);
+}
 
 function currentOrderId(): string | null {
 	const hash = window.location.hash.replace(/^#/, "");
@@ -95,10 +266,10 @@ interface OrderDetail {
 	refunds: Refund[];
 	/** False for non-admins. Absent from older servers: treat as allowed. */
 	canRefund?: boolean;
-	/** The order paid first, when this one is held as a second payment. */
-	duplicateOf?: { id: string; orderNumber: string };
 	/** A refund whose outcome isn't confirmed yet; no other refund until it is. */
 	unconfirmedRefund?: UnconfirmedRefund | null;
+	/** Set when this order is a late duplicate payment and the first order still exists. */
+	duplicateOf?: DuplicateOf;
 }
 
 export function OrderDetailPage() {
@@ -148,15 +319,16 @@ export function OrderDetailPage() {
 		);
 	}
 
-	const { order, items, refunds, canRefund, duplicateOf, unconfirmedRefund } = data;
+	const { order, items, refunds, canRefund, unconfirmedRefund, duplicateOf } = data;
 
 	return (
 		<div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 			<BackToOrdersLink />
+			<HoldReasonsNotice order={order} duplicateOf={duplicateOf} />
 			<OrderHeader order={order} canMarkRefunded={canRefund !== false} onChanged={reload} />
-			<HoldNotice order={order} {...(duplicateOf ? { duplicateOf } : {})} />
 			<DisputeCard order={order} />
 			<ItemsCard items={items} />
+			<FreeTrialCard order={order} />
 			<SplitSettlementCard order={order} />
 			{canRefund === false ? (
 				<Card title="Issue refund">
@@ -221,6 +393,16 @@ function OrderHeader({
 	);
 
 	async function transition(next: OrderStatus): Promise<void> {
+		const disputeWarning = completeWarning(order, next);
+		if (disputeWarning) {
+			const ok = await confirm({
+				title: `Mark order ${order.orderNumber} as completed?`,
+				description: disputeWarning,
+				confirmLabel: "Mark completed",
+				destructive: true,
+			});
+			if (!ok) return;
+		}
 		if (DESTRUCTIVE_STATUSES.has(next)) {
 			const ok = await confirm({
 				title: `Mark order ${order.orderNumber} as ${STATUS_LABEL[next].toLowerCase()}?`,
@@ -256,6 +438,7 @@ function OrderHeader({
 		gap: 12,
 		alignItems: "center",
 	};
+
 	const shipTo = shipToLine(order.shippingAddress);
 
 	return (
@@ -277,9 +460,9 @@ function OrderHeader({
 							<strong>Counter sale</strong> by {soldByLabel(order)}
 						</span>
 					)}
-					<span>
-						<strong>Total:</strong> <MoneyDisplay value={order.total} />
-					</span>
+				</div>
+				<OrderTotals order={order} />
+				<div style={rowStyle}>
 					<span>
 						<strong>Paid:</strong> <MoneyDisplay value={order.paidTotal} />
 					</span>
@@ -294,14 +477,11 @@ function OrderHeader({
 						{order.pickup.location ?? "No location set on the pickup method"}
 						{order.pickup.hours && <div>Hours: {order.pickup.hours}</div>}
 					</div>
-				) : (
-					shipTo && (
-						<div style={{ fontSize: 13, color: T.text }}>
-							<strong>Ship to:</strong> {shipTo}
-						</div>
-					)
-				)}
-				<OrderBreakdown order={order} />
+				) : shipTo ? (
+					<div style={{ fontSize: 13, color: T.text }}>
+						<strong>Ship to:</strong> {shipTo}
+					</div>
+				) : null}
 				{targets.length > 0 && (
 					<div style={{ ...rowStyle, marginTop: 4 }}>
 						<span style={{ fontSize: 13, color: T.text }}>Move to:</span>
@@ -323,104 +503,27 @@ function OrderHeader({
 	);
 }
 
-/**
- * Why an order is on hold, from what order creation stored: a second
- * payment for a checkout that was already paid, or a payment that doesn't
- * match the order's amount or currency. Shown while the order is on hold.
- */
-export function HoldNotice({
-	order,
-	duplicateOf,
-}: {
-	order: Pick<Order, "status" | "metadata">;
-	duplicateOf?: { id: string; orderNumber: string };
-}) {
-	if (order.status !== "on-hold") return null;
-	const meta = order.metadata ?? {};
-	const duplicateId = typeof meta.duplicateOfOrderId === "string" ? meta.duplicateOfOrderId : "";
-	if (duplicateId) {
-		const first = duplicateOf?.id === duplicateId ? duplicateOf : undefined;
-		return (
-			<Alert type="warning" title="Duplicate payment">
-				Duplicate payment of order{" "}
-				<a href={`#/orders/${encodeURIComponent(duplicateId)}`}>
-					{first ? first.orderNumber : "paid earlier"}
-				</a>{" "}
-				— refund this order or cancel it to put the stock back.
-			</Alert>
-		);
-	}
-	if (meta.paymentAmountMismatch === true || meta.paymentCurrencyMismatch === true) {
-		const expected = paymentFigure(meta.expectedAmount, meta.expectedCurrency);
-		const received = paymentFigure(meta.receivedAmount, meta.receivedCurrency);
-		return (
-			<Alert type="warning" title="Payment doesn't match the order">
-				{expected && received
-					? `Expected ${expected}, received ${received}. `
-					: "The payment's amount or currency differs from the order's. "}
-				Check the payment with your provider before you ship, then refund or cancel this order
-				if it is wrong.
-			</Alert>
-		);
-	}
-	return null;
-}
-
-function paymentFigure(amount: unknown, currency: unknown): string | null {
-	if (typeof amount !== "number" || typeof currency !== "string" || currency === "") return null;
-	return formatMoney({ amount, currency });
-}
-
-/** Who made a counter sale: their stored name or email, never a raw user id. */
-export function soldByLabel(order: Pick<Order, "soldByName">): string {
-	return order.soldByName?.trim() || "a staff member";
-}
-
-/**
- * The "Ship to" line, or null when the order has no street or town (a
- * counter sale stores only the shop's country). A region stored as a code
- * (Kenya's "30") shows by name ("Nairobi City").
- */
-export function shipToLine(
-	address:
-		| (Pick<Order["shippingAddress"], "line1" | "city" | "country"> & { region?: string })
-		| undefined,
-): string | null {
-	if (!address) return null;
-	const line1 = address.line1?.trim() ?? "";
-	const city = address.city?.trim() ?? "";
-	if (!line1 && !city) return null;
-	const code = address.region?.trim() ?? "";
-	const region = code ? regionName(address.country, code) : "";
-	return [line1, city, region, address.country]
-		.filter((part) => part && part.trim() !== "")
-		.join(", ");
-}
-
-/** Subtotal, discount, shipping, tax lines and total, as the order stores them. */
-export function OrderBreakdown({ order }: { order: OrderTotalsLike }) {
+/** The receipt email's rows (astro/order-total-rows.ts), then the total. */
+export function OrderTotals({ order }: { order: Order }) {
+	const row: CSSProperties = { display: "flex", justifyContent: "space-between", gap: 12 };
 	return (
-		<table style={{ fontSize: 13, color: T.text, borderCollapse: "collapse", maxWidth: 360 }}>
-			<tbody>
-				{orderTotalsRows(order).map((row) => (
-					<tr key={row.label}>
-						<td style={{ padding: "2px 16px 2px 0" }}>
-							{row.grand ? <strong>{row.label}</strong> : row.label}
-						</td>
-						<td style={{ padding: "2px 0", textAlign: "right" }}>
-							{row.minus ? "−" : ""}
-							{row.grand ? (
-								<strong>
-									<MoneyDisplay value={row.amount} />
-								</strong>
-							) : (
-								<MoneyDisplay value={row.amount} />
-							)}
-						</td>
-					</tr>
-				))}
-			</tbody>
-		</table>
+		<div style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 360, fontSize: 13 }}>
+			{orderTotalRows(order).map((line, i) => (
+				<div key={`${i}-${line.label}`} style={row}>
+					<span>{line.label}</span>
+					<span>
+						{line.deducted ? "−" : ""}
+						<MoneyDisplay value={line.amount} />
+					</span>
+				</div>
+			))}
+			<div style={row}>
+				<strong>Total</strong>
+				<strong>
+					<MoneyDisplay value={order.total} />
+				</strong>
+			</div>
+		</div>
 	);
 }
 
@@ -467,6 +570,71 @@ function ItemsCard({ items }: { items: OrderItem[] }) {
 						},
 					]}
 				/>
+			)}
+		</Card>
+	);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Free trial (card check)
+// ────────────────────────────────────────────────────────────────────────────
+
+/** The subset of a card-check trial's record (subscriptions/card-check) shown here. */
+interface CardCheckView {
+	reference: string;
+	amount: number;
+	currency: string;
+	trialEndsAt: string;
+	subscription: "pending" | "started" | "not_possible" | "failed";
+	refund: "pending" | "requested" | "succeeded" | "failed";
+	lastError?: string;
+}
+
+const CARD_CHECK_REFUND_LABEL: Record<CardCheckView["refund"], string> = {
+	pending: "Not refunded yet; DashCommerce will retry",
+	requested: "Refund requested",
+	succeeded: "Refunded",
+	failed: "Not refunded",
+};
+
+function FreeTrialCard({ order }: { order: Order }) {
+	const check = order.metadata?.cardCheck as CardCheckView | undefined;
+	if (!check || typeof check !== "object") return null;
+	const amount = { amount: check.amount, currency: check.currency } as Order["total"];
+	return (
+		<Card title="Free trial">
+			<p style={{ marginTop: 0 }}>
+				Trial until {new Date(check.trialEndsAt).toLocaleDateString()}. The customer's card
+				was checked with <MoneyDisplay value={amount} /> (reference {check.reference}), which
+				is refunded and not counted as a payment.
+			</p>
+			<p>
+				<strong>Card check:</strong> {CARD_CHECK_REFUND_LABEL[check.refund]}
+			</p>
+			{check.refund === "failed" && (
+				<Alert type="error" title="Card check not refunded">
+					Refund <MoneyDisplay value={amount} /> for reference {check.reference} from your
+					payment provider's dashboard.
+				</Alert>
+			)}
+			{check.subscription === "pending" && (
+				<Alert type="warning" title="Trial not started yet">
+					The payment provider hasn't set up the subscription yet. DashCommerce retries for
+					three days.{check.lastError ? ` Last error: ${check.lastError}` : ""}
+				</Alert>
+			)}
+			{check.subscription === "failed" && (
+				<Alert type="error" title="Trial not started">
+					The payment provider never set up the subscription, so the customer won't be
+					billed. The card check was refunded unless shown otherwise above. Contact the
+					customer.
+				</Alert>
+			)}
+			{check.subscription === "not_possible" && (
+				<Alert type="warning" title="Trial could not start">
+					The customer's card can't be charged again, so no subscription was made and the
+					order was cancelled.
+				</Alert>
 			)}
 		</Card>
 	);
@@ -632,7 +800,6 @@ export function holdFromError(err: AdminApiError): UnconfirmedRefund | null {
 	};
 }
 
-/** "Refund refused: <reason>. Nothing was refunded." without a doubled full stop. */
 /**
  * How the card treats a failed refund request:
  * - "refused": the server says nothing was refunded;
@@ -652,6 +819,7 @@ function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
+/** "Refund refused: <reason>. Nothing was refunded." without a doubled full stop. */
 export function refusedMessage(reason: string): string {
 	return `${reason.trim().replace(/[.\s]+$/, "")}. Nothing was refunded.`;
 }
@@ -685,7 +853,8 @@ export function RefundCard({
 	const [refused, setRefused] = useState<string | null>(null);
 	const submitting = useRef(false);
 	const fieldsLocked = pending || attempt !== null;
-	// Restock is offered only when the whole remaining balance is refunded.
+	// Restock is offered only when the whole remaining balance is refunded:
+	// the server restocks nothing on a partial refund without line quantities.
 	const coversBalance = attempt
 		? attempt.request.amount === remainingMinor
 		: typeof amountMajor === "number" && Math.round(amountMajor * factor) >= remainingMinor;
@@ -724,7 +893,6 @@ export function RefundCard({
 						amount,
 						currency: order.currency,
 						reason: reason || undefined,
-						// Restock without chosen items needs a refund of the whole balance.
 						restock: (restock && fullRefund) || undefined,
 						refundRequestId: newRefundRequestId(),
 					},
@@ -789,6 +957,50 @@ export function RefundCard({
 			// Anything else (no answer, a 5xx) is just as unknown: the attempt
 			// stays locked so a retry checks the same refund.
 			toast.info("Refund not confirmed", "Check its status before refunding again.");
+		} finally {
+			submitting.current = false;
+			setPending(false);
+		}
+	}
+
+	async function discardHold(): Promise<void> {
+		if (!attempt || submitting.current) return;
+		const held = attempt.request;
+		const ok = await confirm({
+			title: "Discard this refund hold?",
+			description: `Check the payment provider’s dashboard first. If the refund of ${formatMoney({
+				amount: held.amount,
+				currency: held.currency,
+			})} went through there, don’t issue it again. Discarding refunds nothing and undoes nothing: it only lets you issue a new refund.`,
+			confirmLabel: "Discard hold",
+			destructive: true,
+		});
+		if (!ok) return;
+		submitting.current = true;
+		setPending(true);
+		try {
+			await api.post(`admin/orders/refund-hold/discard?id=${encodeURIComponent(order.id)}`, {
+				refundRequestId: held.refundRequestId,
+			});
+			setAttempt(null);
+			setAmountMajor(undefined);
+			setReason("");
+			setRestock(false);
+			toast.info("Refund hold discarded", "You can issue a new refund.");
+			await onRefunded();
+		} catch (err) {
+			const hold =
+				err instanceof AdminApiError && err.code === "REFUND_UNCONFIRMED"
+					? holdFromError(err)
+					: null;
+			if (hold) {
+				// The server now holds a different refund: lock to that one.
+				setAttempt(attemptFromHold(hold));
+				setAmountMajor(hold.amount / factor);
+				setReason(hold.reason ?? "");
+				setRestock(Boolean(hold.restock));
+			}
+			toast.error("Hold not discarded", errorMessage(err));
 		} finally {
 			submitting.current = false;
 			setPending(false);
@@ -876,6 +1088,11 @@ export function RefundCard({
 						>
 							Fill remaining balance
 						</Button>
+						{attempt && !attempt.providerPending && (
+							<Button variant="secondary" disabled={pending} onClick={discardHold}>
+								Discard hold
+							</Button>
+						)}
 					</div>
 				</div>
 			)}
@@ -922,4 +1139,28 @@ function RefundHistoryCard({ refunds }: { refunds: Refund[] }) {
 			)}
 		</Card>
 	);
+}
+
+/** Who made a counter sale: their stored name or email, never a raw user id. */
+export function soldByLabel(order: Pick<Order, "soldByName">): string {
+	return order.soldByName?.trim() || "a staff member";
+}
+
+/**
+ * The "Ship to" line, or null when the order has no street or town (a
+ * counter sale stores only the shop's country). The region is named
+ * ("Nairobi City", not "30"); one the tables don't know shows as stored.
+ */
+export function shipToLine(
+	address: Pick<Order["shippingAddress"], "line1" | "city" | "region" | "country"> | undefined,
+): string | null {
+	if (!address) return null;
+	const line1 = address.line1?.trim() ?? "";
+	const city = address.city?.trim() ?? "";
+	if (!line1 && !city) return null;
+	const code = address.region?.trim() ?? "";
+	const region = code ? regionName(address.country, code) : "";
+	return [line1, city, region, address.country]
+		.filter((part) => part && part.trim() !== "")
+		.join(", ");
 }

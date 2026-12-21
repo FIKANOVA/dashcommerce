@@ -18,14 +18,13 @@ type StorageConfig = NonNullable<PluginDescriptor["storage"]>;
 
 export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	orders: {
-		indexes: ["customerId", "status", "paymentStatus", "createdAt", "paidAt"],
+		indexes: ["customerId", "status", "paymentStatus", "createdAt", "paidAt", "updatedAt"],
 		uniqueIndexes: ["stripePaymentIntentId", "orderNumber"],
 	},
 	order_items: {
 		indexes: ["orderId", "productId", "variantId"],
 	},
 	refunds: {
-		// refundRequestId: a retried refund is found by its request id.
 		indexes: ["orderId", "createdAt", "refundRequestId"],
 		uniqueIndexes: ["stripeRefundId"],
 	},
@@ -40,6 +39,9 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		// stripeCustomerId: customer.subscription.* webhooks find the customer by it.
 		indexes: ["userId", "createdAt", "stripeCustomerId"],
 		uniqueIndexes: ["email"],
+	},
+	customer_sessions: {
+		indexes: ["customerId", "expiresAt"],
 	},
 	customer_addresses: {
 		indexes: ["customerId"],
@@ -80,8 +82,12 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		uniqueIndexes: ["stripeSubscriptionId"],
 	},
 	subscription_invoices: {
-		indexes: ["subscriptionId", "status", "createdAt"],
+		indexes: ["subscriptionId", "status", "createdAt", "stripePaymentIntentId"],
 		uniqueIndexes: ["stripeInvoiceId"],
+	},
+	subscription_invoice_refunds: {
+		indexes: ["invoiceId", "stripePaymentIntentId"],
+		uniqueIndexes: ["eventKey"],
 	},
 	reviews: {
 		indexes: ["productId", "status", "createdAt"],
@@ -92,6 +98,9 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	vendors: {
 		indexes: ["email", "onboardingStatus", "createdAt"],
 		uniqueIndexes: ["stripeAccountId"],
+	},
+	vendor_applications: {
+		indexes: ["email", "status", "createdAt"],
 	},
 	vendor_payouts: {
 		indexes: ["vendorId", "createdAt"],
@@ -131,9 +140,40 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 	 * those protect resource creation, but handler-level event dedup
 	 * also prevents re-running operations like dunning emails on
 	 * duplicate deliveries.
+	 *
+	 * Upgrade note (pre-0.6.0 stores): retried webhooks could leave
+	 * duplicate `stripeEventId` rows. EmDash 1.7.1 syncs unique indexes
+	 * before any non-GET plugin route, and `plugin:activate` does not
+	 * run again for an already-installed plugin, so DashCommerce cannot
+	 * delete those rows at boot. If index creation fails, every cart
+	 * POST answers 503 STORAGE_INDEXES_NOT_READY. Deduplicate in SQL
+	 * first (see packages/core/README.md, "Upgrading to 0.6.x").
 	 */
 	stripe_events: {
 		indexes: ["type", "createdAt"],
 		uniqueIndexes: ["stripeEventId"],
+	},
+	/**
+	 * Outbox for authorised extensions (print-on-demand and similar).
+	 *
+	 * Core writes `order.paid`, `order.cancelled` and `order.refunded`
+	 * with a stable `eventId`. A unique index makes a second write for
+	 * the same business event a no-op. Extensions poll
+	 * `GET /extension/events` with a shared-secret header.
+	 */
+	integration_events: {
+		indexes: ["orderId", "type", "createdAt"],
+		uniqueIndexes: ["eventId"],
+	},
+	/**
+	 * Skins uploaded in the admin (Appearance), one row per skin id:
+	 * `{ id, manifest, css, hash, size, uploadedAt, uploadedBy? }`. The row
+	 * id is the skin id; an upload with an existing id replaces it after
+	 * validation. `css` is the postcss re-serialised text, the only CSS
+	 * served. Built-in skins are not stored here.
+	 */
+	skins: {
+		indexes: ["uploadedAt"],
+		uniqueIndexes: ["id"],
 	},
 };

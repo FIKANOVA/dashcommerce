@@ -245,9 +245,10 @@ async function boxCartWith(ctx: PluginContext, sessionId: string, method: Record
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
 	});
-	expect((await call(ctx, "cart/shipping-location", { country: "KE" }, sessionId)).status).toBe(
-		200,
-	);
+	expect(
+		(await call(ctx, "cart/shipping-location", { country: "KE", postalCode: "00100" }, sessionId))
+			.status,
+	).toBe(200);
 	expect((await call(ctx, "cart/shipping-method", { methodId }, sessionId)).status).toBe(200);
 	const address = {
 		firstName: "Test",

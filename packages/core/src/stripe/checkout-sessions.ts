@@ -288,12 +288,8 @@ export async function retrieveCheckoutSession(
 
 /**
  * Expire an open Checkout Session so it can no longer be paid. Stripe
- * refuses once the session is complete (paid, or an async payment still
- * settling) or already expired.
- *
- * No idempotency key, as with `cancelPaymentIntent`: a first, transient
- * failure would be replayed for 24 hours. Expiring twice is harmless, and
- * the caller re-reads the session when this fails.
+ * refuses once the session is complete. No idempotency key, as for
+ * cancelling a PaymentIntent.
  */
 export async function expireCheckoutSession(
 	ctx: PluginContext,

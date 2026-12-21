@@ -12,6 +12,7 @@
 import type { ComponentType } from "react";
 
 import { KitPortals } from "./kit";
+import { AppearancePage } from "./pages/AppearancePage";
 import { CounterSalePage } from "./pages/CounterSalePage";
 import { CouponsPage } from "./pages/CouponsPage";
 import { CustomersPage } from "./pages/CustomersPage";
@@ -20,15 +21,17 @@ import { OrdersPage } from "./pages/OrdersPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ReviewsPage } from "./pages/ReviewsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { StorefrontTextPage } from "./pages/StorefrontTextPage";
 import { ShippingPage } from "./pages/ShippingPage";
-import { StockPage } from "./pages/StockPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { TaxPage } from "./pages/TaxPage";
+import { VariantsPage } from "./pages/VariantsPage";
 import { VendorsPage } from "./pages/VendorsPage";
 
 import { BgTypeSelect } from "./fields/BgTypeSelect";
 import { PriceMapInput } from "./fields/PriceMapInput";
 import { VendorSelect } from "./fields/VendorSelect";
+import { LiveStockPanel } from "./panels/LiveStockPanel";
 
 import { FailedSubscriptions } from "./widgets/FailedSubscriptions";
 import { LowStockAlerts } from "./widgets/LowStockAlerts";
@@ -63,7 +66,7 @@ export const pages: Record<string, ComponentType> = {
 	"/counter": withPortals(CounterSalePage),
 	"/customers": withPortals(CustomersPage),
 	"/coupons": withPortals(CouponsPage),
-	"/stock": withPortals(StockPage),
+	"/variants": withPortals(VariantsPage),
 	"/shipping": withPortals(ShippingPage),
 	"/tax": withPortals(TaxPage),
 	"/subscriptions": withPortals(SubscriptionsPage),
@@ -71,6 +74,8 @@ export const pages: Record<string, ComponentType> = {
 	"/vendors": withPortals(VendorsPage),
 	"/menus": withPortals(MenusPage),
 	"/reports": withPortals(ReportsPage),
+	"/appearance": withPortals(AppearancePage),
+	"/storefront-text": withPortals(StorefrontTextPage),
 	"/settings": withPortals(SettingsPage),
 };
 
@@ -92,3 +97,16 @@ export const fields: Record<string, ComponentType<Record<string, unknown>>> = {
 	"price-map": PriceMapInput as ComponentType<Record<string, unknown>>,
 	"bg-type-select": BgTypeSelect as ComponentType<Record<string, unknown>>,
 };
+
+/**
+ * Sections in EmDash's content editor sidebar (EmDash 1.8+; older hosts
+ * ignore this export).
+ */
+export const contentEditorPanels = [
+	{
+		id: "live-stock",
+		title: "Live stock",
+		component: LiveStockPanel as ComponentType<Record<string, unknown>>,
+		collections: ["products"],
+	},
+];

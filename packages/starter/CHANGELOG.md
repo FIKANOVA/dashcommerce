@@ -1,5 +1,82 @@
 # @dashcommerce/starter
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [[`537b145`](https://github.com/emdashCommerce/dashcommerce/commit/537b145f3fa3259d0087ede3c5c5bdcd76bd0225)]:
+  - @dashcommerce/core@0.11.0
+
+## 0.4.0
+
+### Minor Changes
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`de230f7`](https://github.com/emdashCommerce/dashcommerce/commit/de230f70bf07333cccb848c3a36d4ac74d47a441) Thanks [@cavewebs](https://github.com/cavewebs)! - Add a Storefront text admin screen and `t()` helper so merchants can change customer-facing chrome without editing templates. Existing shops keep the English defaults until they save overrides.
+
+### Patch Changes
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`7a40b98`](https://github.com/emdashCommerce/dashcommerce/commit/7a40b98ce672418979a75990cd443c9888eaed65) Thanks [@cavewebs](https://github.com/cavewebs)! - Admin pages that stacked many sections now use tabs: **Vendors** (Vendors, Applications, Add a vendor), **Reports** (Revenue, Subscriptions, Top products, Top customers) and **Customize skin** (Schemes, Brand colours, Fonts). Settings, Appearance and Storefront text share the same tab bar, with arrow-key movement. Storefront text saves and discards one tab at a time and uses the full page width. Dropdowns draw their chevron clear of the border.
+
+  EmDash 0.37 support is restored: the vendor-application limit and the download signing secret no longer call KV methods 0.37 lacks, and the sign-in pages use the configured site URL behind a proxy on EmDash before 1.8. The Lite plugin no longer bundles vendor code it does not use.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`fcbf25f`](https://github.com/emdashCommerce/dashcommerce/commit/fcbf25f799bb467578998207c52adc9d2f8a0bdd) Thanks [@cavewebs](https://github.com/cavewebs)! - Hero text panel in auto mode grows to 45rem (720px) before wrapping, beating built-in skin caps. The headline uses container-query units so the longest word fits; overflow-wrap is last resort. Editors can set panel style (card or none), width, and alignment per slide; skins target `data-hero-panel`, `data-hero-width` and `data-hero-align`.
+
+- [#231](https://github.com/emdashCommerce/dashcommerce/pull/231) [`c125298`](https://github.com/emdashCommerce/dashcommerce/commit/c125298f74922ed85156294af15d970761090647) Thanks [@cavewebs](https://github.com/cavewebs)! - Add product variant admin CRUD, a public variants list, and a storefront picker so variable products (sizes, colours) can be bought.
+
+  Merchants manage variants under **Variants**. The product page shows option selects, updates price/stock/image for the chosen combination, and sends `variantId` to the cart. Out-of-stock options are disabled. Existing simple products are unchanged.
+
+- Updated dependencies [[`7a40b98`](https://github.com/emdashCommerce/dashcommerce/commit/7a40b98ce672418979a75990cd443c9888eaed65), [`d58979f`](https://github.com/emdashCommerce/dashcommerce/commit/d58979f2736b275cfc11200960e3e387a55f554e), [`36af4d0`](https://github.com/emdashCommerce/dashcommerce/commit/36af4d003573108c641dccd4abee3cff00b04368), [`4a5646c`](https://github.com/emdashCommerce/dashcommerce/commit/4a5646c1a4d8942b66e6e0a9c81be9d7a04eba73), [`10ecfe7`](https://github.com/emdashCommerce/dashcommerce/commit/10ecfe752b9e5070a0cb52fe07b44dbafafe6638), [`452a643`](https://github.com/emdashCommerce/dashcommerce/commit/452a643255eb7cde7a16874192f7f58e7597d741), [`f15db5d`](https://github.com/emdashCommerce/dashcommerce/commit/f15db5d6667e7fabd53447b8b79cdddfcb3489d6), [`0888d78`](https://github.com/emdashCommerce/dashcommerce/commit/0888d780c9e21c34c4caea199dab272421b07264), [`d968e71`](https://github.com/emdashCommerce/dashcommerce/commit/d968e71a79c8b71e9f8fc3aad363d7302b69b5e9), [`de230f7`](https://github.com/emdashCommerce/dashcommerce/commit/de230f70bf07333cccb848c3a36d4ac74d47a441), [`52609d1`](https://github.com/emdashCommerce/dashcommerce/commit/52609d1f855002a650eed70a8ff768e5c5e5e5ad), [`d62c3dc`](https://github.com/emdashCommerce/dashcommerce/commit/d62c3dcf3cddd2b199470b90f8d9d7b63924703e), [`c125298`](https://github.com/emdashCommerce/dashcommerce/commit/c125298f74922ed85156294af15d970761090647), [`839e9d7`](https://github.com/emdashCommerce/dashcommerce/commit/839e9d79cf6ea194f8e476c0fd11c5656e0b01e0), [`5f5f016`](https://github.com/emdashCommerce/dashcommerce/commit/5f5f0168285ee336bf24d284c22beda0f0a6e8b0), [`4cfc44b`](https://github.com/emdashCommerce/dashcommerce/commit/4cfc44b43abf2524c07ddf3ccddb3ca8f0a825d7), [`88f3cfc`](https://github.com/emdashCommerce/dashcommerce/commit/88f3cfc0609340e812accc7e470f7b2b12702fc1), [`0c126b4`](https://github.com/emdashCommerce/dashcommerce/commit/0c126b4d4921a285aed68ee2cffcd9003e72a5f4), [`a304c7d`](https://github.com/emdashCommerce/dashcommerce/commit/a304c7dd571f047f214a205b65e0e0b48228b6dc), [`d47c566`](https://github.com/emdashCommerce/dashcommerce/commit/d47c566d511467a69e50d89d9d918f4b6ed42015), [`87fe80e`](https://github.com/emdashCommerce/dashcommerce/commit/87fe80e54aaf8a1af6c203012c540ec31b2da26d)]:
+  - @dashcommerce/core@0.10.0
+
+## 0.3.18
+
+### Patch Changes
+
+- Updated dependencies [[`ec3dfbb`](https://github.com/emdashCommerce/dashcommerce/commit/ec3dfbb0a0e1d39285663a3eafc73f9b27a28d06), [`0053fbf`](https://github.com/emdashCommerce/dashcommerce/commit/0053fbfb0f0cf8c6a87f5e3390922752cc33c928)]:
+  - @dashcommerce/core@0.9.1
+  - @dashcommerce/mailer@0.4.0
+
+## 0.3.17
+
+### Patch Changes
+
+- Updated dependencies [[`cfa2620`](https://github.com/emdashCommerce/dashcommerce/commit/cfa2620a810609938860fcee11f3dd266c04522c), [`9700a5a`](https://github.com/emdashCommerce/dashcommerce/commit/9700a5a4677d54a5127469cb092cd66fd14e2789), [`9b0ee3d`](https://github.com/emdashCommerce/dashcommerce/commit/9b0ee3d9bf934656900196af2881d0b4afa7be7f), [`0d2ea10`](https://github.com/emdashCommerce/dashcommerce/commit/0d2ea10ced76b9b0495770d25ff76070350ed14c), [`01c0e2e`](https://github.com/emdashCommerce/dashcommerce/commit/01c0e2e7406bd09f93f4566001802542dbc533bc), [`3bbe9ab`](https://github.com/emdashCommerce/dashcommerce/commit/3bbe9ab2aad94f17bbecdb75ce9b905825dc713a)]:
+  - @dashcommerce/core@0.9.0
+  - @dashcommerce/mailer@0.3.1
+  - @dashcommerce/newsletter@0.3.1
+
+## 0.3.16
+
+### Patch Changes
+
+- [#194](https://github.com/emdashCommerce/dashcommerce/pull/194) [`fcea0bd`](https://github.com/emdashCommerce/dashcommerce/commit/fcea0bd4ef8e968c4b588b7b414e57720336b096) Thanks [@cavewebs](https://github.com/cavewebs)! - The starter applies the store's skin: `<html data-skin>` and `color-scheme` follow the active skin, and its fonts and stylesheet load after the default theme. The canonical URL never includes a `?skin=` preview parameter, and preview pages get `noindex`. With no skin active the default theme is unchanged.
+
+- [#192](https://github.com/emdashCommerce/dashcommerce/pull/192) [`618c31e`](https://github.com/emdashCommerce/dashcommerce/commit/618c31eb6953bb8ca705797ba01583d981411656) Thanks [@cavewebs](https://github.com/cavewebs)! - Get the starter ready for skins.
+
+  - Hero slides have a **Layout** field: Auto (full width with an image or video, side by side otherwise), Full width (text over the background) or Side by side (text left, the slide's own image or video in a panel right; the featured product when there's no media). Existing stores get the field on the next `bun run seed`; until then every slide behaves as Auto, which matches the old behaviour.
+  - Product, category, tag, related and featured image boxes render drawn placeholder art when a product has no photo; it stays hidden in the default theme and a skin shows it.
+  - The hero slider no longer auto-advances for visitors who prefer reduced motion; dots and arrow keys still work.
+
+- Updated dependencies [[`519bd2e`](https://github.com/emdashCommerce/dashcommerce/commit/519bd2eebe292449db6229d365db46c7f7b43de8), [`fcea0bd`](https://github.com/emdashCommerce/dashcommerce/commit/fcea0bd4ef8e968c4b588b7b414e57720336b096)]:
+  - @dashcommerce/core@0.8.0
+
+## 0.3.15
+
+### Patch Changes
+
+- [#176](https://github.com/emdashCommerce/dashcommerce/pull/176) [`0359ffb`](https://github.com/emdashCommerce/dashcommerce/commit/0359ffb53fc50bfda3c950d6a8e08d7eb0bcf519) Thanks [@cavewebs](https://github.com/cavewebs)! - Fix Postgres jsonb plugin-storage reads that crashed with `JSON.parse("[object Object]")`, and replace checkout country text fields with ISO country dropdowns.
+
+- [#183](https://github.com/emdashCommerce/dashcommerce/pull/183) [`c80a76a`](https://github.com/emdashCommerce/dashcommerce/commit/c80a76a5c52de2cfbff5601580e8400645f66427) Thanks [@cavewebs](https://github.com/cavewebs)! - Mailer and Newsletter now ship EmDash 1.7.1 plugins with admin settings UIs. Store owners can pick a provider, save encrypted credentials (Web Crypto AES-GCM), send a test email or test the newsletter connection, and fall back to env vars. The starter registers both plugins so the Mailer and Newsletter tabs appear on a fresh store. `@dashcommerce/core` is unchanged.
+
+- [#175](https://github.com/emdashCommerce/dashcommerce/pull/175) [`b2c6507`](https://github.com/emdashCommerce/dashcommerce/commit/b2c6507b4759dfa3db38932dd809576292e04433) Thanks [@cavewebs](https://github.com/cavewebs)! - Render product `description` as Portable Text on `/shop/[slug]` (JSON-LD and meta description use the flattened text). Split category copy on blank lines into separate paragraphs.
+
+- [#180](https://github.com/emdashCommerce/dashcommerce/pull/180) [`7c02712`](https://github.com/emdashCommerce/dashcommerce/commit/7c0271204bc02b5600070340d6131f86670f6782) Thanks [@cavewebs](https://github.com/cavewebs)! - The starter now defines `--ember-bg` and `--success-bg`, the tinted backgrounds core's cart drawer, coupon box, order summary and review form use behind error and success messages. They previously fell back to fixed reds and greens.
+
+- Updated dependencies [[`be4c4ab`](https://github.com/emdashCommerce/dashcommerce/commit/be4c4ab6f425c0fe972c657e5139db1e45ac104e), [`0359ffb`](https://github.com/emdashCommerce/dashcommerce/commit/0359ffb53fc50bfda3c950d6a8e08d7eb0bcf519), [`c80a76a`](https://github.com/emdashCommerce/dashcommerce/commit/c80a76a5c52de2cfbff5601580e8400645f66427), [`66e5aff`](https://github.com/emdashCommerce/dashcommerce/commit/66e5aff0253f053a27a8e0a0cb686647b765dd37), [`21a5ee9`](https://github.com/emdashCommerce/dashcommerce/commit/21a5ee98bef9d7c24f4bc39888279201c8ea9c94)]:
+  - @dashcommerce/core@0.7.0
+  - @dashcommerce/mailer@0.3.0
+  - @dashcommerce/newsletter@0.3.0
+
 ## 0.3.14
 
 ### Patch Changes

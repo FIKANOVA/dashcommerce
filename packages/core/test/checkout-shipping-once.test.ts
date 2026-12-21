@@ -8,11 +8,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { RouteContext } from "emdash";
-import {
-	choosesShipping,
-	shippingTotalRow,
-	showsShippingOptions,
-} from "../src/astro/islands/CheckoutSidebarIsland";
+import { shippingTotalRow, showsShippingOptions } from "../src/astro/islands/CheckoutSidebarIsland";
 import sandbox from "../src/sandbox-entry";
 import type { CartState } from "../src/types";
 import { makeRouteContext, ticketCart } from "./helpers/route-harness";
@@ -61,51 +57,6 @@ describe("the summary's shipping row", () => {
 	});
 });
 
-describe("wiring", () => {
-	it("the Astro wrapper passes the prop and the starter turns it off for hosted checkout", () => {
-		const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
-		expect(read("../src/astro/components/CheckoutSidebar.astro")).toContain(
-			"shippingPicker={shippingPicker}",
-		);
-		expect(read("../../starter/src/pages/checkout.astro")).toMatch(
-			/<CheckoutSidebar\b[^>]*\bshippingPicker=\{useStripeElements\}/,
-		);
-	});
-});
-
-describe("the summary after a location change", () => {
-	const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
-
-	it("shows a pending shipping row instead of the old price", () => {
-		for (const picker of [true, false]) {
-			expect(shippingTotalRow(picker, { label: "Standard shipping" }, kes(500), format, true)).toEqual({
-				label: "Shipping",
-				value: "Choose an option",
-			});
-		}
-	});
-
-	it("clears the pending state only when new rates are chosen", () => {
-		const updated = (detail: unknown) => new CustomEvent("dashcommerce:cart-updated", { detail });
-		expect(choosesShipping(updated({ silent: true, shippingChosen: true }))).toBe(true);
-		expect(choosesShipping(updated({ silent: true }))).toBe(false);
-		expect(choosesShipping(updated(null))).toBe(false);
-	});
-
-	it("hides the old tax lines and total while pending", () => {
-		const island = read("../src/astro/islands/CheckoutSidebarIsland.tsx");
-		expect(island).toContain('window.addEventListener("dashcommerce:shipping-pending", onPending);');
-		expect(island).toContain("(shippingPending ? [] : taxRows(cart.taxLines, cart.taxTotal))");
-		expect(island).toContain('shippingPending ? "—" : formatMoney(cart.total, locale)');
-	});
-
-	it("the hosted form marks shipping pending on a location change and says when rates are chosen", () => {
-		const form = read("../src/astro/components/HostedCheckoutForm.astro");
-		expect(form.match(/markShippingPending\(\);/g)?.length).toBe(2);
-		expect(form).toContain("detail: { silent: true, shippingChosen: true },");
-	});
-});
-
 describe("through the cart routes", () => {
 	it("names the option the hosted form picked, from the cart the summary reads", async () => {
 		const { ctx, getCol } = makeRouteContext({});
@@ -147,5 +98,32 @@ describe("through the cart routes", () => {
 			label: "Shipping · Standard delivery",
 			value: "KES 300.00",
 		});
+	});
+});
+
+describe("wiring", () => {
+	it("the Astro wrapper passes the prop and the starter turns it off for hosted checkout", () => {
+		const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+		expect(read("../src/astro/components/CheckoutSidebar.astro")).toContain(
+			"shippingPicker={shippingPicker}",
+		);
+		expect(read("../../starter/src/pages/checkout.astro")).toMatch(
+			/<CheckoutSidebar\b[^>]*\bshippingPicker=\{useStripeElements\}/,
+		);
+	});
+
+	it("the hosted form refreshes the summary as soon as a new location is saved", () => {
+		const form = readFileSync(
+			fileURLToPath(new URL("../src/astro/components/HostedCheckoutForm.astro", import.meta.url)),
+			"utf8",
+		);
+		const saved = form.indexOf("(await locRes.json())");
+		const rates = form.indexOf("`${API}/cart/shipping-methods`", saved);
+		const refresh = form.indexOf('"dashcommerce:cart-updated"', saved);
+		expect(saved).toBeGreaterThan(-1);
+		// Before the rates are fetched, so a location with no rates still
+		// clears the old shipping from the summary.
+		expect(refresh).toBeGreaterThan(saved);
+		expect(refresh).toBeLessThan(rates);
 	});
 });

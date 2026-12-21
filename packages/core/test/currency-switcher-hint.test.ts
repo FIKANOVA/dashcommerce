@@ -38,12 +38,25 @@ describe("currency picker hint", () => {
 			'aria-describedby={cartHasItems ? "dc-currency-switcher-hint" : undefined}',
 		);
 		expect(source).toContain('<span id="dc-currency-switcher-hint"');
-		expect(source).toContain("{CURRENCY_LOCKED_HINT}");
+		expect(source).toContain("{lockedHint}");
 	});
 
 	it("draws the hint in the picker's own colour, so it reads on any header", async () => {
 		const css = await componentSource();
 		const rule = css.slice(css.indexOf(".dc-currency-switcher__hint {"));
 		expect(rule.slice(0, rule.indexOf("}"))).toContain("color: inherit;");
+	});
+
+	it("hides the hint visually on phones but keeps it for screen readers", async () => {
+		const css = await componentSource();
+		const phones = css.slice(css.indexOf("@media (max-width: 600px)"));
+		const rule = phones.slice(phones.indexOf(".dc-currency-switcher__hint {"));
+		const body = rule.slice(0, rule.indexOf("}"));
+		expect(body).toContain("clip-path: inset(50%);");
+		expect(body).toContain("position: absolute;");
+		// Not display:none or visibility:hidden, which would also hide it from
+		// screen readers and empty the select's aria-describedby.
+		expect(body).not.toContain("display: none");
+		expect(body).not.toContain("visibility: hidden");
 	});
 });

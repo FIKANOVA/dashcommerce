@@ -7,25 +7,16 @@
  * checkout form's own shipping step and shows the chosen option in the
  * totals instead, so the options aren't listed twice.
  *
- * With `shippingPicker={false}` the summary leaves choosing to the
- * checkout form's own shipping step and shows the chosen option in the
- * totals instead, so the options aren't listed twice.
- *
  * Listens for `dashcommerce:cart-updated` and refetches on every
  * update so the totals stay in sync with payment-form state changes
  * the host page may trigger.
- *
- * A checkout form whose shopper changes the delivery location sends
- * `dashcommerce:shipping-pending`: the old shipping and tax no longer
- * apply, so the summary hides them (and the total) until a
- * `dashcommerce:cart-updated` with `detail.shippingChosen` says new rates
- * are chosen.
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
+import { minorUnitsFactor } from "../minor-units";
+import { t, type StorefrontTextMap } from "../storefront-text";
 import { type TaxLineLike, taxRows } from "../tax-rows";
-import { shippingTotalRow } from "../totals-rows";
-import { shippingOptionName } from "../shipping-option-name";
 import CouponBox, { type AppliedCoupon } from "./CouponBox";
 
 interface Money {
@@ -52,10 +43,12 @@ interface CartState {
 	shippingTotal: Money;
 	taxTotal: Money;
 	taxLines?: TaxLineLike[];
+	inclusiveTax?: { rate: number; label?: string };
 	total: Money;
 	currency: string;
 	shippingAddress?: unknown;
 	shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
+	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money }>;
 }
 interface PickupDetails {
 	location?: string;
@@ -65,15 +58,15 @@ interface PickupDetails {
 
 const API = "/_emdash/api/plugins/dashcommerce";
 
-function formatMoney(m: Money | null | undefined, locale = "en-US") {
+export function formatMoney(m: Money | null | undefined, locale = "en-US") {
 	if (!m) return "—";
 	try {
 		return new Intl.NumberFormat(locale, {
 			style: "currency",
 			currency: m.currency,
-		}).format(m.amount / 100);
+		}).format(m.amount / minorUnitsFactor(m.currency));
 	} catch {
-		return `${m.currency} ${m.amount / 100}`;
+		return `${m.currency} ${m.amount / minorUnitsFactor(m.currency)}`;
 	}
 }
 
@@ -86,12 +79,27 @@ export function showsShippingOptions(
 	return shippingPicker && hasAddress && optionCount > 0;
 }
 
-export { shippingTotalRow };
-
-/** Events that tell the summary new shipping rates are chosen. */
-export function choosesShipping(event: Event): boolean {
-	const detail = (event as CustomEvent<{ shippingChosen?: boolean } | null>).detail;
-	return detail?.shippingChosen === true;
+/**
+ * The summary's shipping row. With the picker off it names the chosen
+ * option, and a zero-priced one reads "Free"; otherwise it's a plain
+ * "Shipping" row, shown only when shipping costs something.
+ */
+export function shippingTotalRow(
+	shippingPicker: boolean,
+	method: { label: string } | undefined,
+	total: Money,
+	format: (m: Money) => string,
+	text?: StorefrontTextMap,
+): { label: string; value: string } | null {
+	if (!shippingPicker && method) {
+		return {
+			label: t("cart.shippingNamed", text, { label: method.label }),
+			value: total.amount > 0 ? format(total) : t("cart.shippingFree", text),
+		};
+	}
+	return total.amount > 0
+		? { label: t("cart.shipping", text), value: format(total) }
+		: null;
 }
 
 export interface CheckoutSidebarIslandProps {
@@ -109,25 +117,26 @@ export interface CheckoutSidebarIslandProps {
 	 * Pay, so they keep the box.
 	 */
 	couponEntry?: boolean;
+	text?: StorefrontTextMap;
 }
 
 export default function CheckoutSidebarIsland({
 	locale = "en-US",
 	shippingPicker = true,
 	couponEntry = true,
+	text,
 }: CheckoutSidebarIslandProps) {
 	const [cart, setCart] = useState<CartState | null>(null);
 	const [methods, setMethods] = useState<ShippingRateOption[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
-	// The location changed: old shipping and tax are hidden until new rates are chosen.
-	const [shippingPending, setShippingPending] = useState(false);
 
 	const reload = useCallback(async () => {
 		try {
 			const res = await fetch(`${API}/cart`, { credentials: "include" });
 			if (!res.ok) {
-				setError(`Failed to load cart (${res.status})`);
+				const fail = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(fail, t("cart.loadFailed", text, { status: res.status })));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
@@ -143,23 +152,15 @@ export default function CheckoutSidebarIsland({
 				}
 			}
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		}
 	}, [shippingPicker]);
 
 	useEffect(() => {
 		reload();
-		const onUpdate = (event: Event) => {
-			if (choosesShipping(event)) setShippingPending(false);
-			reload();
-		};
-		const onPending = () => setShippingPending(true);
+		const onUpdate = () => reload();
 		window.addEventListener("dashcommerce:cart-updated", onUpdate);
-		window.addEventListener("dashcommerce:shipping-pending", onPending);
-		return () => {
-			window.removeEventListener("dashcommerce:cart-updated", onUpdate);
-			window.removeEventListener("dashcommerce:shipping-pending", onPending);
-		};
+		return () => window.removeEventListener("dashcommerce:cart-updated", onUpdate);
 	}, [reload]);
 
 	async function pickMethod(methodId: string) {
@@ -173,18 +174,17 @@ export default function CheckoutSidebarIsland({
 				body: JSON.stringify({ methodId }),
 			});
 			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setError(body.error ?? `Could not set shipping (${res.status})`);
+				const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+				setError(extractErrorMessage(body, t("checkout.saveMethodFailed", text)));
 				return;
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
-			setShippingPending(false);
 			window.dispatchEvent(
 				new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
 			);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -194,20 +194,20 @@ export default function CheckoutSidebarIsland({
 		return (
 			<aside
 				className="dc-checkout-sidebar"
-				aria-label="Order summary"
+				aria-label={t("checkout.orderSummary", text)}
 				style={{
 					color: "var(--text-muted, #666)",
 					fontSize: "0.9em",
 				}}
 			>
-				Loading summary…
+				{t("checkout.loadingSummary", text)}
 			</aside>
 		);
 	}
 
 	return (
-		<aside className="dc-checkout-sidebar" aria-label="Order summary">
-			<h3>Order summary</h3>
+		<aside className="dc-checkout-sidebar" aria-label={t("checkout.orderSummary", text)}>
+			<h3>{t("checkout.orderSummary", text)}</h3>
 			{error && <p role="alert" className="dc-sidebar-error">{error}</p>}
 			<ul className="dc-sidebar-items">
 				{cart.items.map((it) => (
@@ -222,13 +222,28 @@ export default function CheckoutSidebarIsland({
 			</ul>
 
 			{showsShippingOptions(shippingPicker, Boolean(cart.shippingAddress), methods.length) && (
-				<ShippingOptions
-					methods={methods}
-					selectedId={cart.shippingMethod?.id}
-					onPick={pickMethod}
-					disabled={pending}
-					locale={locale}
-				/>
+				<section className="dc-sidebar-shipping">
+					<h4>{t("cart.shipping", text)}</h4>
+					<ul>
+						{methods.map((m) => (
+							<li key={m.methodId}>
+								<label>
+									<input
+										type="radio"
+										name="shipping-method"
+										checked={cart.shippingMethod?.id === m.methodId}
+										onChange={() => pickMethod(m.methodId)}
+										disabled={pending}
+									/>{" "}
+									<span>{m.label}</span>
+									<span className="dc-sidebar-method-amt">
+										{formatMoney(m.amount, locale)}
+									</span>
+								</label>
+							</li>
+						))}
+					</ul>
+				</section>
 			)}
 
 			{couponEntry && (
@@ -239,25 +254,26 @@ export default function CheckoutSidebarIsland({
 					disabled={pending}
 					headingLevel={4}
 					locale={locale}
+					text={text}
 				/>
 			)}
 
 			{cart.shippingMethod?.pickup && (
-				<section className="dc-sidebar-pickup" aria-label="Pickup details">
-					<h4>Pickup</h4>
+				<section className="dc-sidebar-pickup" aria-label={t("checkout.pickupTitle", text)}>
+					<h4>{t("checkout.pickup", text)}</h4>
 					{cart.shippingMethod.pickup.location && (
 						<p>
-							<strong>Collect from:</strong> {cart.shippingMethod.pickup.location}
+							<strong>{t("checkout.pickupFrom", text)}:</strong> {cart.shippingMethod.pickup.location}
 						</p>
 					)}
 					{cart.shippingMethod.pickup.hours && (
 						<p>
-							<strong>Opening hours:</strong> {cart.shippingMethod.pickup.hours}
+							<strong>{t("checkout.pickupHours", text)}:</strong> {cart.shippingMethod.pickup.hours}
 						</p>
 					)}
 					{cart.shippingMethod.pickup.instructions && (
 						<p>
-							<strong>Directions:</strong> {cart.shippingMethod.pickup.instructions}
+							<strong>{t("checkout.pickupDirections", text)}:</strong> {cart.shippingMethod.pickup.instructions}
 						</p>
 					)}
 				</section>
@@ -265,22 +281,27 @@ export default function CheckoutSidebarIsland({
 
 			<section className="dc-sidebar-totals">
 				<div className="dc-row">
-					<span>Subtotal</span>
+					<span>{t("cart.subtotal", text)}</span>
 					<span>{formatMoney(cart.subtotal, locale)}</span>
 				</div>
 				{cart.discountTotal.amount > 0 && (
 					<div className="dc-row">
-						<span>Discount</span>
+						<span>{t("cart.discount", text)}</span>
 						<span>−{formatMoney(cart.discountTotal, locale)}</span>
 					</div>
 				)}
 				{(() => {
+					// The store's own shipping; each vendor's fee has its own row below.
+					const own = (cart.vendorShipping ?? []).reduce(
+						(left, fee) => left - fee.amount.amount,
+						cart.shippingTotal.amount,
+					);
 					const row = shippingTotalRow(
 						shippingPicker,
 						cart.shippingMethod,
-						cart.shippingTotal,
+						{ ...cart.shippingTotal, amount: own },
 						(m) => formatMoney(m, locale),
-						shippingPending,
+						text,
 					);
 					return row ? (
 						<div className="dc-row">
@@ -289,15 +310,21 @@ export default function CheckoutSidebarIsland({
 						</div>
 					) : null;
 				})()}
-				{(shippingPending ? [] : taxRows(cart.taxLines, cart.taxTotal)).map((row, i) => (
+				{cart.vendorShipping?.map((fee) => (
+					<div className="dc-row" key={fee.vendorId}>
+						<span>Shipping · {fee.vendorName}</span>
+						<span>{fee.amount.amount > 0 ? formatMoney(fee.amount, locale) : "Free"}</span>
+					</div>
+				))}
+				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax), text).map((row, i) => (
 					<div className="dc-row" key={`${i}-${row.label}`}>
 						<span>{row.label}</span>
 						<span>{formatMoney(row.amount, locale)}</span>
 					</div>
 				))}
 				<div className="dc-row dc-row-grand">
-					<strong>Total</strong>
-					<strong>{shippingPending ? "—" : formatMoney(cart.total, locale)}</strong>
+					<strong>{t("cart.total", text)}</strong>
+					<strong>{formatMoney(cart.total, locale)}</strong>
 				</div>
 			</section>
 
@@ -331,47 +358,5 @@ export default function CheckoutSidebarIsland({
 				.dc-row-grand { padding-top: 0.5rem; margin-top: 0.5rem; border-top: 1px solid var(--border-mid, #e4e4e7); font-size: 1em; color: var(--text, #111); }
 			`}</style>
 		</aside>
-	);
-}
-
-/** The shipping options, each radio named by its label and price. */
-export function ShippingOptions({
-	methods,
-	selectedId,
-	onPick,
-	disabled,
-	locale,
-}: {
-	methods: ShippingRateOption[];
-	selectedId: string | undefined;
-	onPick: (methodId: string) => void;
-	disabled: boolean;
-	locale: string;
-}) {
-	return (
-		<section className="dc-sidebar-shipping">
-			<h4>Shipping</h4>
-			<ul>
-				{methods.map((m) => {
-					const price = formatMoney(m.amount, locale);
-					return (
-						<li key={m.methodId}>
-							<label>
-								<input
-									type="radio"
-									name="shipping-method"
-									aria-label={shippingOptionName(m.label, price)}
-									checked={selectedId === m.methodId}
-									onChange={() => onPick(m.methodId)}
-									disabled={disabled}
-								/>{" "}
-								<span>{m.label}</span>
-								<span className="dc-sidebar-method-amt">{price}</span>
-							</label>
-						</li>
-					);
-				})}
-			</ul>
-		</section>
 	);
 }

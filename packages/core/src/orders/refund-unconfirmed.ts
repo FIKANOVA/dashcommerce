@@ -17,6 +17,13 @@ export interface UnconfirmedRefund {
 	currency: string;
 	reason?: string;
 	restock?: boolean;
+	/** Per-line refunds as the request sent them (minor units), for API callers. */
+	lineItemRefunds?: Array<{
+		orderItemId: string;
+		quantity: number;
+		amount: number;
+		currency: string;
+	}>;
 	/** ISO time of the first unconfirmed answer. */
 	at: string;
 }

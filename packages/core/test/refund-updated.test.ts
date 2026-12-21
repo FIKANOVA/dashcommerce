@@ -15,7 +15,7 @@ import {
 	resetPaymentProviders,
 } from "../src/payment-provider";
 import type { Order, Refund } from "../src/types";
-import { deliverWebhook, liveStock, makeRouteContext, startCheckout } from "./helpers/route-harness";
+import { deliverWebhook, makeRouteContext, startCheckout } from "./helpers/route-harness";
 
 afterEach(() => resetPaymentProviders());
 
@@ -247,7 +247,7 @@ describe("stock put back by a refund that later fails", () => {
 			title: "Matchday ticket",
 			type: "simple",
 			prices: { KES: { amount: 150000 } },
-			virtual: true,
+			is_virtual: true,
 			manage_stock: true,
 			stock_quantity: start,
 		};
@@ -257,9 +257,9 @@ describe("stock put back by a refund that later fails", () => {
 					? { id, status: "published", data }
 					: null;
 			},
-			// Like EmDash 1.6 on products (revisions): a plugin write is
-			// staged as a draft and the live row doesn't change.
-			async update() {},
+			async update(_collection: string, _id: string, patch: Record<string, unknown>) {
+				Object.assign(data, patch);
+			},
 		};
 		return () => {
 			const row = getCol("stock_levels").get("p:prod_ticket") as
@@ -291,7 +291,7 @@ describe("stock put back by a refund that later fails", () => {
 			}),
 			headers,
 		);
-		expect(await stock()).toBe(9);
+		expect(stock()).toBe(9);
 		const order = Array.from(getCol("orders").values())[0] as unknown as Order;
 		const itemId = Array.from(getCol("order_items").keys())[0];
 		expect(itemId).toBeTruthy();
@@ -305,10 +305,10 @@ describe("stock put back by a refund that later fails", () => {
 				{ orderItemId: itemId as string, quantity: 1, amount: { amount: 150000, currency: "KES" } },
 			],
 		});
-		expect(await stock()).toBe(10);
+		expect(stock()).toBe(10);
 
 		await deliverWebhook(ctx, update(refund.stripeRefundId, "failed"), headers);
-		expect(await stock()).toBe(9);
+		expect(stock()).toBe(9);
 		const ledger = Array.from(getCol("inventory_ledger").values()) as Array<{ reason: string }>;
 		expect(ledger.map((e) => e.reason)).toContain("refund_failed");
 	});

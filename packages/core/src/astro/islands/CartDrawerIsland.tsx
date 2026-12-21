@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { extractErrorMessage } from "../extract-error-message";
+import { minorUnitsFactor } from "../minor-units";
+import { t, type StorefrontTextMap } from "../storefront-text";
 
 /**
  * Slide-in cart drawer used by the storefront header.
@@ -42,9 +45,9 @@ function formatMoney(m: Money, locale = "en-US") {
 		return new Intl.NumberFormat(locale, {
 			style: "currency",
 			currency: m.currency,
-		}).format(m.amount / 100);
+		}).format(m.amount / minorUnitsFactor(m.currency));
 	} catch {
-		return `${m.currency} ${m.amount / 100}`;
+		return `${m.currency} ${m.amount / minorUnitsFactor(m.currency)}`;
 	}
 }
 
@@ -53,11 +56,13 @@ const API = "/_emdash/api/plugins/dashcommerce";
 export interface CartDrawerIslandProps {
 	checkoutHref?: string;
 	cartHref?: string;
+	text?: StorefrontTextMap;
 }
 
 export default function CartDrawerIsland({
 	checkoutHref = "/checkout",
 	cartHref = "/cart",
+	text,
 }: CartDrawerIslandProps) {
 	const [open, setOpen] = useState(false);
 	const [cart, setCart] = useState<CartState | null>(null);
@@ -111,15 +116,15 @@ export default function CartDrawerIsland({
 			);
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Update failed (${res.status})`);
+				setError(extractErrorMessage(body, t("cart.updateFailed", text, { status: res.status })));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -135,15 +140,15 @@ export default function CartDrawerIsland({
 			);
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Remove failed (${res.status})`);
+				setError(extractErrorMessage(body, t("cart.removeFailed", text, { status: res.status })));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -151,7 +156,7 @@ export default function CartDrawerIsland({
 
 	async function clearCart() {
 		const confirmed = window.confirm(
-			"Remove everything from your cart?",
+			t("cart.clearConfirm", text),
 		);
 		if (!confirmed) return;
 		setPending(true);
@@ -163,15 +168,15 @@ export default function CartDrawerIsland({
 			});
 			const body = (await res.json().catch(() => ({}))) as {
 				cart?: CartState;
-				error?: string;
+				error?: unknown;
 			};
 			if (!res.ok) {
-				setError(body.error ?? `Clear failed (${res.status})`);
+				setError(extractErrorMessage(body, t("cart.clearFailed", text, { status: res.status })));
 				return;
 			}
 			applyCart(body.cart ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Network error");
+			setError(extractErrorMessage(err, t("cart.networkError", text)));
 		} finally {
 			setPending(false);
 		}
@@ -185,18 +190,34 @@ export default function CartDrawerIsland({
 				type="button"
 				className="dc-cart-trigger"
 				onClick={() => setOpen(!open)}
-				aria-label="Cart"
+				aria-label={t("header.cart", text)}
 			>
-				Cart {itemCount > 0 && <span>({itemCount})</span>}
+				<svg
+					className="dc-cart-trigger__icon"
+					width="20"
+					height="20"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.5"
+					aria-hidden="true"
+				>
+					<path d="M6 6h15l-1.5 9h-12z" strokeLinecap="round" strokeLinejoin="round" />
+					<path d="M6 6L5 3H2" strokeLinecap="round" strokeLinejoin="round" />
+					<circle cx="9" cy="20" r="1" />
+					<circle cx="18" cy="20" r="1" />
+				</svg>
+				<span className="dc-cart-trigger__label">{t("header.cart", text)}</span>
+				{itemCount > 0 && <span className="dc-cart-trigger__count">({itemCount})</span>}
 			</button>
 			{open && (
-				<aside className="dc-cart-drawer" aria-label="Shopping cart">
+				<aside className="dc-cart-drawer" aria-label={t("cart.shoppingCartAria", text)}>
 					<header>
-						<h3>Cart</h3>
+						<h3>{t("cart.title", text)}</h3>
 						<button
 							type="button"
 							onClick={() => setOpen(false)}
-							aria-label="Close"
+							aria-label={t("cart.close", text)}
 						>
 							×
 						</button>
@@ -223,11 +244,11 @@ export default function CartDrawerIsland({
 											<div
 												className="dc-qty-controls"
 												role="group"
-												aria-label={`Quantity of ${it.title}`}
+												aria-label={t("cart.qtyOf", text, { title: it.title })}
 											>
 												<button
 													type="button"
-													aria-label={`Decrease quantity of ${it.title}`}
+													aria-label={t("cart.decreaseQty", text, { title: it.title })}
 													disabled={pending || it.quantity <= 1}
 													onClick={() => updateQuantity(it.lineId, it.quantity - 1)}
 												>
@@ -238,7 +259,7 @@ export default function CartDrawerIsland({
 												</span>
 												<button
 													type="button"
-													aria-label={`Increase quantity of ${it.title}`}
+													aria-label={t("cart.increaseQty", text, { title: it.title })}
 													disabled={pending}
 													onClick={() => updateQuantity(it.lineId, it.quantity + 1)}
 												>
@@ -248,8 +269,8 @@ export default function CartDrawerIsland({
 											<button
 												type="button"
 												className="dc-remove"
-												aria-label={`Remove ${it.title}`}
-												title="Remove"
+												aria-label={t("cart.removeItem", text, { title: it.title })}
+												title={t("cart.remove", text)}
 												disabled={pending}
 												onClick={() => removeLine(it.lineId)}
 											>
@@ -261,37 +282,37 @@ export default function CartDrawerIsland({
 							</ul>
 							<footer>
 								<div className="dc-total-row dc-grand">
-									<strong>Total</strong>
+									<strong>{t("cart.total", text)}</strong>
 									<strong>{formatMoney(cart.total)}</strong>
 								</div>
 								<a className="dc-checkout-button" href={checkoutHref}>
-									Checkout
+									{t("cart.checkout", text)}
 								</a>
 								<div className="dc-cart-secondary">
 									<a href={cartHref} className="dc-view-cart">
-										View cart →
+										{t("cart.viewCart", text)}
 									</a>
 									<button
 										type="button"
 										className="dc-clear-cart"
 										onClick={clearCart}
 										disabled={pending}
-										aria-label="Clear cart"
+										aria-label={t("cart.clear", text)}
 									>
-										Clear cart
+										{t("cart.clear", text)}
 									</button>
 								</div>
 							</footer>
 						</>
 					) : (
 						<div className="dc-cart-drawer-empty">
-							<p>Your cart is empty.</p>
+							<p>{t("cart.empty", text)}</p>
 							<a
 								href="/shop"
 								className="dc-checkout-button"
 								onClick={() => setOpen(false)}
 							>
-								Continue shopping
+								{t("cart.continueShopping", text)}
 							</a>
 						</div>
 					)}
@@ -306,6 +327,20 @@ export default function CartDrawerIsland({
           font: inherit;
           font-family: var(--font-sans, inherit);
           color: var(--text, inherit);
+          /* One line in any header: "Cart (2)" never wraps into a tall pill. */
+          display: inline-flex;
+          align-items: center;
+          gap: 0.3em;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .dc-cart-trigger__icon { display: none; flex-shrink: 0; }
+        /* Phones: the icon and the count, not the word. The button keeps its
+           aria-label, so screen readers still hear "Cart". */
+        @media (max-width: 480px) {
+          .dc-cart-trigger { min-height: 36px; }
+          .dc-cart-trigger__icon { display: block; }
+          .dc-cart-trigger__label { display: none; }
         }
         .dc-cart-drawer {
           position: fixed;

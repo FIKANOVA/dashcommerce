@@ -8,8 +8,10 @@
  * need to understand the internal coercion rules — they only check `ok`.
  */
 
+import { DEFAULT_SKIN_VALUE, SKIN_ID_PATTERN } from "../astro/skin-contract";
 import { isValidCountryCode } from "../data/countries";
 import { isValidCurrencyCode, normalizeCurrencyList } from "../data/currencies";
+import { validateStorefrontText } from "../astro/storefront-text";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -62,9 +64,11 @@ export const SETTINGS_KEYS = [
 	"defaultCurrency",
 	"storeCountry",
 	"enabledCurrencies",
+	"currencyByCountry",
 	"taxMode",
 	"flatTaxRatePercent",
 	"taxAppliesToShipping",
+	"pricesIncludeTax",
 	"reviewsRequireApproval",
 	"reviewsRequirePurchase",
 	"downloadTokenTtlHours",
@@ -77,8 +81,15 @@ export const SETTINGS_KEYS = [
 	"stripeSecretKey",
 	"stripePublishableKey",
 	"stripeWebhookSecret",
+	"stripeConnectWebhookSecret",
+	"vendorApplications",
 	"checkoutMode",
 	"paymentProvider",
+	"storefrontSkin",
+	"allowSkinPreview",
+	"storefrontText",
+	"customerAccountsEnabled",
+	"extensionSecret",
 	"counterSalesEnabled",
 	"counterIdleMinutes",
 	"storeEmail",
@@ -92,6 +103,8 @@ export type SettingsKey = (typeof SETTINGS_KEYS)[number];
 export const SECRET_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"stripeSecretKey",
 	"stripeWebhookSecret",
+	"stripeConnectWebhookSecret",
+	"extensionSecret",
 ]);
 
 /** Sentinel the admin form writes when a secret is left untouched. */
@@ -110,6 +123,14 @@ export type TaxMode = (typeof TAX_MODES)[number];
  * better mobile UX. Merchants who need the embedded flow for custom
  * branding reasons can opt in.
  */
+/**
+ * How sellers join a marketplace: `approve` (the operator approves each
+ * application), `open` (anyone who applies is sent their settings link) or
+ * `closed` (no applications).
+ */
+export const VENDOR_APPLICATION_MODES = ["approve", "open", "closed"] as const;
+export type VendorApplicationMode = (typeof VENDOR_APPLICATION_MODES)[number];
+
 export const CHECKOUT_MODES = ["hosted", "embedded"] as const;
 export type CheckoutMode = (typeof CHECKOUT_MODES)[number];
 export const DEFAULT_CHECKOUT_MODE: CheckoutMode = "hosted";
@@ -155,6 +176,28 @@ export function validateSettingsKey(
 			if (codes.length === 0) return bad("enabledCurrencies cannot be empty");
 			return ok(codes);
 		}
+		case "currencyByCountry": {
+			// Starting currency for visitors from each country: { KE: "KES" }.
+			// Null clears it. Currencies are checked against the enabled ones
+			// in validateSettings.
+			if (value === null) return ok({});
+			if (typeof value !== "object" || Array.isArray(value)) {
+				return bad("currencyByCountry must be an object of country → currency");
+			}
+			const map: Record<string, string> = {};
+			for (const [rawCountry, rawCurrency] of Object.entries(value as Record<string, unknown>)) {
+				const country = rawCountry.trim().toUpperCase();
+				if (!isValidCountryCode(country)) {
+					return bad("Use a two-letter country code, such as KE.");
+				}
+				const currency = typeof rawCurrency === "string" ? rawCurrency.trim().toUpperCase() : "";
+				if (!isValidCurrencyCode(currency)) {
+					return bad(`${country}: choose one of the shop's enabled currencies.`);
+				}
+				map[country] = currency;
+			}
+			return ok(map);
+		}
 		case "taxMode": {
 			if (typeof value !== "string" || !TAX_MODES.includes(value as TaxMode)) {
 				return bad(`taxMode must be one of: ${TAX_MODES.join(", ")}`);
@@ -165,9 +208,12 @@ export function validateSettingsKey(
 		case "connectPlatformFeePercent":
 			return asPercent(value, key);
 		case "taxAppliesToShipping":
+		case "pricesIncludeTax":
+		case "allowSkinPreview":
 		case "reviewsRequireApproval":
 		case "reviewsRequirePurchase":
 		case "connectEnabled":
+		case "customerAccountsEnabled":
 		case "counterSalesEnabled":
 			return asBool(value, key);
 		case "counterIdleMinutes":
@@ -198,7 +244,17 @@ export function validateSettingsKey(
 		case "stripePublishableKey":
 			return asStringWithPrefix(value, key, ["pk_test_", "pk_live_"]);
 		case "stripeWebhookSecret":
+		case "stripeConnectWebhookSecret":
 			return asStringWithPrefix(value, key, ["whsec_"]);
+		case "vendorApplications": {
+			if (
+				typeof value !== "string" ||
+				!VENDOR_APPLICATION_MODES.includes(value as VendorApplicationMode)
+			) {
+				return bad(`vendorApplications must be one of: ${VENDOR_APPLICATION_MODES.join(", ")}`);
+			}
+			return ok(value);
+		}
 		case "checkoutMode": {
 			if (typeof value !== "string" || !CHECKOUT_MODES.includes(value as CheckoutMode)) {
 				return bad(`checkoutMode must be one of: ${CHECKOUT_MODES.join(", ")}`);
@@ -210,6 +266,26 @@ export function validateSettingsKey(
 				return bad("paymentProvider must be a lowercase id (e.g. stripe, paystack, mock)");
 			}
 			return ok(value);
+		}
+		case "extensionSecret": {
+			if (typeof value !== "string" || value.trim().length < 16) {
+				return bad("extensionSecret must be at least 16 characters");
+			}
+			return ok(value.trim());
+		}
+		case "storefrontSkin": {
+			// The active skin's id; "" (or "default") is the template's own look.
+			// Whether the skin exists is checked by the caller (it needs storage).
+			if (value === null) return ok("");
+			if (typeof value !== "string") return bad("storefrontSkin must be a string");
+			const id = value.trim();
+			if (id === "" || id === DEFAULT_SKIN_VALUE) return ok("");
+			if (!SKIN_ID_PATTERN.test(id)) return bad(`storefrontSkin "${value}" is not a skin id`);
+			return ok(id);
+		}
+		case "storefrontText": {
+			const parsed = validateStorefrontText(value);
+			return parsed.ok ? ok(parsed.value) : bad(parsed.error);
 		}
 		default:
 			return bad(`Unknown settings key: ${key}`);
@@ -250,7 +326,12 @@ export interface SettingsValidationReport {
  */
 export function validateSettings(
 	patch: Record<string, unknown>,
-	context: { currentEnabledCurrencies?: unknown; extraSecret?: ExtraSecretSetting } = {},
+	context: {
+		currentEnabledCurrencies?: unknown;
+		extraSecret?: ExtraSecretSetting;
+		/** True when a skin with this id exists (built-in or uploaded). */
+		skinExists?: (id: string) => boolean;
+	} = {},
 ): SettingsValidationReport {
 	const values: Record<string, unknown> = {};
 	const errors: Record<string, string> = {};
@@ -292,6 +373,21 @@ export function validateSettings(
 		const def = values.defaultCurrency as string;
 		if (nextCurrencies.length > 0 && !nextCurrencies.includes(def)) {
 			errors.defaultCurrency = `defaultCurrency ${def} must be one of enabledCurrencies: ${nextCurrencies.join(", ")}`;
+		}
+	}
+
+	if (typeof values.storefrontSkin === "string" && values.storefrontSkin !== "") {
+		const id = values.storefrontSkin;
+		if (context.skinExists && !context.skinExists(id)) {
+			errors.storefrontSkin = `storefrontSkin "${id}" is not a built-in or uploaded skin`;
+		}
+	}
+
+	if ("currencyByCountry" in values && nextCurrencies) {
+		const map = values.currencyByCountry as Record<string, string>;
+		const notEnabled = Object.values(map).find((c) => !nextCurrencies.includes(c));
+		if (notEnabled) {
+			errors.currencyByCountry = `Enable ${notEnabled} under Enabled currencies before using it for a country.`;
 		}
 	}
 

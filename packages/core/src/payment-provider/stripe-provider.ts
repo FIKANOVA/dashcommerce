@@ -14,8 +14,11 @@ import {
 	type CreateCheckoutSessionInput,
 	type StripeCheckoutSession,
 	createCheckoutSession,
+	expireCheckoutSession,
+	retrieveCheckoutSession,
 } from "../stripe/checkout-sessions";
 import { StripeApiError, type StripeClientOptions } from "../stripe/client";
+import { listAccountCountries } from "../stripe/connect";
 import { type StripePaymentIntent, retrievePaymentIntent } from "../stripe/payment-intents";
 import {
 	type StripeRefund,
@@ -26,6 +29,8 @@ import { verifyStripeSignature } from "../stripe/webhook-verify";
 import { addressFromProviderSession, withBillingShippingFallback } from "./addresses";
 import { RefundRefusedError } from "./errors";
 import type {
+	CancelCheckoutInput,
+	CancelCheckoutResult,
 	CreateRefundInput,
 	InitCheckoutInput,
 	InitCheckoutResult,
@@ -307,6 +312,18 @@ function parseStripeEvent(rawBody: string): {
 	}
 }
 
+/**
+ * Where a Checkout Session that Stripe wouldn't expire stands. A complete
+ * session whose payment hasn't arrived (a bank debit, say) is processing.
+ */
+function sessionOutcome(session: StripeCheckoutSession): CancelCheckoutResult["status"] {
+	if (session.status === "expired") return "cancelled";
+	if (session.status === "complete") {
+		return session.payment_status === "unpaid" ? "processing" : "paid";
+	}
+	throw new Error(`Stripe could not expire the checkout (status ${session.status ?? "unknown"})`);
+}
+
 export const stripePaymentProvider: PaymentProvider = {
 	id: "stripe",
 	label: "Stripe",
@@ -474,6 +491,10 @@ export const stripePaymentProvider: PaymentProvider = {
 		return unhandled(event.type, event, providerEventId);
 	},
 
+	listPayoutCountries(ctx: PaymentProviderRuntimeContext, credentials: PaymentProviderCredentials) {
+		return listAccountCountries(asPluginContext(ctx), toStripeClient(credentials));
+	},
+
 	async refund(
 		ctx: PaymentProviderRuntimeContext,
 		input: CreateRefundInput,
@@ -499,19 +520,7 @@ export const stripePaymentProvider: PaymentProvider = {
 		// finds the first refund by the request id in its metadata instead.
 		const refund =
 			(await findStripeRefundForRequest(pluginCtx, client, paymentReference, refundRequestId)) ??
-			(await stripeCreateRefund(
-				pluginCtx,
-				{
-					paymentIntent: paymentReference,
-					amount: input.amount,
-					reason: stripeRefundReason(input.reason),
-					metadata: { ...input.metadata, refundRequestId },
-				},
-				client,
-				refundRequestId,
-			).catch((err: unknown) => {
-				throw stripeRefundRefusal(err);
-			}));
+			(await createStripeRefund(pluginCtx, client, paymentReference, refundRequestId, input));
 		return {
 			providerRefundId: refund.id,
 			refundRequestId,
@@ -528,6 +537,25 @@ export const stripePaymentProvider: PaymentProvider = {
 
 	formatAmount(amount: number, currency: string): string {
 		return format(money(currency, amount));
+	},
+
+	/** Expires the Checkout Session; `checkoutReference` is the session id. */
+	async cancelCheckout(
+		ctx: PaymentProviderRuntimeContext,
+		input: CancelCheckoutInput,
+		credentials: PaymentProviderCredentials,
+	): Promise<CancelCheckoutResult> {
+		const pluginCtx = asPluginContext(ctx);
+		const client = toStripeClient(credentials);
+		try {
+			await expireCheckoutSession(pluginCtx, input.checkoutReference, client);
+			return { status: "cancelled" };
+		} catch (err) {
+			// Stripe answers 400 for a session that is no longer open.
+			if (!(err instanceof StripeApiError) || err.status !== 400) throw err;
+		}
+		const session = await retrieveCheckoutSession(pluginCtx, input.checkoutReference, client);
+		return { status: sessionOutcome(session) };
 	},
 
 	async getPaymentStatus(
@@ -556,3 +584,36 @@ export const stripePaymentProvider: PaymentProvider = {
 		};
 	},
 };
+
+/**
+ * Creates the Stripe refund, tagged with the request id. A vendor order is a
+ * destination charge: the vendor holds the money and the platform holds only
+ * its fee. Unless the refund reverses that transfer, Stripe takes the whole
+ * refund from the platform's balance. Asking Stripe covers orders placed
+ * before this check existed.
+ */
+async function createStripeRefund(
+	pluginCtx: PluginContext,
+	client: ReturnType<typeof toStripeClient>,
+	paymentReference: string,
+	refundRequestId: string,
+	input: CreateRefundInput,
+) {
+	const pi = await retrievePaymentIntent(pluginCtx, paymentReference, client);
+	const paidToVendor = Boolean(pi.transfer_data?.destination);
+	return stripeCreateRefund(
+		pluginCtx,
+		{
+			paymentIntent: paymentReference,
+			amount: input.amount,
+			reason: stripeRefundReason(input.reason),
+			metadata: { ...input.metadata, refundRequestId },
+			...(paidToVendor ? { reverseTransfer: true } : {}),
+			...(paidToVendor && pi.application_fee_amount ? { refundApplicationFee: true } : {}),
+		},
+		client,
+		refundRequestId,
+	).catch((err: unknown) => {
+		throw stripeRefundRefusal(err);
+	});
+}

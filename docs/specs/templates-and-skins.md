@@ -49,8 +49,8 @@ Core's storefront components already read these CSS custom properties (counted f
 | `--accent` | yes | Primary action colour (buttons, links, focus) |
 | `--accent-on` | yes | Text on `--accent` (AA against it) |
 | `--gold`, `--gold-light`, `--gold-dim` | yes (v1) | Legacy name for the accent family; components use it for prices and highlights. Set `--gold` = `--accent` unless the design separates them |
-| `--ember`, `--ember-bg` | yes | Errors, sale prices, destructive actions |
-| `--success`, `--success-bg` | yes | Success states |
+| `--ember`, `--ember-bg` | yes | Errors, sale prices, destructive actions; `-bg` is the tinted background behind them |
+| `--success`, `--success-bg` | yes | Success states; `-bg` is the tinted background behind them |
 | `--border`, `--border-mid`, `--border-strong` | yes | Hairlines, dividers, input borders |
 | `--border-subtle` | no | Alias of `--border` |
 | `--hero-bg` | no | Hero background (any CSS background) |
@@ -63,7 +63,17 @@ Core's storefront components already read these CSS custom properties (counted f
 | `--font-display` | yes | Headings |
 | `--font-mono` | yes | Prices, SKUs, codes |
 | `--radius`, `--radius-lg` | yes | Corner radius for controls and cards |
+| `--radius-xl` | no | Large panels and hero media |
 | `--wide`, `--narrow` | yes | Max content widths |
+
+### Motion
+
+| Token | Required | Meaning |
+|---|---|---|
+| `--dur` | no | Default transition duration (the starter uses `0.28s`) |
+| `--ease`, `--ease-in` | no | Easing curves for entering and leaving |
+
+Core islands fall back to fixed values when an optional token is missing; required tokens have no safe fallback for every colour scheme, so a skin or template that omits one is invalid.
 
 A skin also declares `colorScheme: "light" | "dark"` so the store sets `color-scheme` and form controls match.
 
@@ -74,7 +84,7 @@ A skin also declares `colorScheme: "light" | "dark"` so the store sets `color-sc
 ```
 my-skin/
   dashcommerce-skin.json   manifest (schema: dashcommerce-skin.schema.json)
-  skin.css                 all rules scoped under [data-skin="<id>"]
+  skin.css                 all rules scoped under html[data-skin="<id>"]
   preview.png              1440×900 screenshot of the reference template with the skin
   README.md
 ```
@@ -83,12 +93,15 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 
 ### 4.2 Rules for `skin.css`
 
-- Every selector starts with `[data-skin="<id>"]`. The validator rejects anything else (no `:root`, no bare element selectors).
-- It must set every **required** token in §3.
-- Beyond tokens it may style elements inside the scope (borders, shadows, button shape, card treatment), but must not hide, reorder or change the content of core components (`display: none`, `content:`, `order`, `visibility` on core component classes are rejected).
-- No `@import` except Google Fonts css2 URLs; fonts are declared in the manifest so the store loads only the active skin's fonts. At most three families.
-- No JavaScript, no external images except `data:` URIs under 8 KB each. Total size ≤ 40 KB uncompressed.
+- Every selector starts with `html[data-skin="<id>"]`. The validator rejects anything else (no `:root`, no bare element selectors). The `html` element is part of the scope on purpose: templates built with Astro add a scoping attribute to their own rules, and `[data-skin]` alone loses specificity ties against them (found when porting the demo designs; see `docs/specs/skins/README.md`). Sibling combinators (`+`, `~`) immediately after the skin root are rejected; they would style siblings of `<html>` rather than descendants. Native CSS nesting inside a style rule is rejected.
+- It must set every **required** token in §3 on `html[data-skin="<id>"]` itself.
+- Beyond tokens it may style elements inside the scope (borders, shadows, button shape, card treatment) and may hide or rearrange the **template's** decorative elements (the validator warns), but must not hide, reorder or change the content of **core** components (`display: none`, `visibility: hidden`, `content:`, `order`, `opacity: 0`, `height: 0`, `pointer-events: none` on core component classes are rejected).
+- **The merchant's content is not the skin's to remove.** Media a merchant chose for the page, such as a hero slide's background image, video or embed (`.hero-bg-media`, `.hero-bg-img`, `.hero-bg-video`, `.hero-bg-iframe`) and the same media shown in a side-by-side panel (`.hero-visual-photo`), may be restyled but never hidden (the validator rejects it). Where a template offers layouts, the merchant picks one and every skin styles all of them (§5.1.1).
+- `!important` is allowed in v1 (the validator warns). Templates built on the token contract should not need it.
+- No `@import`, `@font-face`, `@namespace`, or `@charset`. Fonts are declared in the manifest (`fonts`: an anchored Google Fonts css2 `family=` query, at most three families) so the store loads only the active skin's fonts.
+- No JavaScript. No `url()` or `image-set()` except `data:` URIs under 8 KB each (rejected case-insensitively and through CSS hex escapes). Total size ≤ 40 KB uncompressed. `css` in the manifest is a file name in the skin directory, not a path.
 - Animations only on `transform` and `opacity`, and every `@keyframes` use is disabled under `prefers-reduced-motion: reduce`.
+- The draft checker (`docs/specs/tools/check-skin.mjs`) is a no-dependency linter for CI and authors. **Upload validation** (if stores accept skins as uploads, Q5) must parse and re-serialise CSS with an AST parser (`postcss`) and serve the file as `text/css` with `X-Content-Type-Options: nosniff`. Do not inline uploaded CSS into a `<style>` element (`</style>` breakout).
 
 ### 4.3 Activation
 
@@ -96,9 +109,36 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 - **Preview:** `?skin=<id>` applies a skin for the current visitor when the visitor is a logged-in admin, or when the store setting `storefront.allowSkinPreview` is on (demo stores). The choice may be kept in a `dc_skin` cookie. Pages rendered with a preview skin keep the canonical URL without the parameter and add `noindex` when the parameter is present.
 - The store loads the active skin's CSS and fonts only; inactive skins cost nothing.
 
+### 4.5 Colour schemes and brand colours
+
+Optional, backwards compatible. A skin may declare `colors` and `schemes` so the store admin can restyle it from **Appearance** without editing CSS. Skins that omit both fields keep validating and keep working.
+
+The JSON shape is the v2 sidecar (`skins-v2/{id}/schemes.json` in the marketplace repo). Those files can be pasted onto `dashcommerce-skin.json` as two extra fields:
+
+```json
+{
+  "colors": [{ "token": "--accent", "label": "Accent", "default": "#c6f36d" }],
+  "schemes": [{ "id": "default", "name": "Dark precision", "values": { "--accent": "#c6f36d" } }]
+}
+```
+
+- **`colors`**: `{ token, label, default }`. `token` is a CSS custom property the skin already sets (`^--[a-z][a-z0-9-]{0,39}$`, so short names such as `--y` and `--k` are allowed). Optional `role` (`brand`, `accent`, `background`, `surface`, `text`, `muted`, `border`, `button-text`) is only for contrast warnings; v2 sidecars omit it and core infers roles from well-known token names (`--bg`, `--text`, `--button-text`, …).
+- **`schemes`**: `{ id, name, values }`. Requires `colors`. The scheme whose id is **`default`** (or the first scheme, if none is named `default`) is the skin's current look and the store default. `values` maps tokens to hex, `rgb()`/`rgba()`, or `hsl()`/`hsla()` only. No `url()`, `var()`, `calc()`, comments or quotes.
+
+At least cover brand/primary, accent, background, surface, text, muted text, border, and button text (`--button-text` / `--accent-on`). v2 also lists button background, focus, danger and success.
+
+**Storage.** `{ skinId, schemeId, overrides }` in the plugin setting `storefrontSkinColors`. Colours are checked again on write (hex/rgb/hsl only). Applied only while that `skinId` is the active or previewed skin.
+
+**Rendering.** After the skin stylesheet, `SkinHead` emits a small scoped block `html[data-skin="<id>"]{--token:value}` when the selection differs from scheme `default`. The same text is served from `GET skins/colors?id=<id>&v=<hash>` as `text/css` with `nosniff` and a year's cache when `v` matches. Generating the block is a map merge (no CSS parse). Default scheme and no overrides: nothing is emitted, so existing stores do not change.
+
+v2 marketplace skins (`calm-v2`, `bold-v2`, `precision-v2`) should copy `schemes.json` onto the manifest. The built-in skins (v2 designs since core 0.12) ship the same shape: four schemes, id `default` first.
+
 ### 4.4 Distribution
 
-- **npm package** (works today): install and register it in the DashCommerce integration options (`skins: [calmSkin]`), then choose it in settings.
+Decided: **uploads first** (Q5), then npm.
+
+- **Upload in the admin** (primary): the store owner uploads a skin (a zip of `dashcommerce-skin.json`, the CSS and the preview) in the EmDash admin. The store validates it (§4.2, with the AST parsing and serving rules above), keeps it in storage, and lists it next to the built-in skins. No npm install, no rebuild, no code runs. Buying a skin in the marketplace ends with this zip. The loader therefore reads skin records at request time rather than importing skin modules at build time.
+- **npm package** (for developers): install and register it in the DashCommerce integration options (`skins: [calmSkin]`), then choose it in settings. It is stored and served the same way as an upload.
 - **EmDash plugin registry** (target): a skin has no code, so it is a candidate for a sandboxed EmDash plugin installable from the admin, like DashCommerce Lite. This depends on EmDash letting a sandboxed plugin contribute public, scoped CSS; see open question Q1.
 
 ## 5. Templates
@@ -119,6 +159,24 @@ Published as an npm package named `@<scope>/dashcommerce-skin-<id>` or `dashcomm
 ```
 
 `peerDependencies` must include `@dashcommerce/core` with the same range as the manifest's `core` field, plus `astro` and `emdash`.
+
+### 5.1.1 Leaving room for skins
+
+- Layout choices belong to the merchant, not the skin. The starter's hero slides have a **Layout** field: *Full width* (text over the slide's image, video or gradient), *Side by side* (text left, the slide's own image or video in a panel right, or the featured product when it has none) and *Auto* (full width with media, side by side without). The template marks each slide `hero-layout-full` or `hero-layout-split`, and a skin styles both; it must not force one layout on every slide.
+- The starter's hero also has per-slide **text panel** fields. Defaults keep the previous look (`card`, `auto`, `left`). The template puts the resolved values on both `.hero-slide` and the copy box (`.hero-copy.hero-panel`) as data attributes; skins style every combination and must not remove the hooks or force one combination on every slide.
+
+  | Attribute | Values | Default | Meaning |
+  |---|---|---|---|
+  | `data-hero-panel` | `card` \| `none` | `card` | `card`: background behind eyebrow, headline, body and buttons. `none`: no fill; a text shadow keeps copy readable over a photo |
+  | `data-hero-width` | `auto` \| `narrow` \| `wide` \| `full` | `auto` | `auto`: `min(100%, 45rem)` (720px) then wrap. `narrow` 22rem, `wide` 48rem, `full` 100%. `.hero-copy` uses a definite width so `container-type: inline-size` can size the headline; `fit-content` plus size containment collapses the box |
+  | `data-hero-align` | `left` \| `center` \| `right` | `left` | Where the panel sits in the slide |
+
+  Stable selectors (use these, not generated class hashes): `.hero-copy`, `.hero-panel`, `.hero-headline`, `.hero-eyebrow`, `.hero-sub`, `.hero-cta-row`. Example: `html[data-skin="<id>"] .hero-copy[data-hero-panel="card"]` and `html[data-skin="<id>"] .hero-copy[data-hero-panel="none"]`.
+
+  `.hero-copy` is a container (`container-type: inline-size`). The template sets `--hero-panel-max` and `--hero-headline-size: clamp(1.75rem, max(0.9rem + 3.5vw, 8cqi), min(4.5rem, 8.5cqi))` so the longest word fits before wrapping. Skins should restyle via those variables (or `[data-hero-width]`) rather than a fixed `max-width` or a viewport-only `font-size` on `.hero-headline`. The headline uses `hyphens: auto` (follows `html[lang]`) and `overflow-wrap: break-word` only as a last resort.
+- Rules that exist only for the template's default look, and that a skin may need to undo, are scoped `html:not([data-skin])`, so they switch off when any skin is active. Prefer a merchant-facing choice (like the Layout field) over default-only rules where the difference is really content.
+- Avoid inline `style` attributes for colours and backgrounds; use tokens, so skins can change them without `!important`.
+- Decorative placeholder markup (such as drawn product art for products without photos) belongs to the template, hidden by default; skins only style it.
 
 ### 5.2 Required pages
 
@@ -180,10 +238,12 @@ The schemas live in `docs/specs/schemas/` and are the source of truth; this tabl
 | `core` | semver range | e.g. `">=0.5.0 <0.7.0"` |
 | `tokenContract` | `1` | The §3 version it targets |
 | `colorScheme` | `light` / `dark` | |
-| `fonts` | string | Google Fonts css2 `family=` query, optional |
+| `fonts` | string | Anchored Google Fonts css2 `family=` query, optional, at most three families |
 | `swatch` | `[bg, text, accent]` | Hex colours for pickers |
-| `css` | path | Default `skin.css` |
+| `css` | file name | Default `skin.css`; must stay in the skin directory |
 | `preview` | path | 1440×900 image |
+| `colors` | array | Optional. `{ token, label, default }` (v2 sidecar shape). Optional `role` for contrast warnings; omitted on v2 sidecars. |
+| `schemes` | array | Optional. Requires `colors`. `{ id, name, values }`. Scheme id **`default`** is the skin's current look. Hex / rgb() / hsl() only. |
 | `description`, `author`, `license`, `homepage` | | |
 
 ### Template: `dashcommerce-template.json`
@@ -206,12 +266,16 @@ One record per marketplace item: `type` (`skin`, `template`, `payment`, `extensi
 
 ## 7. Core changes needed
 
-1. **Settings namespaces.** `settings/schema.ts` rejects unknown keys today. Add validated namespaces `storefront.*` (`skin`, `allowSkinPreview`) and `template.<id>.*` (validated against the active template's manifest).
-2. **Skin registry.** `dashcommerce({ skins: [...] })` accepts skin modules (`{ manifest, css }`); core validates them at startup (§4.2) and exposes `getActiveSkin(Astro)` for layouts.
-3. **`<html data-skin>` helper.** `@dashcommerce/core/astro` exports `SkinHead.astro`: sets `data-skin`, `color-scheme`, loads the active skin's CSS and fonts, and applies the preview rules in §4.3.
-4. **Template helper.** `defineTemplate({ manifest, routes })` in `@dashcommerce/core/template` returns an Astro integration that injects the routes, skips any the project already defines, and checks the core range.
-5. **Validator CLI.** `npx dashcommerce check-template <dir>` and `check-skin <dir>`: schema validation, required tokens, scoped selectors, size budgets, and (for templates) that every required route renders the required core parts. Runs in CI and in marketplace review.
-6. **Starter as reference.** Move the starter's styles onto the token contract and publish it as `@dashcommerce/template-obsidian`.
+Status as of the skin loader v1 (`@dashcommerce/core` 0.8): done items are ticked.
+
+- [x] **1a. Skin settings.** `settings/schema.ts` validates `storefrontSkin` (the spec's `storefront.skin`; `""` is the template default, and the id must be a built-in or uploaded skin) and `allowSkinPreview` (`storefront.allowSkinPreview`, default off). Both are admin-only. Colour selection is `storefrontSkinColors` (`{ skinId, schemeId, overrides }`), written through `POST admin/skins/colors` (admin-only) and applied by `getActiveSkin` / `SkinHead`.
+- [ ] **1b. Template settings.** `template.<id>.*`, validated against the active template's manifest.
+- [x] **2a. Skin store.** Built-in skins (calm, bold, precision, generated from `docs/specs/skins`) plus skins uploaded in the admin (**Appearance**, as JSON or a `.zip`), kept in the `skins` storage collection. Uploads are checked with core's port of `check-skin.mjs` (`packages/core/src/skins/validate.ts`), parsed and re-serialised with postcss, and served from the public `skins/css` route as `text/css` with `nosniff`. Core exposes `getActiveSkin(Astro)` for layouts and reads skins at request time.
+- [ ] **2b. npm skin registry.** `dashcommerce({ skins: [...] })` accepting skin modules (`{ manifest, css }`), stored and served like uploads.
+- [x] **3. `<html data-skin>` helper.** `@dashcommerce/core/astro` exports `SkinHead.astro` (the skin's fonts and stylesheet link) and `getActiveSkin`, which applies the preview rules in §4.3 (`dc_skin` cookie, `?skin=default`); the layout sets `data-skin` and `color-scheme` from its result, and `withoutSkinParam` / `hasSkinPreviewParam` keep previews out of canonicals and indexes. The starter's `Shop.astro` uses them.
+- [ ] **4. Template helper.** `defineTemplate({ manifest, routes })` in `@dashcommerce/core/template` returns an Astro integration that injects the routes, skips any the project already defines, and checks the core range.
+- [ ] **5. Validator CLI.** `npx dashcommerce check-template <dir>` and `check-skin <dir>`: schema validation, required tokens, scoped selectors, size budgets, and (for templates) that every required route renders the required core parts. Runs in CI and in marketplace review. (The skin rules already run in core for uploads; the CLI is not published yet.)
+- [ ] **6. Starter as reference.** Move the starter's styles onto the token contract and publish it as `@dashcommerce/template-obsidian`.
 
 ## 8. Quality bar for listing
 
@@ -246,3 +310,4 @@ Phases:
 - **Q2.** Astro's behaviour when an injected route and a project file route share a path: confirm that the project file wins, or have `defineTemplate` skip injecting routes the project defines.
 - **Q3.** Token contract v2: introduce `--dc-*` names (`--dc-accent`, `--dc-bg`…) with v1 names as aliases, and retire `--gold`/`--ember` as names.
 - **Q4.** Paid licences: licence keys checked at install, or a private npm registry? Phase 2 decision.
+- **Q5 (decided).** Stores take skins as **uploads** in the admin, and npm packages second (§4.4). Validation parses and re-serialises the CSS with `postcss`; the file is served as `text/css` with `X-Content-Type-Options: nosniff`, never inlined into `<style>`. "Templates" keep that name.

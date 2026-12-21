@@ -24,7 +24,8 @@ describe("Paystack error messages", () => {
 			message: "Charge attempted",
 			data: {
 				status: "failed",
-				message: "Declined. Please use the test mobile money number since you are doing a test transaction.",
+				message:
+					"Declined. Please use the test mobile money number since you are doing a test transaction.",
 			},
 		});
 		const err = await call(ctx, { client, path: "/charge", body: {} }).catch((e) => e);

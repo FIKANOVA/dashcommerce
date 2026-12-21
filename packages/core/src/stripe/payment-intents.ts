@@ -34,6 +34,9 @@ export interface StripePaymentIntent {
 	metadata?: Record<string, string>;
 	receipt_email?: string;
 	payment_method_types?: string[];
+	/** Set on a Connect destination charge: the vendor account the funds went to. */
+	transfer_data?: { destination?: string } | null;
+	application_fee_amount?: number | null;
 }
 
 export async function createPaymentIntent(
@@ -88,13 +91,9 @@ export async function retrievePaymentIntent(
 }
 
 /**
- * Cancel a PaymentIntent. Stripe allows it while the intent waits for a
- * payment method, confirmation or action, and while some methods are
- * processing; it refuses once the intent succeeded.
- *
- * No idempotency key: Stripe would replay a first, transient failure for
- * 24 hours and keep blocking the shopper's retry. Cancelling twice is
- * harmless, and the caller re-reads the intent when a cancel fails.
+ * Cancel a PaymentIntent that hasn't been paid. Stripe refuses once it is
+ * processing or has succeeded. No idempotency key: a retried cancel must
+ * ask Stripe again, not replay an earlier failure.
  */
 export async function cancelPaymentIntent(
 	ctx: PluginContext,
@@ -104,7 +103,6 @@ export async function cancelPaymentIntent(
 	return call<StripePaymentIntent>(ctx, {
 		method: "POST",
 		path: `/payment_intents/${encodeURIComponent(id)}/cancel`,
-		params: { cancellation_reason: "abandoned" },
 		client,
 	});
 }

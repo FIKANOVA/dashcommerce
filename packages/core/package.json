@@ -1,6 +1,6 @@
 {
 	"name": "@dashcommerce/core",
-	"version": "0.6.0",
+	"version": "0.11.0",
 	"description": "DashCommerce — full WooCommerce-equivalent commerce plugin for EmDash CMS",
 	"type": "module",
 	"main": "dist/index.js",
@@ -23,9 +23,13 @@
 			"import": "./dist/payment-provider/index.js",
 			"types": "./dist/payment-provider/index.d.ts"
 		},
+		"./shipping-rate-provider": {
+			"import": "./dist/shipping-rate-provider/index.js",
+			"types": "./dist/shipping-rate-provider/index.d.ts"
+		},
 		"./astro": "./src/astro/index.ts",
-		"./astro/location-picker": "./src/astro/location-picker.ts",
 		"./astro/components/*": "./src/astro/components/*",
+		"./astro/location-picker": "./src/astro/location-picker.ts",
 		"./astro/islands/*": "./src/astro/islands/*"
 	},
 	"files": [
@@ -72,7 +76,7 @@
 		"prepublishOnly": "bun run build"
 	},
 	"peerDependencies": {
-		"emdash": ">=0.37.0 <0.38.0 || >=1.1.0 <1.8.0",
+		"emdash": ">=0.37.0 <0.38.0 || >=1.1.0 <1.9.0",
 		"react": "^18.0.0 || ^19.0.0",
 		"react-dom": "^18.0.0 || ^19.0.0"
 	},
@@ -85,12 +89,12 @@
 		}
 	},
 	"devDependencies": {
-		"@emdash-cms/admin": "^1.7.1",
+		"@emdash-cms/admin": "^1.8.0",
 		"@stripe/react-stripe-js": "^3.0.0",
 		"@stripe/stripe-js": "^5.0.0",
 		"@types/react": "^19.0.0",
 		"@types/react-dom": "^19.0.0",
-		"emdash": "^1.7.1",
+		"emdash": "^1.8.0",
 		"react": "^19.0.0",
 		"react-dom": "^19.0.0",
 		"tsdown": "^0.20.0",
@@ -98,5 +102,9 @@
 	},
 	"publishConfig": {
 		"access": "public"
+	},
+	"dependencies": {
+		"fflate": "^0.8.2",
+		"postcss": "^8.5.31"
 	}
 }

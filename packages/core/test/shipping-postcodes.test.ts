@@ -1,16 +1,14 @@
 /**
  * Shipping zones can list postcode prefixes and ranges, so a shop can
  * charge a city rate (Lisbon's 1000–1999) next to a country-wide one.
- * Driven through the real cart and admin routes. Hosted checkout asks for
- * the postcode only in countries where a zone lists postcodes.
+ * Driven through the real cart and admin routes.
  */
 
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import type { PluginContext, RouteContext } from "emdash";
 import sandbox from "../src/sandbox-entry";
 import { pickZone } from "../src/shipping/calculate";
+import { postcodeMatches, splitPostcodeEntries } from "../src/shipping/postcodes";
 import { requoteShipping } from "../src/shipping/requote";
 import type { Address, CartState, ShippingMethod, ShippingZone } from "../src/types";
 import { makeRouteContext, ticketCart } from "./helpers/route-harness";
@@ -73,7 +71,7 @@ function shop(zones = portugalZones, methods = portugalMethods) {
 			headers: { Cookie: `dashcommerce_sid=${sessionId}` },
 		});
 		const routeCtx = { ...(ctx as object), request, input } as unknown as RouteContext;
-		const res = (await routes[path].handler(routeCtx, ctx)) as Response;
+		const res = (await routes[path.split("?")[0]].handler(routeCtx, ctx)) as Response;
 		return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 	};
 	return { ctx, call };
@@ -169,7 +167,9 @@ describe("rates by postcode through the cart routes", () => {
 		const s = shop();
 		const { sessionId } = await ratesIn(s, { country: "PT", postalCode: "1100-148" });
 		const chosen = await s.call("cart/shipping-method", sessionId, { methodId: "ship_lis" });
-		const cart = chosen.body.cart as CartState;
+		// A physical line: a cart with nothing to ship has no shipping to re-quote.
+		const quoted = chosen.body.cart as CartState;
+		const cart = { ...quoted, items: quoted.items.map((i) => ({ ...i, isDigital: false })) };
 		const ctx = s.ctx as unknown as PluginContext;
 
 		// create-session and create-intent re-quote through `requoteShipping`.
@@ -177,6 +177,35 @@ describe("rates by postcode through the cart routes", () => {
 		if (!cart.shippingAddress) throw new Error("cart has no ship-to address");
 		const moved = { ...cart, shippingAddress: { ...cart.shippingAddress, postalCode: "4000-322" } };
 		expect((await requoteShipping(ctx, moved)).shippingMethod).toBeUndefined();
+	});
+
+	it("refuses such a postcode in a full ship-to address too", async () => {
+		const { ctx, call } = shop();
+		const address = (postalCode: unknown) => ({
+			firstName: "Ana",
+			lastName: "Silva",
+			line1: "Rua Augusta 1",
+			city: "Lisboa",
+			region: "",
+			postalCode,
+			country: "PT",
+		});
+		for (const postalCode of ["1000<script>", 12345]) {
+			const viaAddress = await call("cart/shipping-address", await newCart(ctx), {
+				address: address(postalCode),
+			});
+			expect(viaAddress.status).toBe(400);
+			const viaContact = await call("cart/contact", await newCart(ctx), {
+				email: "ana@example.com",
+				shippingAddress: address(postalCode),
+			});
+			expect(viaContact.status).toBe(400);
+		}
+		const ok = await call("cart/contact", await newCart(ctx), {
+			email: "ana@example.com",
+			shippingAddress: address("1100-148"),
+		});
+		expect(ok.status).toBe(200);
 	});
 
 	it("refuses a postcode that is not short, plain text", async () => {
@@ -190,53 +219,47 @@ describe("rates by postcode through the cart routes", () => {
 	});
 });
 
-describe("postcodes on the full-address routes", () => {
-	const address = (postalCode: unknown) => ({
-		firstName: "Ana",
-		lastName: "Silva",
-		line1: "Rua Augusta 1",
-		city: "Lisboa",
-		region: "",
-		postalCode,
-		country: "PT",
-	});
-	const bad = [12345, "1".repeat(17), "1000<script>"];
+describe("Kenya-wide rates next to a Nairobi postcode zone", () => {
+	const kenya = () =>
+		shop(
+			[
+				zone("zone_ke", "Kenya", [{ country: "KE" }]),
+				zone("zone_nbo", "Nairobi CBD", [{ country: "KE", postcodes: ["00100-00200"] }]),
+			],
+			[
+				flatRate("ship_ke", "zone_ke", "Kenya delivery", 50000),
+				flatRate("ship_nbo", "zone_nbo", "Nairobi delivery", 20000),
+			],
+		);
 
-	it("cart/shipping-address refuses a postcode that is not short, plain text", async () => {
-		const { ctx, call } = shop();
-		const sessionId = await newCart(ctx);
-		for (const postalCode of bad) {
-			const res = await call("cart/shipping-address", sessionId, { address: address(postalCode) });
-			expect(res.status).toBe(400);
-			expect(String(res.body.error)).toMatch(/postalCode/);
-		}
-		const ok = await call("cart/shipping-address", sessionId, { address: address("1100-148") });
-		expect(ok.status).toBe(200);
-		const rates = await call("cart/shipping-methods", sessionId);
-		expect((rates.body.options as Array<{ methodId: string }>).map((o) => o.methodId)).toEqual([
-			"ship_lis",
+	it("gives 00100 the Nairobi rate, and 80100 or no postcode the Kenya rate", async () => {
+		expect((await ratesIn(kenya(), { country: "KE", postalCode: "00100" })).options).toEqual([
+			["ship_nbo", 20000],
 		]);
+		expect((await ratesIn(kenya(), { country: "KE", postalCode: "80100" })).options).toEqual([
+			["ship_ke", 50000],
+		]);
+		expect((await ratesIn(kenya(), { country: "KE" })).options).toEqual([["ship_ke", 50000]]);
+	});
+});
+
+describe("postcode entries", () => {
+	it("compares a range on as many leading digits as its ends have", () => {
+		expect(postcodeMatches("1100-148", ["1000-1999"])).toBe(true);
+		expect(postcodeMatches("2000-001", ["1000-1999"])).toBe(false);
 	});
 
-	it("cart/contact refuses a bad shipping or billing postcode", async () => {
-		const { ctx, call } = shop();
-		const sessionId = await newCart(ctx);
-		for (const postalCode of bad) {
-			for (const key of ["shippingAddress", "billingAddress"]) {
-				const res = await call("cart/contact", sessionId, {
-					email: "shopper@example.com",
-					[key]: address(postalCode),
-				});
-				expect(res.status).toBe(400);
-				expect(String(res.body.error)).toMatch(/postalCode/);
-			}
-		}
-		const ok = await call("cart/contact", sessionId, {
-			email: "shopper@example.com",
-			shippingAddress: address("1100-148"),
-			billingAddress: address(""),
-		});
-		expect(ok.status).toBe(200);
+	it("matches an outward code with a space exactly, and a plain prefix loosely", () => {
+		expect(postcodeMatches("SW1 1AA", ["SW1 "])).toBe(true);
+		expect(postcodeMatches("sw1 1aa", ["SW1 "])).toBe(true);
+		expect(postcodeMatches("SW10 1AA", ["SW1 "])).toBe(false);
+		expect(postcodeMatches("SW1 1AA", ["SW1"])).toBe(true);
+		expect(postcodeMatches("SW10 1AA", ["SW1"])).toBe(true);
+	});
+
+	it("matches nothing without a postcode", () => {
+		expect(postcodeMatches("", ["00100"])).toBe(false);
+		expect(postcodeMatches(undefined, ["00100"])).toBe(false);
 	});
 });
 
@@ -279,23 +302,6 @@ describe("precedence at the same order", () => {
 	});
 });
 
-describe("cart/shipping-regions lists the postcode countries", () => {
-	it("names the countries where a zone lists postcodes", async () => {
-		const { ctx, call } = shop([
-			...portugalZones,
-			zone("zone_ke", "Kenya", [{ country: "KE", regions: ["30"] }]),
-		]);
-		const res = await call("cart/shipping-regions", await newCart(ctx));
-		expect(res.body.postcodes).toEqual(["PT"]);
-	});
-
-	it("names none when no zone lists postcodes", async () => {
-		const { ctx, call } = shop([zone("zone_ke", "Kenya", [{ country: "KE", regions: ["30"] }])]);
-		const res = await call("cart/shipping-regions", await newCart(ctx));
-		expect(res.body.postcodes).toEqual([]);
-	});
-});
-
 describe("postcodes in the admin zone routes", () => {
 	async function saveZone(locations: unknown) {
 		const { call } = shop([], []);
@@ -312,6 +318,48 @@ describe("postcodes in the admin zone routes", () => {
 		]);
 	});
 
+	it("keeps an outward code's trailing space, typed in the editor and saved", async () => {
+		const typed = splitPostcodeEntries("SW1 , m5v \n 00100,\n , 1000-1999");
+		expect(typed).toEqual(["SW1 ", "m5v ", "00100", "1000-1999"]);
+		const res = await saveZone([{ country: "GB", postcodes: typed }]);
+		expect(res.status).toBe(201);
+		const saved = (res.body.zone as ShippingZone).locations[0].postcodes ?? [];
+		expect(saved).toEqual(["SW1 ", "M5V ", "00100", "1000-1999"]);
+		// Opened and saved again unchanged, the zone keeps the same entries.
+		expect(splitPostcodeEntries(saved.join(", "))).toEqual(saved);
+	});
+
+	it("updates a zone's postcodes", async () => {
+		const { call } = shop([], []);
+		const created = await call("admin/shipping/zones", "admin", {
+			name: "Nairobi CBD",
+			locations: [{ country: "KE", postcodes: ["00100"] }],
+		});
+		const id = (created.body.zone as ShippingZone).id;
+		const patched = await call(
+			`admin/shipping/zones/item?id=${id}`,
+			"admin",
+			{
+				locations: [{ country: "KE", postcodes: ["00100-00200"] }],
+			},
+			"PATCH",
+		);
+		expect(patched.status).toBe(200);
+		expect((patched.body.zone as ShippingZone).locations).toEqual([
+			{ country: "KE", postcodes: ["00100-00200"] },
+		]);
+		const refused = await call(
+			`admin/shipping/zones/item?id=${id}`,
+			"admin",
+			{
+				locations: [{ country: "KE", postcodes: "00100" }],
+			},
+			"PATCH",
+		);
+		expect(refused.status).toBe(400);
+		expect(refused.body.error).toBe("KE: postcodes must be an array of strings");
+	});
+
 	it("keeps an existing zone without postcodes as it was", async () => {
 		const res = await saveZone([{ country: "KE", regions: ["30"] }, { country: "UG" }]);
 		expect(res.status).toBe(201);
@@ -324,6 +372,13 @@ describe("postcodes in the admin zone routes", () => {
 	it("drops an empty postcode list", async () => {
 		const res = await saveZone([{ country: "PT", postcodes: [" "] }]);
 		expect((res.body.zone as ShippingZone).locations).toEqual([{ country: "PT" }]);
+	});
+
+	it("refuses more than 500 entries for one country", async () => {
+		const postcodes = Array.from({ length: 501 }, (_, i) => String(10000 + i));
+		const res = await saveZone([{ country: "KE", postcodes }]);
+		expect(res.status).toBe(400);
+		expect(res.body.error).toBe("KE: list at most 500 postcodes per country");
 	});
 
 	it("refuses a range that starts after it ends", async () => {
@@ -346,29 +401,5 @@ describe("postcodes in the admin zone routes", () => {
 			expect(res.status).toBe(400);
 			expect(String(res.body.error)).toMatch(/postcode/);
 		}
-	});
-});
-
-describe("the hosted checkout form", () => {
-	const form = readFileSync(
-		fileURLToPath(new URL("../src/astro/components/HostedCheckoutForm.astro", import.meta.url)),
-		"utf8",
-	);
-
-	// The postcode used to be required where a zone listed postcodes, which
-	// blocked pickup-only shoppers. It is now offered there and never required.
-	it("offers the postcode only in the countries listed, and never requires it", () => {
-		expect(form).toContain('Postcode <small id="hc-postal-hint">(for local rates)</small>');
-		expect(form).toContain("postcodeCountries = body.postcodes ?? [];");
-		expect(form).toContain("const offered = postcodeCountries.includes(currentCountry());");
-		expect(form).toContain("postalField.hidden = !offered;");
-		expect(form).toContain("postalInput.required = false;");
-		expect(form).not.toContain("postalInput.required = required;");
-	});
-
-	it("re-quotes when the postcode changes after rates are shown", () => {
-		expect(form).toMatch(
-			/postalInput\?\.addEventListener\("change", \(\) => \{\s*markShippingPending\(\);\s*if \(!methStep \|\| methStep\.hidden\) return;[\s\S]*?locForm\.requestSubmit\(\);/,
-		);
 	});
 });

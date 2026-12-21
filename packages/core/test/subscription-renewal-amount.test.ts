@@ -8,7 +8,6 @@ import { describe, expect, it } from "bun:test";
 import type { PluginContext } from "emdash";
 import type { StripeSubscription } from "../src/stripe/subscriptions";
 import { upsertFromStripe } from "../src/subscriptions/create";
-import { upsertProviderSubscription } from "../src/subscriptions/provider";
 import { renewalAmountOf } from "../src/subscriptions/renewal-amount";
 import type { Subscription } from "../src/types";
 import { makeRouteContext } from "./helpers/route-harness";
@@ -62,31 +61,6 @@ describe("renewal amount on a Stripe subscription", () => {
 			stripeSub([item("box", 300000, 2), item("vat", 96000)]),
 		);
 		expect(sub.renewalAmount).toEqual(kes(696000));
-	});
-});
-
-describe("renewal amount on a provider-managed subscription", () => {
-	const base = {
-		providerId: "paystack",
-		providerSubscriptionId: "PLN_box",
-		customerId: "cust_1",
-		productId: "prod_box",
-		status: "active" as const,
-		currency: "KES",
-		unitAmount: 300000,
-		quantity: 1,
-		interval: "month" as const,
-		intervalCount: 1,
-	};
-
-	it("records the plan amount and keeps it when a later update leaves it out", async () => {
-		const { ctx } = makeRouteContext({});
-		const pctx = ctx as unknown as PluginContext;
-		const first = await upsertProviderSubscription(pctx, { ...base, renewalAmount: 398000 });
-		expect(first.renewalAmount).toEqual(kes(398000));
-
-		const later = await upsertProviderSubscription(pctx, { ...base, status: "past_due" });
-		expect(later.renewalAmount).toEqual(kes(398000));
 	});
 });
 

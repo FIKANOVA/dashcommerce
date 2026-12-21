@@ -7,6 +7,7 @@
 //   <CurrencySwitcher currencies={["USD","GBP"]} current="USD" />
 
 import CurrencySwitcherIsland from "../islands/CurrencySwitcherIsland.tsx";
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
 
 interface Props {
   currencies?: string[];
@@ -16,6 +17,7 @@ interface Props {
 }
 
 const { currencies, current, label, afterChange } = Astro.props;
+const text = await loadStorefrontTextOverrides();
 ---
 
 <CurrencySwitcherIsland
@@ -24,6 +26,7 @@ const { currencies, current, label, afterChange } = Astro.props;
   current={current}
   label={label}
   afterChange={afterChange}
+  text={text}
 />
 
 <style is:global>
@@ -85,6 +88,24 @@ const { currencies, current, label, afterChange } = Astro.props;
     font-size: .7rem;
     /* The picker's own colour, so the hint reads on any header. */
     color: inherit;
+  }
+  /* Phones: a header row has no room for a sentence, so the hint would wrap
+     and push the cart off-screen. Hide it visually only: the select still
+     points at it through aria-describedby, and its title carries the same
+     words. */
+  @media (max-width: 600px) {
+    .dc-currency-switcher__hint {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
   }
   .dc-currency-switcher__error {
     color: var(--ember, #e57373);

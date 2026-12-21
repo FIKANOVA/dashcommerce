@@ -123,12 +123,6 @@ describe("table tax on the cart", () => {
 		expect(inRegion.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT", "County levy"]);
 		expect(inRegion.body.cart.taxTotal.amount).toBe(24000 + 3000);
 
-		const typedLoosely = await call("cart/contact", {
-			shippingAddress: address({ region: " nairobi " }),
-			billingAddress: address({ region: " nairobi " }),
-		});
-		expect(typedLoosely.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT", "County levy"]);
-
 		const elsewhere = await call("cart/contact", {
 			shippingAddress: address({ region: "Kisumu" }),
 			billingAddress: address({ region: "Kisumu" }),
@@ -159,54 +153,6 @@ describe("table tax on the cart", () => {
 		expect(await labelsFor("E1 6AN")).toEqual(["VAT"]);
 		// Before this fix, a postcode-prefix rate applied to every address without a postcode.
 		expect(await labelsFor("")).toEqual(["VAT"]);
-	});
-
-	it("at the same priority, applies only the most specific rate", async () => {
-		const nairobi = rate({ id: "nbi", country: "KE", region: "Nairobi", rate: 10, name: "Nairobi" });
-		const { call } = await shop([KE_VAT, nairobi]);
-
-		const inNairobi = await call("cart/contact", {
-			shippingAddress: address({ region: "Nairobi" }),
-			billingAddress: address({ region: "Nairobi" }),
-		});
-		expect(inNairobi.body.cart.taxLines).toEqual([
-			{ label: "Nairobi", amount: { amount: 15000, currency: "KES" }, rate: 10 },
-		]);
-
-		const elsewhere = await call("cart/contact", {
-			shippingAddress: address({ region: "Kisumu" }),
-			billingAddress: address({ region: "Kisumu" }),
-		});
-		expect(elsewhere.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT"]);
-	});
-
-	it("prefers a postcode rate over a region rate at the same priority", async () => {
-		const county = rate({ id: "nbi", country: "KE", region: "Nairobi", rate: 10, name: "Nairobi" });
-		const westlands = rate({ id: "wl", country: "KE", postalCode: "00800", rate: 12, name: "Westlands" });
-		const { call } = await shop([KE_VAT, county, westlands]);
-		const { body } = await call("cart/contact", {
-			shippingAddress: address({ region: "Nairobi", postalCode: "00800" }),
-			billingAddress: address({ region: "Nairobi", postalCode: "00800" }),
-		});
-		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["Westlands"]);
-	});
-
-	it("stacks the country and region rates at different priorities", async () => {
-		const nairobi = rate({
-			id: "nbi",
-			country: "KE",
-			region: "Nairobi",
-			rate: 10,
-			name: "Nairobi",
-			priority: 2,
-		});
-		const { call } = await shop([KE_VAT, nairobi]);
-		const { body } = await call("cart/contact", {
-			shippingAddress: address({ region: "Nairobi" }),
-			billingAddress: address({ region: "Nairobi" }),
-		});
-		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["VAT", "Nairobi"]);
-		expect(body.cart.taxTotal.amount).toBe(24000 + 15000);
 	});
 
 	it("matches country and region whatever their case", async () => {
@@ -246,6 +192,66 @@ describe("table tax on the cart", () => {
 		});
 		const { body } = await call("cart/contact", { billingAddress: address() });
 		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["VAT"]);
+	});
+
+	it("at the same priority, applies only the most specific rate", async () => {
+		const nairobi = rate({
+			id: "nbi",
+			country: "KE",
+			region: "Nairobi",
+			rate: 10,
+			name: "Nairobi",
+		});
+		const { call } = await shop([KE_VAT, nairobi]);
+
+		const inNairobi = await call("cart/contact", {
+			shippingAddress: address({ region: "Nairobi" }),
+			billingAddress: address({ region: "Nairobi" }),
+		});
+		expect(inNairobi.body.cart.taxLines).toEqual([
+			{ label: "Nairobi", amount: { amount: 15000, currency: "KES" }, rate: 10 },
+		]);
+
+		const elsewhere = await call("cart/contact", {
+			shippingAddress: address({ region: "Kisumu" }),
+			billingAddress: address({ region: "Kisumu" }),
+		});
+		expect(elsewhere.body.cart.taxLines.map((l) => l.label)).toEqual(["VAT"]);
+	});
+
+	it("prefers a postcode rate over a region rate at the same priority", async () => {
+		const county = rate({ id: "nbi", country: "KE", region: "Nairobi", rate: 10, name: "Nairobi" });
+		const westlands = rate({
+			id: "wl",
+			country: "KE",
+			postalCode: "00800",
+			rate: 12,
+			name: "Westlands",
+		});
+		const { call } = await shop([KE_VAT, county, westlands]);
+		const { body } = await call("cart/contact", {
+			shippingAddress: address({ region: "Nairobi", postalCode: "00800" }),
+			billingAddress: address({ region: "Nairobi", postalCode: "00800" }),
+		});
+		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["Westlands"]);
+	});
+
+	it("stacks the country and region rates at different priorities", async () => {
+		const nairobi = rate({
+			id: "nbi",
+			country: "KE",
+			region: "Nairobi",
+			rate: 10,
+			name: "Nairobi",
+			priority: 2,
+		});
+		const { call } = await shop([KE_VAT, nairobi]);
+		const { body } = await call("cart/contact", {
+			shippingAddress: address({ region: "Nairobi" }),
+			billingAddress: address({ region: "Nairobi" }),
+		});
+		expect(body.cart.taxLines.map((l) => l.label)).toEqual(["VAT", "Nairobi"]);
+		expect(body.cart.taxTotal.amount).toBe(24000 + 15000);
 	});
 
 	it("adds no tax until the cart has an address", async () => {

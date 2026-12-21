@@ -483,7 +483,7 @@ describe("counter sale: the customer", () => {
 		expect(sent.map((m) => m.to)).toEqual(["fan@example.com"]);
 		expect(started[0]?.customer.email).toBe("fan@example.com");
 		// The order's name is the counter's stand-in, not the customer's.
-		expect(sent[0]?.text).toStartWith("Hello,");
+		expect(sent[0]?.text).toStartWith("Hi,\n");
 		expect(sent[0]?.text).not.toContain("Counter");
 		expect(sent[0]?.html).not.toContain("Hi Counter");
 	});
@@ -742,5 +742,44 @@ describe("counter sale: currency", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(started[0]).toMatchObject({ amount: 1200, currency: "USD" });
+	});
+});
+
+describe("counter sale: refusals", () => {
+	it("hides every counter route while counter sales are off", async () => {
+		const { ctx, kvStore, started } = shop();
+		kvStore.set("settings:counterSalesEnabled", false);
+		for (const route of ["admin/counter/sale", "admin/counter/setup", "admin/counter/products"]) {
+			expect((await call(ctx, route, ADMIN_USER, { input: PHONE_SALE })).status).toBe(404);
+		}
+		expect((await status(ctx, "0".repeat(32), ADMIN_USER)).status).toBe(404);
+		expect(started).toHaveLength(0);
+	});
+
+	it("refuses a vendor's product when no method splits the payment, and leaves it out of the list", async () => {
+		const { ctx, products, started } = shop();
+		const mug = products.get("prod_mug");
+		if (!mug) throw new Error("no mug");
+		mug.data = { ...mug.data, vendor_id: "vendor_1" };
+
+		const res = await call(ctx, "admin/counter/sale", EDITOR_USER, { input: PHONE_SALE });
+		expect(res.status).toBe(409);
+		expect(JSON.stringify(res.body)).toContain("belongs to a vendor");
+		expect(started).toHaveLength(0);
+
+		const list = await call(ctx, "admin/counter/products", EDITOR_USER, { method: "GET" });
+		const ids = (list.body.items as Array<{ productId: string }>).map((p) => p.productId);
+		expect(ids).not.toContain("prod_mug");
+	});
+
+	it("makes no order when the provider's answer doesn't match the sale", async () => {
+		const { ctx, getCol, setLive } = shop();
+		const sale = await startPhoneSale(ctx);
+		// Paid, but less than the sale's total.
+		setLive({ status: "succeeded", amount: 100, currency: "KES" });
+
+		const res = await status(ctx, sale.orderDraftId, EDITOR_USER);
+		expect(res.body.status).toBe("pending");
+		expect(getCol("orders").size).toBe(0);
 	});
 });
