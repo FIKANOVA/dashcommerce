@@ -47,6 +47,8 @@ export const CURRENCY_TABLE: readonly CurrencyInfo[] = [
 	{ code: "ZAR", name: "South African Rand", symbol: "R", decimals: 2 },
 	{ code: "NGN", name: "Nigerian Naira", symbol: "₦", decimals: 2 },
 	{ code: "KES", name: "Kenyan Shilling", symbol: "KSh", decimals: 2 },
+	{ code: "UGX", name: "Ugandan Shilling", symbol: "USh", decimals: 0 },
+	{ code: "ETB", name: "Ethiopian Birr", symbol: "Br", decimals: 2 },
 	{ code: "GHS", name: "Ghanaian Cedi", symbol: "₵", decimals: 2 },
 	{ code: "INR", name: "Indian Rupee", symbol: "₹", decimals: 2 },
 	{ code: "PKR", name: "Pakistani Rupee", symbol: "₨", decimals: 2 },
