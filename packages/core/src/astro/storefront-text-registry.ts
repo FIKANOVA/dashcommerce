@@ -65,6 +65,13 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "header.account", label: "Account", default: "Your account" },
 			{ key: "header.currency", label: "Currency", default: "Currency" },
 			{
+				key: "header.colorModeAuto",
+				label: "Light/dark switch: auto",
+				default: "Colours: auto (matches your device)",
+			},
+			{ key: "header.colorModeLight", label: "Light/dark switch: light", default: "Colours: light" },
+			{ key: "header.colorModeDark", label: "Light/dark switch: dark", default: "Colours: dark" },
+			{
 				key: "header.homeAria",
 				label: "Logo home label",
 				description: "{title} is the site name from Site Settings.",

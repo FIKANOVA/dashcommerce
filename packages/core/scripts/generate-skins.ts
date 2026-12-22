@@ -107,6 +107,7 @@ export interface BuiltinSkin {
 		homepage?: string;
 		colors?: SkinColorToken[];
 		schemes?: SkinColorSchemeDef[];
+		darkScheme?: string;
 	};
 	/** Hash of the served CSS. */
 	hash: string;

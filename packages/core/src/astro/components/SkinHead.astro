@@ -12,8 +12,11 @@
 // text/css with nosniff; it is never inlined into a <style> element.
 // Merchant colour overrides (a scheme or brand colours) are a tiny scoped
 // block after that link so they win; values are hex/rgb/hsl only.
+// A skin with a dark mode follows the visitor's system setting; a choice made
+// with ColorModeToggle is applied here before the first paint.
 // Renders nothing when no skin is active.
 
+import { COLOR_MODE_HEAD_SCRIPT } from "../color-mode";
 import type { ActiveSkin } from "../skins";
 
 interface Props {
@@ -24,7 +27,8 @@ const { skin } = Astro.props;
 ---
 {skin && (
   <>
-    <meta name="color-scheme" content={skin.colorScheme} />
+    <meta name="color-scheme" content={skin.darkMode ? "light dark" : skin.colorScheme} />
+    {skin.darkMode && <script is:inline set:html={COLOR_MODE_HEAD_SCRIPT} />}
     {(skin.fontsHref || skin.brandFontsHref) && (
       <>
         <link rel="preconnect" href="https://fonts.googleapis.com" />

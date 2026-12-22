@@ -77,6 +77,8 @@ Core islands fall back to fixed values when an optional token is missing; requir
 
 A skin also declares `colorScheme: "light" | "dark"` so the store sets `color-scheme` and form controls match.
 
+A light skin can also have a dark mode: `darkScheme` names one of its `schemes`. The storefront then follows the visitor's system setting, and `ColorModeToggle.astro` lets them choose light or dark (kept in their browser, set as `data-color-mode` on `<html>`). Dark mode uses the skin's dark scheme as it is; the merchant's own colours apply in light mode. When the merchant picks a scheme other than the default, that scheme applies to everyone and the switch is not shown.
+
 ## 4. Skins
 
 ### 4.1 Files
@@ -245,6 +247,7 @@ The schemas live in `docs/specs/schemas/` and are the source of truth; this tabl
 | `preview` | path | 1440×900 image |
 | `colors` | array | Optional. `{ token, label, default }` (v2 sidecar shape). Optional `role` for contrast warnings; omitted on v2 sidecars. |
 | `schemes` | array | Optional. Requires `colors`. `{ id, name, values }`. Scheme id **`default`** is the skin's current look. Hex / rgb() / hsl() only. |
+| `darkScheme` | string | Optional. The id of the scheme to show in dark mode. Needs `colorScheme: "light"` and can't be the default scheme. |
 | `description`, `author`, `license`, `homepage` | | |
 
 ### Template: `dashcommerce-template.json`

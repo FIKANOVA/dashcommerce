@@ -142,6 +142,24 @@ export function validateManifestColorFields(manifest: Record<string, unknown>): 
 	return errors;
 }
 
+/** Validate the optional `darkScheme`: which of `schemes` is the skin's dark mode. */
+export function validateDarkScheme(manifest: Record<string, unknown>): string[] {
+	const { darkScheme, colorScheme, schemes } = manifest;
+	if (darkScheme === undefined) return [];
+	if (typeof darkScheme !== "string" || !SCHEME_ID_PATTERN.test(darkScheme)) {
+		return ["manifest: darkScheme must be a scheme id"];
+	}
+	const errors: string[] = [];
+	if (colorScheme !== "light") errors.push('manifest: darkScheme needs colorScheme "light"');
+	const list = (Array.isArray(schemes) ? schemes : []) as (SkinColorSchemeDef | null)[];
+	if (!list.some((s) => s?.id === darkScheme)) {
+		errors.push(`manifest: darkScheme "${darkScheme}" is not in schemes`);
+	} else if ((list.find((s) => s?.id === "default") ?? list[0])?.id === darkScheme) {
+		errors.push("manifest: darkScheme can't be the skin's default scheme");
+	}
+	return errors;
+}
+
 export function parseColorTokens(input: unknown, errors: string[] = []): SkinColorToken[] {
 	if (input === undefined) return [];
 	if (!Array.isArray(input)) {
@@ -268,10 +286,15 @@ export function parseColorSchemes(
 	return out;
 }
 
-/** Read `colors` / `schemes` from a validated manifest (or index entry). */
-export function colorFieldsFrom(
-	input: unknown,
-): { colors: SkinColorToken[]; schemes: SkinColorSchemeDef[] } | null {
+export interface SkinPalette {
+	colors: SkinColorToken[];
+	schemes: SkinColorSchemeDef[];
+	/** Id of the scheme used in dark mode, when the skin has one. */
+	darkScheme?: string;
+}
+
+/** Read `colors` / `schemes` / `darkScheme` from a validated manifest (or index entry). */
+export function colorFieldsFrom(input: unknown): SkinPalette | null {
 	if (!input || typeof input !== "object" || Array.isArray(input)) return null;
 	const errors: string[] = [];
 	const colors = parseColorTokens((input as Record<string, unknown>).colors, errors);
@@ -282,7 +305,9 @@ export function colorFieldsFrom(
 	);
 	if (errors.length) return null;
 	if (colors.length === 0) return null;
-	return { colors, schemes };
+	const { darkScheme } = input as Record<string, unknown>;
+	const dark = schemes.some((s) => s.id === darkScheme) ? (darkScheme as string) : undefined;
+	return { colors, schemes, ...(dark ? { darkScheme: dark } : {}) };
 }
 
 export function emptyColorSelection(skinId: string, schemeId = ""): SkinColorSelection {
@@ -375,17 +400,63 @@ function sameValues(a: Record<string, string>, b: Record<string, string>): boole
 }
 
 /**
+ * The scheme a store shows in dark mode, or null when it has one look only:
+ * the skin declares no `darkScheme`, or the merchant picked another scheme
+ * than the skin's default, which then applies to everyone.
+ */
+export function activeDarkScheme(
+	skinId: string,
+	palette: Partial<SkinPalette>,
+	selection: SkinColorSelection | null | undefined,
+): SkinColorSchemeDef | null {
+	const schemes = palette.schemes ?? [];
+	const dark = schemes.find((s) => s.id === palette.darkScheme);
+	if (!dark) return null;
+	const picked = selection?.skinId === skinId ? selection.schemeId : "";
+	return picked === "" || picked === defaultScheme(schemes)?.id ? dark : null;
+}
+
+/**
+ * Light and dark mode rules: the visitor's system setting decides unless
+ * `data-color-mode` on <html> (set by ColorModeToggle) says otherwise. The
+ * merchant's own colours are chosen for the light look, so dark mode keeps
+ * the skin's dark scheme. `!important` beats the `color-scheme` that layouts
+ * set inline on <html>.
+ */
+function colorModeCss(
+	skinId: string,
+	colors: SkinColorToken[],
+	schemes: SkinColorSchemeDef[],
+	dark: SkinColorSchemeDef,
+): string {
+	const values = { ...defaultSchemeValues(colors, schemes), ...dark.values };
+	const root = `html[data-skin="${skinId}"]`;
+	const decls = colors
+		.map((t) => {
+			const v = values[t.token];
+			return v ? `${t.token}:${v};` : "";
+		})
+		.join("");
+	const block = `{${decls}color-scheme:dark!important}`;
+	return `@media (prefers-color-scheme:dark){${root}:not([data-color-mode="light"])${block}}${root}[data-color-mode="dark"]${block}`;
+}
+
+/**
  * Scoped override block, or "" when the selection matches the skin's
  * default scheme (so existing stores keep the CSS they already load).
+ * A skin with a `darkScheme` adds its light and dark mode rules.
  */
 export function buildSkinColorCss(
 	skinId: string,
 	colors: SkinColorToken[],
 	schemes: SkinColorSchemeDef[],
 	selection: SkinColorSelection | null | undefined,
+	darkScheme?: string,
 ): string {
 	if (!SKIN_ID_PATTERN.test(skinId)) return "";
-	if (selection && selection.skinId !== skinId) return "";
+	const dark = activeDarkScheme(skinId, { schemes, darkScheme }, selection);
+	const modes = dark ? colorModeCss(skinId, colors, schemes, dark) : "";
+	if (selection && selection.skinId !== skinId) return modes;
 	const resolved = resolveColorValues(colors, schemes, selection);
 	const colorDecls = sameValues(resolved, defaultSchemeValues(colors, schemes))
 		? []
@@ -396,8 +467,8 @@ export function buildSkinColorCss(
 				})
 				.filter(Boolean);
 	const decls = [...colorDecls, ...brandFontsDecls(selection?.fonts)];
-	if (decls.length === 0) return "";
-	return `html[data-skin="${skinId}"]{${decls.join(";")}}`;
+	if (decls.length === 0) return modes;
+	return `html[data-skin="${skinId}"]{${decls.join(";")}}${modes}`;
 }
 
 /** Short hash of a colour CSS block, for cache-busting a linked stylesheet. */

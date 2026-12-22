@@ -1,0 +1,100 @@
+---
+// ColorModeToggle: lets a visitor switch a skin with a `darkScheme` between
+// auto (their system setting, the default), light and dark. Render it only
+// when the active skin has a dark mode; it can appear more than once.
+//
+//   const skin = await getActiveSkin(Astro);
+//   {skin?.darkMode && <ColorModeToggle />}
+
+import { loadStorefrontTextOverrides } from "../storefront-text-load";
+import { t } from "../storefront-text";
+
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+const text = await loadStorefrontTextOverrides();
+const labels = {
+  auto: t("header.colorModeAuto", text),
+  light: t("header.colorModeLight", text),
+  dark: t("header.colorModeDark", text),
+};
+---
+
+<button
+  type="button"
+  class:list={["dc-color-mode", className]}
+  data-dc-color-mode="auto"
+  data-label-auto={labels.auto}
+  data-label-light={labels.light}
+  data-label-dark={labels.dark}
+  aria-label={labels.auto}
+  title={labels.auto}
+>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <g data-icon="auto"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></g>
+    <g data-icon="light"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g>
+    <g data-icon="dark"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></g>
+  </svg>
+</button>
+
+<style is:global>
+  .dc-color-mode {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-mid);
+    font: inherit;
+    cursor: pointer;
+  }
+  .dc-color-mode:hover { color: var(--text); }
+  .dc-color-mode [data-icon] { display: none; }
+  .dc-color-mode[data-dc-color-mode="auto"] [data-icon="auto"],
+  .dc-color-mode[data-dc-color-mode="light"] [data-icon="light"],
+  .dc-color-mode[data-dc-color-mode="dark"] [data-icon="dark"] { display: inline; }
+</style>
+
+<script>
+  import { COLOR_MODE_STORAGE_KEY, type ColorMode, nextColorMode } from "../color-mode";
+
+  const root = document.documentElement;
+  const buttons = document.querySelectorAll<HTMLButtonElement>("button[data-dc-color-mode]");
+  const current = (): ColorMode => {
+    const mode = root.dataset.colorMode;
+    return mode === "light" || mode === "dark" ? mode : "auto";
+  };
+
+  function show(mode: ColorMode) {
+    for (const button of buttons) {
+      const label = button.getAttribute(`data-label-${mode}`) ?? "";
+      button.dataset.dcColorMode = mode;
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    }
+  }
+
+  function choose(mode: ColorMode) {
+    if (mode === "auto") delete root.dataset.colorMode;
+    else root.dataset.colorMode = mode;
+    try {
+      if (mode === "auto") localStorage.removeItem(COLOR_MODE_STORAGE_KEY);
+      else localStorage.setItem(COLOR_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Storage is blocked: the choice still applies to this page.
+    }
+    show(mode);
+  }
+
+  show(current());
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      choose(nextColorMode(current(), matchMedia("(prefers-color-scheme: dark)").matches));
+    });
+  }
+</script>

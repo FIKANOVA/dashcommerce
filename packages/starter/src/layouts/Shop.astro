@@ -125,7 +125,7 @@ if (isSkinPreview || skin?.preview) {
   </head>
   <body>
     <a class="skip-link" href="#main">{t("header.skipToContent", sfText)}</a>
-    {!noHeader && <Header />}
+    {!noHeader && <Header colorModeToggle={skin?.darkMode} />}
     <main id="main">
       <slot />
     </main>

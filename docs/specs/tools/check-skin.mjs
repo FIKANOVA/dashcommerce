@@ -62,6 +62,7 @@ const MANIFEST_KEYS = new Set([
 	"preview",
 	"colors",
 	"schemes",
+	"darkScheme",
 ]);
 
 // Anchored Google Fonts css2 family= query: 1–3 families, no extra parameters.
@@ -242,6 +243,22 @@ export function validateManifestColorFields(m) {
 			return errors;
 		}
 		parseColorSchemes(m.schemes, new Set(tokens.map((t) => t.token)), errors);
+	}
+	return errors;
+}
+
+export function validateDarkScheme(m) {
+	if (m.darkScheme === undefined) return [];
+	if (typeof m.darkScheme !== "string" || !SCHEME_ID_PATTERN.test(m.darkScheme)) {
+		return ["manifest: darkScheme must be a scheme id"];
+	}
+	const errors = [];
+	if (m.colorScheme !== "light") errors.push('manifest: darkScheme needs colorScheme "light"');
+	const list = Array.isArray(m.schemes) ? m.schemes : [];
+	if (!list.some((s) => s?.id === m.darkScheme)) {
+		errors.push(`manifest: darkScheme "${m.darkScheme}" is not in schemes`);
+	} else if ((list.find((s) => s?.id === "default") ?? list[0])?.id === m.darkScheme) {
+		errors.push("manifest: darkScheme can't be the skin's default scheme");
 	}
 	return errors;
 }
@@ -782,7 +799,7 @@ export function validateManifest(m) {
 			errors.push(`manifest: css must be a file name in the skin directory, got "${m.css}"`);
 		}
 	}
-	errors.push(...validateManifestColorFields(m));
+	errors.push(...validateManifestColorFields(m), ...validateDarkScheme(m));
 	return errors;
 }
 

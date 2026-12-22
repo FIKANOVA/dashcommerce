@@ -17,8 +17,8 @@
 import { type BrandFonts, brandFontsHref, parseBrandFonts } from "./brand-fonts";
 import type { ShopSettingReader } from "./currency";
 import {
-	type SkinColorSchemeDef,
-	type SkinColorToken,
+	type SkinPalette,
+	activeDarkScheme,
 	buildSkinColorCss,
 	colorFieldsFrom,
 	emptyColorSelection,
@@ -53,6 +53,8 @@ export {
 export interface ActiveSkin {
 	id: string;
 	colorScheme: SkinColorScheme;
+	/** True when the store has a light and a dark look: render ColorModeToggle. */
+	darkMode: boolean;
 	/** The skin's stylesheet (the plugin's `skins/css` route). */
 	cssHref: string;
 	/** Google Fonts stylesheet for the skin's fonts, or null. */
@@ -104,12 +106,8 @@ function isAdminVisitor(locals: SkinRequest["locals"]): boolean {
 	return typeof user?.role === "number" && user.role >= ADMIN_ROLE;
 }
 
-function paletteFrom(source: unknown): {
-	colors?: SkinColorToken[];
-	schemes?: SkinColorSchemeDef[];
-} {
-	const parsed = colorFieldsFrom(source);
-	return parsed ? { colors: parsed.colors, schemes: parsed.schemes } : {};
+function paletteFrom(source: unknown): Partial<SkinPalette> {
+	return colorFieldsFrom(source) ?? {};
 }
 
 function builtinLink(id: string): SkinLinkInfo | null {
@@ -218,11 +216,18 @@ export async function getActiveSkin(
 		const selection = previewFonts
 			? { ...(stored?.skinId === id ? stored : emptyColorSelection(id)), fonts: previewFonts }
 			: stored;
-		const colorCss = buildSkinColorCss(id, link.colors ?? [], link.schemes ?? [], selection);
+		const colorCss = buildSkinColorCss(
+			id,
+			link.colors ?? [],
+			link.schemes ?? [],
+			selection,
+			link.darkScheme,
+		);
 		const colorCssHash = await skinColorCssHash(colorCss);
 		return {
 			id,
 			colorScheme: link.colorScheme,
+			darkMode: activeDarkScheme(id, link, selection) !== null,
 			cssHref: skinCssHref(id, link.hash),
 			fontsHref: skinFontsHref(link.fonts),
 			brandFontsHref: selection?.skinId === id ? brandFontsHref(selection.fonts) : null,

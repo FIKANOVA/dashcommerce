@@ -132,7 +132,7 @@ export async function syncUploadedSkinsIndex(ctx: PluginContext): Promise<void> 
 			colorScheme: s.manifest.colorScheme,
 			hash: s.hash,
 			...(s.manifest.fonts ? { fonts: s.manifest.fonts } : {}),
-			...(palette ? { colors: palette.colors, schemes: palette.schemes } : {}),
+			...(palette ?? {}),
 		};
 	}
 	await ctx.kv.set(`settings:${UPLOADED_SKINS_INDEX_SETTING}`, index);
