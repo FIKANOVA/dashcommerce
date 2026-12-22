@@ -63,11 +63,10 @@ export function safeLink(v: unknown): string {
 
 export function parseProductDesign(d: Record<string, unknown>): ProductDesign {
 	const comingSoon = d.coming_soon === true;
-	const isPreorder =
-		!comingSoon &&
-		(d.stock_status === "onbackorder" ||
-			(d.stock_status === "outofstock" && (d.backorders === "yes" || d.backorders === "notify")));
 	const size = count(d.batch_size);
+	// Opt-in: a store may already use "On backorder" for ordinary restocks.
+	const isPreorder =
+		!comingSoon && d.stock_status === "onbackorder" && (d.layout === "merch" || size > 0);
 	const filled = Math.min(count(d.batch_filled), size);
 	const label = str(d.enquiry_label);
 	const url = safeLink(d.enquiry_url);

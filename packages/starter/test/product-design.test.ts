@@ -74,3 +74,11 @@ test("safeLink accepts web, mail and same-site links only", () => {
 		expect(safeLink(bad)).toBe("");
 	}
 });
+
+test("a product on backorder is only a pre-order once it opts in", () => {
+	const pre = (d: Record<string, unknown>) => parseProductDesign(d).isPreorder;
+	expect(pre({ stock_status: "onbackorder", backorders: "yes" })).toBe(false);
+	expect(pre({ stock_status: "onbackorder", layout: "merch" })).toBe(true);
+	expect(pre({ stock_status: "onbackorder", batch_size: 5 })).toBe(true);
+	expect(pre({ stock_status: "outofstock", backorders: "notify", layout: "merch" })).toBe(false);
+});
