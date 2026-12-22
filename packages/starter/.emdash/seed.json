@@ -245,6 +245,116 @@
 					"type": "string",
 					"widget": "dashcommerce:vendor-select",
 					"help": "Marketplace vendor whose Stripe Connect account receives funds for this product. Only active when multi-vendor is enabled in Settings."
+				},
+				{
+					"slug": "layout",
+					"label": "Design: layout",
+					"type": "select",
+					"default": "standard",
+					"help": "The visual shown when the product has no photos. Terminal suits agent-ready and software products, grid suits websites, specimen suits brand work, merch suits print-on-demand items.",
+					"options": [
+						{
+							"value": "standard",
+							"label": "Standard"
+						},
+						{
+							"value": "terminal",
+							"label": "Terminal"
+						},
+						{
+							"value": "grid",
+							"label": "Grid"
+						},
+						{
+							"value": "specimen",
+							"label": "Specimen"
+						},
+						{
+							"value": "merch",
+							"label": "Merch"
+						}
+					]
+				},
+				{
+					"slug": "tone",
+					"label": "Design: tone",
+					"type": "select",
+					"default": "auto",
+					"help": "Auto follows the store. Light or dark fixes this product's page to one, with a skin that supports it.",
+					"options": [
+						{
+							"value": "auto",
+							"label": "Auto"
+						},
+						{
+							"value": "light",
+							"label": "Light"
+						},
+						{
+							"value": "dark",
+							"label": "Dark"
+						}
+					]
+				},
+				{
+					"slug": "spec_line",
+					"label": "Design: spec line",
+					"type": "string",
+					"help": "A short line shown in small capitals under the title, such as DASHCOMMERCE · WEBMCP · MULTI-CURRENCY."
+				},
+				{
+					"slug": "story",
+					"label": "Design: story post",
+					"type": "string",
+					"help": "The slug of the journal post that tells this product's story. Adds a Read the story link."
+				},
+				{
+					"slug": "includes",
+					"label": "Details: what you get",
+					"type": "text",
+					"help": "One item per line. Shown as a numbered What you get list."
+				},
+				{
+					"slug": "steps",
+					"label": "Details: how it works",
+					"type": "text",
+					"help": "One step per line, in order. Shown as How it works. Suits service packages."
+				},
+				{
+					"slug": "faq",
+					"label": "Details: questions",
+					"type": "text",
+					"help": "Each question on its own line, its answer on the next line, and a blank line between pairs."
+				},
+				{
+					"slug": "enquiry_label",
+					"label": "Enquiry: button label",
+					"type": "string",
+					"help": "Label for a second button under the price, such as Book a call or Notify me. Needs an enquiry link."
+				},
+				{
+					"slug": "enquiry_url",
+					"label": "Enquiry: link",
+					"type": "url",
+					"help": "Where the second button goes: a booking page, an enquiry form or a mailto: link."
+				},
+				{
+					"slug": "batch_size",
+					"label": "Pre-order: batch size",
+					"type": "integer",
+					"help": "How many pre-orders a print run needs. Shows a progress bar on pre-order items."
+				},
+				{
+					"slug": "batch_filled",
+					"label": "Pre-order: orders so far",
+					"type": "integer",
+					"help": "How many of the batch are ordered so far. Update it as orders come in."
+				},
+				{
+					"slug": "coming_soon",
+					"label": "Coming soon",
+					"type": "boolean",
+					"help": "Show the product without a price or Add to cart, as Coming later. Pair it with a Notify me enquiry link."
 				}
 			],
 			"taxonomies": [

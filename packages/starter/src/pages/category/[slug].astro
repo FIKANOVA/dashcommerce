@@ -1,6 +1,7 @@
 ---
 import { getEntriesByTerm, getTaxonomyTerms, getTerm } from "emdash";
 import Shop from "../../layouts/Shop.astro";
+import { Image } from "emdash/ui";
 import ProductArt from "../../components/ProductArt.astro";
 import { formatPrice, type PriceMap } from "../../lib/price";
 import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
@@ -119,6 +120,7 @@ const otherCategories = allTerms
           const isOut = p.data.stock_status === "outofstock";
           const isFeat = Boolean(p.data.featured);
           const stockId = cardStockId(p);
+          const image = (p.data.featured_image ?? p.data.gallery_2 ?? null) as string | import("emdash").MediaValue | null;
           return (
             <li>
               <a href={href} class="cat-card" aria-label={`${p.data.title}${price ? ` — ${price}` : ""}`} data-dc-stock-id={stockId}>
@@ -126,7 +128,9 @@ const otherCategories = allTerms
                   {(isOut || stockId) && <span class="cat-badge cat-badge-out" data-dc-sold-out-badge hidden={!isOut}>{t("product.soldOut", text)}</span>}
                   {isFeat && <span class="cat-badge cat-badge-feat">{t("product.featured", text)}</span>}
                   <div class="cat-card-view">{t("product.viewShort", text)}</div>
-                  <ProductArt type={type} title={String(p.data.title ?? "")} />
+                  {image
+                    ? <Image image={image} alt="" class="cat-card-photo" loading="lazy" />
+                    : <ProductArt type={type} title={String(p.data.title ?? "")} />}
                 </div>
                 <div class="cat-card-body">
                   <h2 class="cat-card-title">{p.data.title}</h2>
@@ -247,7 +251,12 @@ const otherCategories = allTerms
     aspect-ratio: 4/3;
     position: relative; overflow: hidden;
   }
+  .cat-card-img :global(img) {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%; object-fit: cover; display: block;
+  }
   .cat-card-view {
+    z-index: 1;
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
     background: rgba(11,11,11,.82);
