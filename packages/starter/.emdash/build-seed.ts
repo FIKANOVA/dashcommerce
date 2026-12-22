@@ -1814,10 +1814,10 @@ const footerHelpMenu = {
 	name: "footer-help",
 	label: "Footer · Help column",
 	items: [
-		{ type: "custom", label: "FAQ", url: "/shop" },
-		{ type: "custom", label: "Shipping Policy", url: "/shop" },
-		{ type: "custom", label: "Returns", url: "/shop" },
-		{ type: "custom", label: "Contact", url: "/shop" },
+		{ type: "custom", label: "FAQ", url: "/faq" },
+		{ type: "custom", label: "Shipping Policy", url: "/shipping" },
+		{ type: "custom", label: "Returns", url: "/returns" },
+		{ type: "custom", label: "Contact", url: "/contact" },
 	],
 };
 
@@ -1825,10 +1825,110 @@ const footerLegalMenu = {
 	name: "footer-legal",
 	label: "Footer · Legal (bottom bar)",
 	items: [
-		{ type: "custom", label: "Privacy Policy", url: "/shop" },
-		{ type: "custom", label: "Terms of Service", url: "/shop" },
+		{ type: "custom", label: "Privacy Policy", url: "/privacy" },
+		{ type: "custom", label: "Terms of Service", url: "/terms" },
 	],
 };
+
+/**
+ * The shop's own pages (About, FAQ, delivery and returns, legal), shown at
+ * `/{slug}` by src/pages/[slug].astro.
+ */
+const pagesCollection = {
+	slug: "pages",
+	label: "Pages",
+	labelSingular: "Page",
+	description: "Standalone pages such as About, FAQ and returns. Link to them from the menus.",
+	icon: "file",
+	supports: ["drafts", "revisions", "seo", "search"],
+	urlPattern: "/{slug}",
+	hasSeo: true,
+	fields: [
+		{ slug: "title", label: "Title", type: "string", required: true },
+		{
+			slug: "intro",
+			label: "Intro",
+			type: "text",
+			required: false,
+			help: "One or two sentences under the title. Also the search description.",
+		},
+		{ slug: "body", label: "Body", type: "portableText", required: false },
+		{
+			slug: "cta_label",
+			label: "Button label",
+			type: "string",
+			required: false,
+			help: "Optional button under the text. Needs a link too.",
+		},
+		{ slug: "cta_href", label: "Button link", type: "string", required: false },
+	],
+};
+
+/** Portable Text from plain lines; a line starting "## " is a heading. */
+function pageBody(...lines: string[]) {
+	return lines.map((line, i) => ({
+		_type: "block",
+		_key: `b-${i}`,
+		style: line.startsWith("## ") ? "h2" : "normal",
+		markDefs: [],
+		children: [{ _type: "span", _key: `s-${i}`, marks: [], text: line.replace(/^## /, "") }],
+	}));
+}
+
+function demoPage(slug: string, title: string, intro: string, ...body: string[]): GenericEntry {
+	return {
+		id: `page-${slug}`,
+		slug,
+		status: "published",
+		data: { title, intro, body: pageBody(...body) },
+	};
+}
+
+const demoPages: GenericEntry[] = [
+	demoPage(
+		"about",
+		"About",
+		"A small shop for things worth keeping.",
+		"This is sample text. Use this page to say who you are, what you sell and why.",
+	),
+	demoPage(
+		"faq",
+		"FAQ",
+		"Answers to common questions.",
+		"## Is this a real shop?",
+		"No. This is a demo, so nothing here is shipped or charged.",
+	),
+	demoPage(
+		"shipping",
+		"Shipping",
+		"Where you deliver, how long it takes and what it costs.",
+		"This is sample text. Delivery options and costs are shown at checkout.",
+	),
+	demoPage(
+		"returns",
+		"Returns",
+		"How to send something back.",
+		"This is sample text. Replace it with your returns policy.",
+	),
+	demoPage(
+		"contact",
+		"Contact",
+		"How to reach the shop.",
+		"This is sample text. Add your email address, phone number and opening hours.",
+	),
+	demoPage(
+		"privacy",
+		"Privacy policy",
+		"What you collect and why.",
+		"This is sample text. Replace it with your privacy policy before you open.",
+	),
+	demoPage(
+		"terms",
+		"Terms of service",
+		"The terms customers agree to.",
+		"This is sample text. Replace it with your terms before you open.",
+	),
+];
 
 const seed = {
 	$schema: "https://emdashcms.com/seed.schema.json",
@@ -1866,6 +1966,7 @@ const seed = {
 		productsCollection,
 		heroSlidesCollection,
 		postsCollection,
+		pagesCollection,
 		bannersCollection,
 		trustItemsCollection,
 		categoryTilesCollection,
@@ -1888,6 +1989,7 @@ const seed = {
 		products: demoProducts,
 		hero_slides: demoHeroSlides,
 		posts: demoPosts,
+		pages: demoPages,
 		banners: demoBanners,
 		trust_items: demoTrustItems,
 		category_tiles: demoCategoryTiles,

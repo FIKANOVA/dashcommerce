@@ -44,6 +44,7 @@ import {
 	type StartInPersonPaymentResult,
 } from "../payment-provider";
 import { normalizeProductFields } from "../products/normalize";
+import { pricedCurrencies } from "../products/priced-currencies";
 import { resolvePrice } from "../products/pricing";
 import { readPricingPolicy } from "../cart/pricing-policy";
 import { DEFAULT_COUNTER_IDLE_MINUTES } from "../settings/schema";
@@ -260,22 +261,7 @@ function notSoldAtCounter(
  */
 async function counterCurrencies(ctx: PluginContext, provider: PaymentProvider): Promise<string[]> {
 	const candidates = (await enabledCurrencies(ctx)).filter((c) => provider.supportsCurrency(c));
-	if (candidates.length <= 1 || !ctx.content?.list) return candidates;
-	const priced = new Set<string>();
-	const result = await ctx.content.list("products", { limit: 200 });
-	for (const row of result.items) {
-		const status = (row as { status?: string }).status;
-		if (status !== undefined && status !== "published") continue;
-		const fields = normalizeProductFields(row.data as Record<string, unknown>);
-		if (fields.subscriptionConfig) continue;
-		for (const currency of candidates) {
-			if (!priced.has(currency) && resolvePrice({ product: fields, variant: null, currency })) {
-				priced.add(currency);
-			}
-		}
-		if (priced.size === candidates.length) break;
-	}
-	return candidates.filter((c) => priced.has(c));
+	return pricedCurrencies(ctx, candidates, (fields) => !fields.subscriptionConfig);
 }
 
 // ────────────────────────────────────────────────────────────────────────────

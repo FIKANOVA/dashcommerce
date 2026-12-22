@@ -78,6 +78,7 @@ import {
 } from "../vendors/shipping";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
+import { providerTakesCurrency } from "../payment-provider/currencies";
 import { startingCurrencyFor } from "../astro/starting-currency";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
@@ -179,7 +180,11 @@ export function resolveSessionId(req: Request): { sessionId: string; setCookie?:
  */
 function startingCurrency(ctx: PluginContext, request: Request): () => Promise<CurrencyCode> {
 	return async () =>
-		(await startingCurrencyFor(request, (key) => ctx.kv.get(`settings:${key}`))) as CurrencyCode;
+		(await startingCurrencyFor(
+			request,
+			(key) => ctx.kv.get(`settings:${key}`),
+			providerTakesCurrency,
+		)) as CurrencyCode;
 }
 
 /**
@@ -486,7 +491,11 @@ export const cartRoutes = {
 			if (!priced) {
 				const available = Object.keys(fields.prices ?? {});
 				const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
-				const switchable = available.filter((c) => enabled.length === 0 || enabled.includes(c));
+				const providerId = await ctx.kv.get("settings:paymentProvider");
+				const switchable = available.filter(
+					(c) =>
+						(enabled.length === 0 || enabled.includes(c)) && providerTakesCurrency(providerId, c),
+				);
 				const hint =
 					switchable.length > 0
 						? `Try switching the storefront currency to ${switchable.join(", ")}.`
@@ -613,6 +622,9 @@ export const cartRoutes = {
 			const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
 			if (enabled.length > 0 && !enabled.includes(code)) {
 				return errorResponse(`Currency ${code} is not enabled for this store`, 400);
+			}
+			if (!providerTakesCurrency(await ctx.kv.get("settings:paymentProvider"), code)) {
+				return errorResponse(`This store can't take payment in ${code}`, 400);
 			}
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);

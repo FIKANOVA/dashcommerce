@@ -96,6 +96,22 @@ export interface HeroSlide {
   terms?: Record<string, TaxonomyTerm[]>;
 }
 
+export interface Page {
+  id: string;
+  slug: string | null;
+  status: string;
+  title: string;
+  intro?: string;
+  body?: PortableTextBlock[];
+  cta_label?: string;
+  cta_href?: string;
+  createdAt: Date;
+  updatedAt: Date;
+  publishedAt: Date | null;
+  bylines?: ContentBylineCredit[];
+  terms?: Record<string, TaxonomyTerm[]>;
+}
+
 export interface Post {
   id: string;
   slug: string | null;
@@ -228,6 +244,7 @@ declare module "emdash" {
     banners: Banner;
     category_tiles: CategoryTile;
     hero_slides: HeroSlide;
+    pages: Page;
     posts: Post;
     products: Product;
     section_headers: SectionHeader;

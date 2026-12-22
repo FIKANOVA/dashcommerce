@@ -109,7 +109,7 @@ const relatedCards = related.map((p) => {
     type:  String(p.data.type ?? "simple"),
     grad:  getGrad(String(p.data.type)),
     image: img ?? null,
-    price: formatPrice(pm, currency),
+    price: formatPrice(pm, currency, t("product.free", text)),
   };
 });
 

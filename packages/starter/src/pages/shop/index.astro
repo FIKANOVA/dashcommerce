@@ -30,7 +30,7 @@ const products = filterParam === "all"
   : allProducts.filter((p) => (p.data.type as string) === filterParam);
 
 const currency = await shopperCurrency(Astro.cookies, Astro.request);
-const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency);
+const fmt = (priceMap?: PriceMap) => formatPrice(priceMap, currency, t("product.free", text));
 
 const typeGrad: Record<string, string> = {
   simple:       "linear-gradient(135deg,#2d1800,#4a2c0a)",

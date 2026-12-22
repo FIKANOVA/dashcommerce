@@ -21,7 +21,9 @@ import {
 	getPaymentProvider,
 	loadPaymentProviderCredentials,
 	providerCheckoutStyles,
+	providerTakesCurrency,
 } from "../payment-provider";
+import { pricedCurrencies } from "../products/priced-currencies";
 
 /** The active provider, for a storefront that isn't tied to Stripe. Never any secret. */
 async function activeProviderSummary(ctx: PluginContext) {
@@ -39,6 +41,25 @@ async function activeProviderSummary(ctx: PluginContext) {
 	};
 }
 
+/**
+ * The currencies shoppers can pick: turned on in Settings, taken by the
+ * payment provider and used by a product's price. A rule that would leave
+ * nothing (no prices set yet, say) is skipped, so the picker still works
+ * while the shop is being set up.
+ */
+async function shopperCurrencies(
+	ctx: PluginContext,
+	enabled: string[] | null,
+	fallback: string | null,
+	providerId: string,
+): Promise<string[]> {
+	const turnedOn = Array.isArray(enabled) ? enabled : fallback ? [fallback] : [];
+	const taken = turnedOn.filter((c) => providerTakesCurrency(providerId, c));
+	const payable = taken.length > 0 ? taken : turnedOn;
+	const priced = await pricedCurrencies(ctx, payable).catch(() => payable);
+	return priced.length > 0 ? priced : payable;
+}
+
 export const configCheckRoutes = {
 	"config-check": {
 		public: true,
@@ -52,14 +73,17 @@ export const configCheckRoutes = {
 				ctx.kv.get<string[]>("settings:enabledCurrencies"),
 				ctx.kv.get<boolean>("settings:connectEnabled"),
 			]);
+			const active = await activeProviderSummary(ctx);
+			const listed = await shopperCurrencies(ctx, enabled, cur, active.id);
 			const body = {
 				stripeSecretConfigured: Boolean(sk),
 				stripePublishableConfigured: Boolean(pk),
 				stripeWebhookConfigured: Boolean(ws),
-				defaultCurrency: cur ?? null,
-				enabledCurrencies: Array.isArray(enabled) ? enabled : cur ? [cur] : [],
+				defaultCurrency:
+					cur && listed.length > 0 && !listed.includes(cur) ? listed[0] : (cur ?? null),
+				enabledCurrencies: listed,
 				connectEnabled: Boolean(connect),
-				paymentProvider: await activeProviderSummary(ctx),
+				paymentProvider: active,
 			};
 			return new Response(JSON.stringify(body), {
 				status: 200,

@@ -658,6 +658,55 @@
 			]
 		},
 		{
+			"slug": "pages",
+			"label": "Pages",
+			"labelSingular": "Page",
+			"description": "Standalone pages such as About, FAQ and returns. Link to them from the menus.",
+			"icon": "file",
+			"supports": [
+				"drafts",
+				"revisions",
+				"seo",
+				"search"
+			],
+			"urlPattern": "/{slug}",
+			"hasSeo": true,
+			"fields": [
+				{
+					"slug": "title",
+					"label": "Title",
+					"type": "string",
+					"required": true
+				},
+				{
+					"slug": "intro",
+					"label": "Intro",
+					"type": "text",
+					"required": false,
+					"help": "One or two sentences under the title. Also the search description."
+				},
+				{
+					"slug": "body",
+					"label": "Body",
+					"type": "portableText",
+					"required": false
+				},
+				{
+					"slug": "cta_label",
+					"label": "Button label",
+					"type": "string",
+					"required": false,
+					"help": "Optional button under the text. Needs a link too."
+				},
+				{
+					"slug": "cta_href",
+					"label": "Button link",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
 			"slug": "banners",
 			"label": "Banners",
 			"labelSingular": "Banner",
@@ -1452,22 +1501,22 @@
 				{
 					"type": "custom",
 					"label": "FAQ",
-					"url": "/shop"
+					"url": "/faq"
 				},
 				{
 					"type": "custom",
 					"label": "Shipping Policy",
-					"url": "/shop"
+					"url": "/shipping"
 				},
 				{
 					"type": "custom",
 					"label": "Returns",
-					"url": "/shop"
+					"url": "/returns"
 				},
 				{
 					"type": "custom",
 					"label": "Contact",
-					"url": "/shop"
+					"url": "/contact"
 				}
 			]
 		},
@@ -1478,12 +1527,12 @@
 				{
 					"type": "custom",
 					"label": "Privacy Policy",
-					"url": "/shop"
+					"url": "/privacy"
 				},
 				{
 					"type": "custom",
 					"label": "Terms of Service",
-					"url": "/shop"
+					"url": "/terms"
 				}
 			]
 		}
@@ -2682,6 +2731,197 @@
 				"taxonomies": {
 					"post_category": [
 						"buying-guides"
+					]
+				}
+			}
+		],
+		"pages": [
+			{
+				"id": "page-about",
+				"slug": "about",
+				"status": "published",
+				"data": {
+					"title": "About",
+					"intro": "A small shop for things worth keeping.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Use this page to say who you are, what you sell and why."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-faq",
+				"slug": "faq",
+				"status": "published",
+				"data": {
+					"title": "FAQ",
+					"intro": "Answers to common questions.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "h2",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "Is this a real shop?"
+								}
+							]
+						},
+						{
+							"_type": "block",
+							"_key": "b-1",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-1",
+									"marks": [],
+									"text": "No. This is a demo, so nothing here is shipped or charged."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-shipping",
+				"slug": "shipping",
+				"status": "published",
+				"data": {
+					"title": "Shipping",
+					"intro": "Where you deliver, how long it takes and what it costs.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Delivery options and costs are shown at checkout."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-returns",
+				"slug": "returns",
+				"status": "published",
+				"data": {
+					"title": "Returns",
+					"intro": "How to send something back.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Replace it with your returns policy."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-contact",
+				"slug": "contact",
+				"status": "published",
+				"data": {
+					"title": "Contact",
+					"intro": "How to reach the shop.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Add your email address, phone number and opening hours."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-privacy",
+				"slug": "privacy",
+				"status": "published",
+				"data": {
+					"title": "Privacy policy",
+					"intro": "What you collect and why.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Replace it with your privacy policy before you open."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-terms",
+				"slug": "terms",
+				"status": "published",
+				"data": {
+					"title": "Terms of service",
+					"intro": "The terms customers agree to.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Replace it with your terms before you open."
+								}
+							]
+						}
 					]
 				}
 			}

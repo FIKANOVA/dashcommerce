@@ -167,6 +167,7 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				description: "{cc} is the currency code.",
 				default: "Not available in {cc}.",
 			},
+			{ key: "product.free", label: "Free product price", default: "Free" },
 			{ key: "product.sku", label: "SKU label", default: "SKU:" },
 			{ key: "product.skuShort", label: "SKU (short)", default: "SKU" },
 			{ key: "product.notFound", label: "Product not found", default: "Product not found" },

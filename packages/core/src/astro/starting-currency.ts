@@ -5,7 +5,8 @@
  * (`settings:currencyByCountry`, for example `{ KE: "KES" }`). A new cart,
  * and pages before the shopper has a cart, start in the mapped currency;
  * everyone else starts in the shop's default currency. An existing cart
- * never changes currency.
+ * never changes currency. Currencies the shop's payment provider doesn't
+ * take are passed over, so nobody starts in one they can't pay in.
  *
  * The country comes from Cloudflare (`request.cf.country`, or the
  * `CF-IPCountry` header Cloudflare adds). Elsewhere a proxy can set that
@@ -57,20 +58,32 @@ export function startingCurrency(input: {
  */
 export async function startingCurrencyFor(
 	request: Request | undefined,
-	read: (key: "defaultCurrency" | "currencyByCountry" | "enabledCurrencies") => Promise<unknown>,
+	read: (
+		key: "defaultCurrency" | "currencyByCountry" | "enabledCurrencies" | "paymentProvider",
+	) => Promise<unknown>,
+	takes: (providerId: unknown, currency: string) => boolean = () => true,
 	fallbackWhenUnset = "USD",
 ): Promise<string> {
 	const configured = await read("defaultCurrency");
-	const fallback = typeof configured === "string" && configured ? configured : fallbackWhenUnset;
+	const shopDefault = typeof configured === "string" && configured ? configured : fallbackWhenUnset;
+	const providerId = await read("paymentProvider");
+	const payable = async () => {
+		const enabled = await read("enabledCurrencies");
+		return (Array.isArray(enabled) ? (enabled as string[]) : []).filter((c) =>
+			takes(providerId, c),
+		);
+	};
+	const fallback = takes(providerId, shopDefault)
+		? shopDefault
+		: ((await payable())[0] ?? shopDefault);
 	const country = visitorCountry(request);
 	if (!country) return fallback;
 	const map = await read("currencyByCountry");
 	if (!map || typeof map !== "object" || !(country in map)) return fallback;
-	const enabled = await read("enabledCurrencies");
 	return startingCurrency({
 		country,
 		map: map as Record<string, string>,
-		enabled: Array.isArray(enabled) ? (enabled as string[]) : [],
+		enabled: await payable(),
 		fallback,
 	});
 }

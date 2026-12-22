@@ -48,6 +48,7 @@ const cc = (currency ?? storefrontCurrency(Astro.cookies) ?? Object.keys(prices)
 const price = prices[cc];
 
 const formatMoney = (amountMinor: number) => {
+	if (amountMinor === 0) return t("product.free", text);
 	try {
 		return new Intl.NumberFormat(locale ?? "en-US", {
 			style: "currency",
