@@ -228,6 +228,11 @@ const FIELD_WIDGETS: FieldWidgetConfig[] = [
 		label: "Price map (multi-currency)",
 		fieldTypes: ["json"],
 	},
+	{
+		name: "vendor-price-map",
+		label: "Vendor price (multi-currency)",
+		fieldTypes: ["json"],
+	},
 ];
 
 const PORTABLE_TEXT_BLOCKS: PortableTextBlockConfig[] = [

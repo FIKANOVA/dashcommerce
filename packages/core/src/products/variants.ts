@@ -7,8 +7,9 @@
  */
 
 import type { PluginContext, StorageCollection } from "emdash";
-import type { PriceMap, ProductVariant } from "../types";
+import type { PriceMap, ProductVariant, VendorPriceMap } from "../types";
 import { randomId } from "../util/ids";
+import { cleanVendorPrices, vendorPriceProblem } from "./vendor-price-map";
 
 type VariantStorage = StorageCollection<ProductVariant>;
 
@@ -27,6 +28,7 @@ export interface VariantWriteInput {
 	productId?: string;
 	sku?: string;
 	prices?: unknown;
+	vendorPrices?: unknown;
 	stockQuantity?: unknown;
 	weightGrams?: unknown;
 	attributes?: unknown;
@@ -110,6 +112,7 @@ export function parseVariantWrite(input: VariantWriteInput): {
 	productId: string;
 	sku: string;
 	prices: PriceMap;
+	vendorPrices?: VendorPriceMap;
 	stockQuantity: number | null;
 	weightGrams: number | null;
 	attributes: Record<string, string>;
@@ -123,10 +126,15 @@ export function parseVariantWrite(input: VariantWriteInput): {
 	if (!sku) throw new VariantValidationError("sku required");
 	const imageMediaId = readOptionalString(input.imageMediaId, "imageMediaId");
 	const imageUrl = parseImageUrl(input.imageUrl);
+	const prices = parsePrices(input.prices ?? {});
+	const problem = vendorPriceProblem(input.vendorPrices, prices);
+	if (problem) throw new VariantValidationError(problem);
+	const vendorPrices = cleanVendorPrices(input.vendorPrices);
 	return {
 		productId,
 		sku,
-		prices: parsePrices(input.prices ?? {}),
+		prices,
+		...(vendorPrices ? { vendorPrices } : {}),
 		stockQuantity: readIntOrNull(input.stockQuantity, "stockQuantity"),
 		weightGrams: readIntOrNull(input.weightGrams, "weightGrams"),
 		attributes: parseAttributes(input.attributes),
@@ -162,6 +170,7 @@ export async function updateVariant(
 		productId: input.productId ?? existing.productId,
 		sku: input.sku ?? existing.sku,
 		prices: input.prices ?? existing.prices,
+		vendorPrices: input.vendorPrices === undefined ? existing.vendorPrices : input.vendorPrices,
 		stockQuantity: input.stockQuantity === undefined ? existing.stockQuantity : input.stockQuantity,
 		weightGrams: input.weightGrams === undefined ? existing.weightGrams : input.weightGrams,
 		attributes: input.attributes ?? existing.attributes,
@@ -180,6 +189,7 @@ export async function updateVariant(
 		productId: parsed.productId,
 		sku: parsed.sku,
 		prices: parsed.prices,
+		...(parsed.vendorPrices ? { vendorPrices: parsed.vendorPrices } : {}),
 		stockQuantity: parsed.stockQuantity,
 		weightGrams: parsed.weightGrams,
 		attributes: parsed.attributes,

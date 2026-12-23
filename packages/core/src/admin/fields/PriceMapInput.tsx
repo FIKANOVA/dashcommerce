@@ -45,6 +45,8 @@ export interface PriceMapInputProps {
 	onChange?: (next: PriceMapValue) => void;
 	field?: { label?: string; help?: string; required?: boolean };
 	readOnly?: boolean;
+	/** Edits what a vendor is paid instead of what the product sells for. */
+	forVendor?: boolean;
 }
 
 interface SettingsShape {
@@ -122,17 +124,23 @@ export function PriceMapInput(props: PriceMapInputProps) {
 	);
 }
 
+/** The `vendor_prices` field: the same rows, holding what the vendor is paid. */
+export function VendorPriceMapInput(props: PriceMapInputProps) {
+	return <PriceMapInput {...props} forVendor />;
+}
+
 interface PriceMapEditorProps extends PriceMapInputProps {
 	enabledCurrencies: string[];
 	defaultCurrency: string | null;
 	settingsError: string | null;
 }
 
-function PriceMapEditor({
+export function PriceMapEditor({
 	value,
 	onChange,
 	field,
 	readOnly,
+	forVendor = false,
 	enabledCurrencies,
 	defaultCurrency,
 	settingsError,
@@ -217,10 +225,12 @@ function PriceMapEditor({
 
 	return (
 		<FormField
-			label={field?.label ?? "Prices"}
+			label={field?.label ?? (forVendor ? "Vendor price" : "Prices")}
 			description={
 				field?.help ??
-				"Set a price for each currency you accept, e.g. 19.99."
+				(forVendor
+					? "What the vendor is paid for each one sold. Leave empty to pay by percentage."
+					: "Set a price for each currency you accept, e.g. 19.99.")
 			}
 			{...(field?.required ? { required: true } : {})}
 		>
@@ -232,7 +242,7 @@ function PriceMapEditor({
 					</Alert>
 				</div>
 			)}
-			{missingDefault && (
+			{!forVendor && missingDefault && (
 				<div style={{ marginBottom: 8 }}>
 					<Alert type="warning" title={`Missing ${defaultCurrency} price`}>
 						{defaultCurrency} is the store default currency. Customers whose
@@ -241,7 +251,7 @@ function PriceMapEditor({
 					</Alert>
 				</div>
 			)}
-			{!missingDefault && unsetEnabled.length > 0 && (
+			{!forVendor && !missingDefault && unsetEnabled.length > 0 && (
 				<div style={{ marginBottom: 8 }}>
 					<Alert type="info" title="Some currencies have no price">
 						{unsetEnabled.join(", ")} — customers whose cart is set to these
@@ -259,12 +269,16 @@ function PriceMapEditor({
 					gap: 8,
 				}}
 			>
-				<Toggle
-					label="Show compare-at (sale) prices"
-					checked={showCompareAt}
-					onChange={setShowCompareAt}
-					disabled={readOnly}
-				/>
+				{forVendor ? (
+					<span />
+				) : (
+					<Toggle
+						label="Show compare-at (sale) prices"
+						checked={showCompareAt}
+						onChange={setShowCompareAt}
+						disabled={readOnly}
+					/>
+				)}
 				<span style={{ color: T.textMuted, fontSize: "0.85em" }}>
 					{pricedCount} currenc{pricedCount === 1 ? "y" : "ies"} priced
 				</span>
@@ -294,7 +308,8 @@ function PriceMapEditor({
 							entry={priceMap[code]}
 							isDefault={code === defaultCurrency}
 							isEnabled={enabledCurrencies.includes(code)}
-							showCompareAt={showCompareAt}
+							showCompareAt={showCompareAt && !forVendor}
+							forVendor={forVendor}
 							readOnly={readOnly}
 							onAmountChange={(v) => setAmount(code, v)}
 							onCompareAtChange={(v) => setCompareAt(code, v)}
@@ -356,6 +371,7 @@ function PriceRow({
 	isDefault,
 	isEnabled,
 	showCompareAt,
+	forVendor,
 	readOnly,
 	onAmountChange,
 	onCompareAtChange,
@@ -366,6 +382,7 @@ function PriceRow({
 	isDefault: boolean;
 	isEnabled: boolean;
 	showCompareAt: boolean;
+	forVendor: boolean;
 	readOnly?: boolean;
 	onAmountChange: (v: number | undefined) => void;
 	onCompareAtChange: (v: number | undefined) => void;
@@ -428,8 +445,10 @@ function PriceRow({
 					min={0}
 					step={step}
 					prefix={symbol}
-					placeholder={active ? "0" : "Not sold in this currency"}
-					aria-label={`${code} price`}
+					placeholder={
+						active ? "0" : forVendor ? "Paid by percentage" : "Not sold in this currency"
+					}
+					aria-label={forVendor ? `${code} vendor price` : `${code} price`}
 					disabled={readOnly}
 				/>
 			</div>

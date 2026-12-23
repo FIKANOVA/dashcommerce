@@ -148,6 +148,11 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 				label: "Price map (multi-currency)",
 				fieldTypes: ["json"],
 			},
+			{
+				name: "vendor-price-map",
+				label: "Vendor price (multi-currency)",
+				fieldTypes: ["json"],
+			},
 		],
 		portableTextBlocks: [
 			{
@@ -258,6 +263,7 @@ export type {
 	PaymentStatus,
 	PriceEntry,
 	PriceMap,
+	VendorPriceMap,
 	ProductFields,
 	ProductType,
 	ProductVariant,

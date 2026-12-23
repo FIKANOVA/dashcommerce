@@ -10,7 +10,7 @@ It does not add a vendor login. Vendors act through an emailed link (§7); the o
 
 These are decided. Everything else in this document follows from them.
 
-1. **The platform takes only its fee.** On a vendor's items the platform keeps the platform fee and nothing else.
+1. **The platform takes only its fee.** On a vendor's items the platform keeps the platform fee and nothing else. An item with a vendor price (§5.5) is the exception: the platform keeps what is left once the vendor is paid that price.
 2. **The fee is charged on the discounted price.** `fee = fee % × (vendor's items − discounts on those items)`. Shipping and tax carry no fee.
 3. **Shipping and tax belong to the vendor.** Each vendor is paid the shipping and the tax charged for their part of the order.
 4. **Shipping is per vendor.** A cart with items from ten vendors has ten shipping fees. Each vendor decides where they ship and what it costs.
@@ -145,6 +145,22 @@ The split needs tax per seller.
 - **Flat and table tax** are calculated by core per line, so they work for any number of sellers.
 - **Stripe Tax** returns one total after payment. It is Stripe-only, and Stripe takes one seller per cart until step 6 of §10, so today the single vendor receives the whole tax amount and there is nothing to divide. How Stripe Tax is divided between sellers is decided as part of step 6.
 
+### 5.5 Vendor prices
+
+A percentage cannot pay a vendor an exact amount when the store's markup is not the same percentage on every item. A product, or a variant, may instead carry a **vendor price**: what the vendor is paid for one unit, per currency.
+
+- Set on the product as `vendor_prices` and on the variant as `vendorPrices`, in minor units: `{ "KES": { "amount": 49000 } }`. A variant's own vendor price replaces the product's, currency by currency. **A variant sold at a different price needs its own vendor price**, or its vendor is paid the product's.
+- A line with one pays the vendor `vendor price × quantity`, plus shipping and tax as in §5. The platform keeps `items − discount − vendor price × quantity`. A line without one keeps the percentage, and a cart may hold both.
+- Read from the product at checkout, never from the cart, and never sent to a shopper.
+- It cannot be more than the price. A price lowered afterwards is caught at checkout, which refuses the line rather than sell at a loss.
+- `SellerSplit.platformFee` is what the platform keeps from both kinds of line, and `vendorPriceTotal` is what the vendor prices came to.
+
+**Coupons.** A coupon on such a line comes out of the platform's part, whoever made the coupon, because the vendor's pay is fixed. That includes coupons a vendor makes on their settings page. `paymentFeePercent` (Settings, Multi-vendor) is the most the payment provider charges. A coupon is refused, in the cart and again at checkout, when it would leave the platform less than that percentage of what the shopper pays for those lines, their delivery and tax included. Left at 0, a coupon may use up the platform's part but never reach the vendor's. A provider's fixed fee per payment is not counted.
+
+**Refunds.** The refund is unchanged: the vendor keeps what they were paid and the order keeps its record of it.
+
+**Existing stores.** `defineProductsCollection()` has the field for new stores. An existing store adds a JSON field `vendor_prices` with the widget `dashcommerce:vendor-price-map` to its products collection. Without it, everything is paid by percentage as before.
+
 ## 6. Coupons
 
 ```ts
@@ -154,7 +170,7 @@ interface Coupon {
 }
 ```
 
-- A **vendor coupon** discounts only that vendor's lines, and free shipping on it covers only that vendor's shipping. The vendor bears it; the platform fee falls with it, by rule 2.
+- A **vendor coupon** discounts only that vendor's lines, and free shipping on it covers only that vendor's shipping. The vendor bears it; the platform fee falls with it, by rule 2. On items with a vendor price the platform bears it instead (§5.5).
 - A **platform coupon** (no owner) discounts only the platform's own lines once a store has vendors.
 - A coupon never moves money between sellers. Promotions the platform funds across vendors are left to an extension.
 - The operator sets no limits on a vendor coupon. It can only reduce that vendor's own payout, so the amount and the rules are the vendor's choice.

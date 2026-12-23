@@ -108,6 +108,9 @@ export function normalizeProductFields(raw: RawFields): ProductFields {
 	const vendorId = readStr(raw.vendor_id);
 	if (vendorId) fields.vendorId = vendorId;
 
+	const vendorPrices = readJson<ProductFields["vendorPrices"]>(raw.vendor_prices);
+	if (vendorPrices) fields.vendorPrices = vendorPrices;
+
 	const subscriptionConfig = readSubscriptionConfig(raw.subscription_config);
 	if (subscriptionConfig) fields.subscriptionConfig = subscriptionConfig;
 

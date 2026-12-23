@@ -7,6 +7,7 @@
  *
  * Validation covers:
  *   - `prices` is a non-empty PriceMap with integer `amount` fields
+ *   - `vendor_prices`, when set, are whole amounts no higher than the price
  *   - `sku` is non-empty and not whitespace
  *   - `stockQuantity` is non-negative when `manageStock` is true
  *   - `weightGrams` is non-negative when present
@@ -16,6 +17,8 @@
 
 import type { ContentHookEvent, PluginContext, StorageCollection } from "emdash";
 import { listPaymentProviders } from "../payment-provider";
+import { normalizeProductFields } from "../products/normalize";
+import { vendorPriceProblem } from "../products/vendor-price-map";
 import type { CurrencyCode, ProductFields, Vendor } from "../types";
 import {
 	productTypeRequiresChildren,
@@ -123,6 +126,10 @@ export async function productBeforeSave(
 	ctx: PluginContext,
 ): Promise<void> {
 	if (event.collection !== PRODUCTS_COLLECTION_SLUG) return;
+	// EmDash sends the fields themselves; a JSON field may still be text.
+	const saved = normalizeProductFields(event.content as Record<string, unknown>);
+	const problem = vendorPriceProblem(saved.vendorPrices, saved.prices);
+	if (problem) throw new ProductValidationError(problem);
 	const data = (event.content as { data?: Partial<ProductFields> }).data;
 	if (!data) return;
 	validateProductFields(data);

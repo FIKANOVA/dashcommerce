@@ -38,7 +38,11 @@ export function composeVendorOrder(input: ComposeVendorOrderInput): ComposedEmai
 		["Discount", `-${formatMoney(split.discount)}`],
 		["Shipping", formatMoney(split.shipping)],
 		["Tax", formatMoney(split.tax)],
-		[`Platform fee (${split.platformFeePercent}%)`, `-${formatMoney(split.platformFee)}`],
+		[
+			// With vendor prices the shop keeps an amount, not a percentage of the items.
+			split.vendorPriceTotal ? "Shop's part" : `Platform fee (${split.platformFeePercent}%)`,
+			`-${formatMoney(split.platformFee)}`,
+		],
 		["Paid to you", formatMoney(split.vendorAmount)],
 	];
 

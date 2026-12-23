@@ -65,6 +65,8 @@ import type {
 import { randomId } from "../util/ids";
 import { requiresShipping } from "../products/types";
 import { getVendor } from "../vendors/onboarding";
+import { sellerParts } from "../vendors/seller-splits";
+import { VendorCouponError } from "../vendors/vendor-price";
 import {
 	ONE_SELLER_PER_CART,
 	SELLER_UNAVAILABLE,
@@ -310,6 +312,18 @@ function areaInputError(value: unknown): string | null {
  */
 function withArea<A extends { city?: string }>(address: A, area: unknown): A {
 	return typeof area === "string" ? { ...address, city: tidyArea(area) } : address;
+}
+
+/**
+ * Refuse a coupon that would leave the shop too little of a line with a vendor
+ * price. Anything else wrong with the split is for checkout to report.
+ */
+async function refuseCostlyCoupon(ctx: PluginContext, cart: CartState): Promise<void> {
+	try {
+		await sellerParts(ctx, cart);
+	} catch (err) {
+		if (err instanceof VendorCouponError) throw err;
+	}
 }
 
 export const cartRoutes = {
@@ -849,6 +863,7 @@ export const cartRoutes = {
 					await refreshVendorShipping(ctx, nextCart),
 					await readPricingPolicy(ctx),
 				);
+				if (marketplace) await refuseCostlyCoupon(ctx, updated);
 				const saved = await save(ctx, updated);
 				return cartResponse(saved, setCookie);
 			} catch (err) {

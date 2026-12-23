@@ -166,6 +166,7 @@ export interface Product {
   product_url?: string;
   button_text?: string;
   vendor_id?: string;
+  vendor_prices?: unknown;
   createdAt: Date;
   updatedAt: Date;
   publishedAt: Date | null;

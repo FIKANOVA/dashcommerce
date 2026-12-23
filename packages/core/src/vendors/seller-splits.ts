@@ -6,53 +6,44 @@
  * price, and nothing else: the vendor is paid their items less their part of
  * the discounts, plus their shipping and their tax, less the fee. The
  * platform's own lines carry no fee and no payout.
+ *
+ * A line with a vendor price (`vendor-price.ts`) pays the vendor that instead.
+ * The platform keeps what is left of the line, so a coupon there comes out of
+ * the platform's part.
  */
 
 import type { PluginContext } from "emdash";
 import { divide, money, percent as pct } from "../money";
 import type { CartState, SellerSplit } from "../types";
 import { getVendor } from "./onboarding";
+import { loadVendorPrices, VendorCouponError } from "./vendor-price";
 
 // Lives in money.ts so the Lite plugin can share coupon code without bundling vendor code.
 export { divide };
 
+interface SellerPart {
+	vendorId: string | undefined;
+	items: number;
+	discount: number;
+	shipping: number;
+	tax: number;
+	/** Discounted total of the lines paid by percentage. Unset when there are none. */
+	byPercent?: number;
+	/** What the lines with a vendor price pay the vendor. Unset when there are none. */
+	vendorPriceTotal?: number;
+	/** What the platform keeps of those lines. */
+	margin: number;
+}
+
 /**
- * The per-seller table for `cart`, one row per seller in the order their
- * lines appear: each vendor, and the platform when it has lines of its own.
- * `providerId` says whose payout account each vendor is paid into.
+ * What each seller is charged for, before the vendors' own records are read.
  *
- * `cart` must be the cart checkout has just repriced and recalculated from
- * stored records. Fees and payout accounts are read from the vendor records
- * here.
- *
- * A seller's discount is what the cart's coupons record against their own
- * lines (`AppliedCoupon.lineDiscounts`); the caller has just refreshed the
- * coupons from the stored records. Tax is calculated on the cart
- * as a whole, so it is divided in proportion to what each seller is taxed
- * on. Stripe Tax is not known until Stripe has taken the payment, so it is
- * recorded as zero here.
- *
- * Throws with a merchant-readable message when a vendor is missing or has no
- * active payout account in the cart's currency, when a vendor would be paid
- * nothing, when a coupon's discount is not placed exactly on its owner's
- * lines, or when the rows do not add up to the cart total. The caller
- * refuses the checkout rather than charge.
+ * Throws `VendorCouponError` when a coupon leaves the platform less than the
+ * payment fee (`settings:paymentFeePercent`, 0 when unset) on lines with a
+ * vendor price, and an ordinary error when an amount cannot be worked out.
  */
-export async function computeSellerSplits(
-	ctx: PluginContext,
-	cart: CartState,
-	providerId: string,
-): Promise<SellerSplit[]> {
+export async function sellerParts(ctx: PluginContext, cart: CartState): Promise<SellerPart[]> {
 	const currency = cart.currency.trim().toUpperCase();
-	if (!/^[A-Z]{3}$/u.test(currency)) {
-		throw new Error("Cart currency must be an ISO 4217 code");
-	}
-	if (cart.total.currency.toUpperCase() !== currency) {
-		throw new Error("Cart total currency does not match the cart currency");
-	}
-	if (!Number.isSafeInteger(cart.total.amount) || cart.total.amount < 0) {
-		throw new Error("Cart total must be a non-negative safe integer in minor units");
-	}
 	let subtotal = 0;
 	for (const item of cart.items) {
 		if (item.lineSubtotal.currency.toUpperCase() !== currency) {
@@ -96,11 +87,33 @@ export async function computeSellerSplits(
 			);
 		}
 	}
-	const groups = new Map<string | undefined, { items: number; discount: number }>();
+	const vendorPrices = await loadVendorPrices(ctx, cart.items, currency);
+	type Group = Omit<SellerPart, "vendorId" | "shipping" | "tax"> & { discountOnPriced: number };
+	const groups = new Map<string | undefined, Group>();
 	for (const item of cart.items) {
-		const group = groups.get(item.vendorId || undefined) ?? { items: 0, discount: 0 };
+		const group = groups.get(item.vendorId || undefined) ?? {
+			items: 0,
+			discount: 0,
+			margin: 0,
+			discountOnPriced: 0,
+		};
+		const discount = lineDiscounts.get(item.lineId) ?? 0;
 		group.items += item.lineSubtotal.amount;
-		group.discount += lineDiscounts.get(item.lineId) ?? 0;
+		group.discount += discount;
+		const vendorPrice = vendorPrices.get(item.lineId);
+		if (vendorPrice === undefined) {
+			group.byPercent = (group.byPercent ?? 0) + item.lineSubtotal.amount - discount;
+		} else {
+			const owed = vendorPrice * item.quantity;
+			if (!Number.isSafeInteger(owed) || owed > item.lineSubtotal.amount) {
+				throw new Error(
+					`${item.title} is priced below what its vendor is paid. Change its price or its vendor price.`,
+				);
+			}
+			group.vendorPriceTotal = (group.vendorPriceTotal ?? 0) + owed;
+			group.margin += item.lineSubtotal.amount - discount - owed;
+			group.discountOnPriced += discount;
+		}
 		groups.set(item.vendorId || undefined, group);
 	}
 	for (const group of groups.values()) {
@@ -125,18 +138,72 @@ export async function computeSellerSplits(
 		"tax",
 	);
 
+	const paymentFeePercent = (await ctx.kv.get<number>("settings:paymentFeePercent")) ?? 0;
+	return sellers.map(({ taxedOn: _taxedOn, discountOnPriced, ...seller }, index) => {
+		const tax = taxes[index] ?? 0;
+		if (discountOnPriced > 0) {
+			// The platform pays the payment fee on all the shopper pays for these
+			// lines, this vendor's delivery and tax included.
+			const charged = seller.margin + (seller.vendorPriceTotal ?? 0) + seller.shipping + tax;
+			// Rounded first, so that 100 × 3.8% is 3.8 and not a hair over.
+			const fee = Math.ceil(Number(((charged * paymentFeePercent) / 100).toFixed(6)));
+			if (seller.margin < fee) throw new VendorCouponError();
+		}
+		return { ...seller, tax };
+	});
+}
+
+/**
+ * The per-seller table for `cart`, one row per seller in the order their
+ * lines appear: each vendor, and the platform when it has lines of its own.
+ * `providerId` says whose payout account each vendor is paid into.
+ *
+ * `cart` must be the cart checkout has just repriced and recalculated from
+ * stored records. Fees and payout accounts are read from the vendor records
+ * here.
+ *
+ * A seller's discount is what the cart's coupons record against their own
+ * lines (`AppliedCoupon.lineDiscounts`); the caller has just refreshed the
+ * coupons from the stored records. Tax is calculated on the cart
+ * as a whole, so it is divided in proportion to what each seller is taxed
+ * on. Stripe Tax is not known until Stripe has taken the payment, so it is
+ * recorded as zero here.
+ *
+ * Throws with a merchant-readable message when a vendor is missing or has no
+ * active payout account in the cart's currency, when a vendor would be paid
+ * nothing, when a line sells for less than its vendor price, when a coupon
+ * takes too much of the platform's part (`VendorCouponError`), when a coupon's
+ * discount is not placed exactly on its owner's lines, or when the rows do not add up to the cart total. The caller
+ * refuses the checkout rather than charge.
+ */
+export async function computeSellerSplits(
+	ctx: PluginContext,
+	cart: CartState,
+	providerId: string,
+): Promise<SellerSplit[]> {
+	const currency = cart.currency.trim().toUpperCase();
+	if (!/^[A-Z]{3}$/u.test(currency)) {
+		throw new Error("Cart currency must be an ISO 4217 code");
+	}
+	if (cart.total.currency.toUpperCase() !== currency) {
+		throw new Error("Cart total currency does not match the cart currency");
+	}
+	if (!Number.isSafeInteger(cart.total.amount) || cart.total.amount < 0) {
+		throw new Error("Cart total must be a non-negative safe integer in minor units");
+	}
+	const sellers = await sellerParts(ctx, cart);
+
 	const globalFeePercent = (await ctx.kv.get<number>("settings:connectPlatformFeePercent")) ?? 10;
 	const splits: SellerSplit[] = [];
 	let sum = 0;
-	for (const [index, seller] of sellers.entries()) {
-		const tax = taxes[index] ?? 0;
-		const part = seller.items - seller.discount + seller.shipping + tax;
+	for (const seller of sellers) {
+		const part = seller.items - seller.discount + seller.shipping + seller.tax;
 		sum += part;
 		const amounts = {
 			itemsSubtotal: money(currency, seller.items),
 			discount: money(currency, seller.discount),
 			shipping: money(currency, seller.shipping),
-			tax: money(currency, tax),
+			tax: money(currency, seller.tax),
 		};
 		if (!seller.vendorId) {
 			splits.push({
@@ -187,8 +254,8 @@ export async function computeSellerSplits(
 		if (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 100) {
 			throw new Error(`Vendor ${vendor.name} has an invalid platform fee percentage`);
 		}
-		const platformFee = pct(money(currency, seller.items - seller.discount), feePercent);
-		const vendorAmount = part - platformFee.amount;
+		const platformFee = pct(money(currency, seller.byPercent ?? 0), feePercent).amount + seller.margin;
+		const vendorAmount = part - platformFee;
 		if (!Number.isSafeInteger(vendorAmount) || vendorAmount <= 0) {
 			throw new Error(
 				`Vendor ${vendor.name}'s share must be positive; check the platform fee, the discount and the line prices`,
@@ -197,8 +264,12 @@ export async function computeSellerSplits(
 		splits.push({
 			vendorId: vendor.id,
 			...amounts,
-			platformFeePercent: feePercent,
-			platformFee,
+			// Zero when no line is paid by percentage.
+			platformFeePercent: seller.byPercent === undefined ? 0 : feePercent,
+			platformFee: money(currency, platformFee),
+			...(seller.vendorPriceTotal !== undefined
+				? { vendorPriceTotal: money(currency, seller.vendorPriceTotal) }
+				: {}),
 			vendorAmount: money(currency, vendorAmount),
 			accountReference,
 		});

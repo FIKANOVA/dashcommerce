@@ -259,6 +259,13 @@ export function defineProductsCollection(
 			widget: "dashcommerce:vendor-select",
 			help: "Marketplace vendor whose Stripe Connect account receives funds for this product. Only active when multi-vendor is enabled in Settings.",
 		},
+		{
+			slug: "vendor_prices",
+			label: "Vendor price",
+			type: "json",
+			widget: "dashcommerce:vendor-price-map",
+			help: "What the vendor is paid for each one sold. The shop keeps the rest of the price. Leave empty to pay the vendor by percentage. Shoppers never see it.",
+		},
 	];
 
 	return {

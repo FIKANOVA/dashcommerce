@@ -36,6 +36,7 @@ import type {
 	OrderProviderSplitAllocation,
 	OrderStatus,
 	Refund,
+	SellerSplit,
 } from "../../types";
 import { T } from "../theme";
 
@@ -266,6 +267,8 @@ interface OrderDetail {
 	refunds: Refund[];
 	/** False for non-admins. Absent from older servers: treat as allowed. */
 	canRefund?: boolean;
+	/** Names of the vendors on the order, by id. */
+	vendorNames?: Record<string, string>;
 	/** A refund whose outcome isn't confirmed yet; no other refund until it is. */
 	unconfirmedRefund?: UnconfirmedRefund | null;
 	/** Set when this order is a late duplicate payment and the first order still exists. */
@@ -329,6 +332,7 @@ export function OrderDetailPage() {
 			<DisputeCard order={order} />
 			<ItemsCard items={items} />
 			<FreeTrialCard order={order} />
+			<SellersCard order={order} vendorNames={data.vendorNames ?? {}} />
 			<SplitSettlementCard order={order} />
 			{canRefund === false ? (
 				<Card title="Issue refund">
@@ -688,6 +692,68 @@ function DisputeCard({ order }: { order: Order }) {
 					{ key: "due", header: "Answer by", render: (d) => formatDeadline(d.dueAt) },
 					{ key: "reason", header: "Reason", render: (d) => d.reason ?? "—" },
 					{ key: "id", header: "Dispute", render: (d) => d.providerDisputeId },
+				]}
+			/>
+		</Card>
+	);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Sellers
+// ────────────────────────────────────────────────────────────────────────────
+
+/** What each seller on the order was charged for, paid, and left the shop. */
+export function SellersCard({
+	order,
+	vendorNames,
+}: {
+	order: Order;
+	vendorNames: Record<string, string>;
+}) {
+	const splits = order.sellerSplits ?? [];
+	if (splits.length === 0) return null;
+	return (
+		<Card title="Sellers">
+			<p style={{ color: T.textMuted, marginTop: 0 }}>
+				Worked out when the order was paid. The payment provider's own fee comes out of what the
+				shop keeps.
+			</p>
+			<Table<SellerSplit>
+				data={splits}
+				getRowKey={(s) => s.vendorId ?? "shop"}
+				columns={[
+					{
+						key: "seller",
+						header: "Seller",
+						render: (s) =>
+							s.vendorId ? (vendorNames[s.vendorId] ?? s.vendorId) : "This shop",
+					},
+					{
+						key: "items",
+						header: "Items",
+						render: (s) => <MoneyDisplay value={s.itemsSubtotal} />,
+					},
+					{
+						key: "discount",
+						header: "Discount",
+						render: (s) => <MoneyDisplay value={s.discount} />,
+					},
+					{
+						key: "shipping",
+						header: "Delivery",
+						render: (s) => <MoneyDisplay value={s.shipping} />,
+					},
+					{ key: "tax", header: "Tax", render: (s) => <MoneyDisplay value={s.tax} /> },
+					{
+						key: "vendor",
+						header: "Vendor is paid",
+						render: (s) => (s.vendorId ? <MoneyDisplay value={s.vendorAmount} /> : "—"),
+					},
+					{
+						key: "shop",
+						header: "Shop keeps",
+						render: (s) => (s.vendorId ? <MoneyDisplay value={s.platformFee} /> : "—"),
+					},
 				]}
 			/>
 		</Card>

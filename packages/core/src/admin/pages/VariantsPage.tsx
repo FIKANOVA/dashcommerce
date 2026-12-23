@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PriceMap, ProductVariant } from "../../types";
-import { PriceMapInput } from "../fields/PriceMapInput";
+import { PriceMapInput, VendorPriceMapInput } from "../fields/PriceMapInput";
 import {
 	Alert,
 	Button,
@@ -294,6 +294,7 @@ function VariantEditor({
 }) {
 	const [sku, setSku] = useState(initial?.sku ?? "");
 	const [prices, setPrices] = useState<PriceMap>(initial?.prices ?? {});
+	const [vendorPrices, setVendorPrices] = useState<PriceMap>(initial?.vendorPrices ?? {});
 	const [attrRows, setAttrRows] = useState<AttrRow[]>(() => attributesToRows(initial?.attributes));
 	const [stockQuantity, setStockQuantity] = useState<number | null>(initial?.stockQuantity ?? null);
 	const [trackStock, setTrackStock] = useState(initial?.stockQuantity !== null);
@@ -412,6 +413,15 @@ function VariantEditor({
 					}}
 					readOnly={saving}
 				/>
+				<VendorPriceMapInput
+					value={vendorPrices}
+					onChange={setVendorPrices}
+					field={{
+						label: "Vendor price",
+						help: "What the vendor is paid for each one sold. Leave blank to use the product's vendor price. Not used when the product has no vendor.",
+					}}
+					readOnly={saving}
+				/>
 				<FormField label="Stock">
 					<Toggle
 						label="Track stock for this variant"
@@ -497,6 +507,7 @@ function VariantEditor({
 									productId,
 									sku: sku.trim(),
 									prices,
+									vendorPrices,
 									attributes,
 									stockQuantity: trackStock ? (stockQuantity ?? 0) : null,
 									weightGrams,

@@ -54,6 +54,9 @@ export interface PriceEntry {
 }
 
 /** Keyed by currency code, e.g. `{ USD: { amount: 1999 }, EUR: { amount: 1899 } }` */
+/** What a vendor is paid for one unit, by currency, in minor units. */
+export type VendorPriceMap = Record<CurrencyCode, { amount: number }>;
+
 export type PriceMap = Record<CurrencyCode, PriceEntry>;
 
 export interface DownloadableFile {
@@ -97,6 +100,8 @@ export interface ProductFields {
 	isVirtual: boolean;
 	downloadableFiles?: DownloadableFile[];
 	vendorId?: string;
+	/** Exact pay per unit for the vendor. Unset pays them by percentage. Never shown to shoppers. */
+	vendorPrices?: VendorPriceMap;
 	subscriptionConfig?: SubscriptionConfig;
 	// grouped
 	childProductIds?: string[];
@@ -114,6 +119,8 @@ export interface ProductVariant {
 	productId: string;
 	sku: string;
 	prices: PriceMap;
+	/** Replaces the product's vendor price, currency by currency. Never shown to shoppers. */
+	vendorPrices?: VendorPriceMap;
 	stockQuantity: number | null;
 	weightGrams: number | null;
 	/** e.g. `{ size: "M", color: "red" }` */
@@ -289,9 +296,16 @@ export interface SellerSplit {
 	 * Stripe Tax works the tax out after core has divided the payment.
 	 */
 	tax: Money;
+	/** The percentage taken from lines without a vendor price. Zero when every line has one. */
 	platformFeePercent: number;
-	/** `platformFeePercent` of `itemsSubtotal − discount`. Zero for the platform. */
+	/**
+	 * What the shop keeps: `platformFeePercent` of the discounted lines without a
+	 * vendor price, plus what is left of the lines with one once the vendor is
+	 * paid it. Zero for the platform.
+	 */
 	platformFee: Money;
+	/** The vendor prices times their quantities. Unset when no line has one. */
+	vendorPriceTotal?: Money;
 	/** `itemsSubtotal − discount + shipping + tax − platformFee`. Zero for the platform. */
 	vendorAmount: Money;
 	/** The vendor's payout account with the provider that took the payment. */

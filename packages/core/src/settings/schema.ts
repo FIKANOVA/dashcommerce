@@ -78,6 +78,7 @@ export const SETTINGS_KEYS = [
 	"abandonedCartTokenTtlDays",
 	"connectEnabled",
 	"connectPlatformFeePercent",
+	"paymentFeePercent",
 	"stripeSecretKey",
 	"stripePublishableKey",
 	"stripeWebhookSecret",
@@ -206,6 +207,7 @@ export function validateSettingsKey(
 		}
 		case "flatTaxRatePercent":
 		case "connectPlatformFeePercent":
+		case "paymentFeePercent":
 			return asPercent(value, key);
 		case "taxAppliesToShipping":
 		case "pricesIncludeTax":

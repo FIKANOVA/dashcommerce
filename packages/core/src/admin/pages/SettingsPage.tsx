@@ -106,8 +106,8 @@ const GROUPS: GroupSpec[] = [
 	},
 	{
 		id: "vendors",
-		title: "New vendors",
-		description: "How sellers join from the Sell with us page.",
+		title: "Vendors",
+		description: "How sellers join from the Sell with us page, and what coupons may take off their items.",
 	},
 	{
 		id: "extensions",
@@ -155,7 +155,8 @@ export function tabForKey(key: string): SettingsTab {
 	if (
 		key.startsWith("connect") ||
 		key.startsWith("stripeConnect") ||
-		key === "vendorApplications"
+		key === "vendorApplications" ||
+		key === "paymentFeePercent"
 	) {
 		return "connect";
 	}
@@ -166,7 +167,7 @@ export function tabForKey(key: string): SettingsTab {
 }
 
 /**
- * Whether the store takes vendor applications, so the "New vendors" setting
+ * Whether the store takes vendor applications, so the "Vendors" settings
  * matters: the same rule as `isMarketplace` in vendors/readiness.ts.
  */
 export function vendorSignupShown(activeProviderId: string, connectEnabled: boolean): boolean {
@@ -211,6 +212,7 @@ interface SettingsShape {
 	abandonedCartTokenTtlDays: number | null;
 	connectEnabled: boolean | null;
 	connectPlatformFeePercent: number | null;
+	paymentFeePercent: number | null;
 	vendorApplications: VendorApplicationMode | null;
 	// Secrets are never sent down (server omits them), but the draft
 	// accepts strings when the operator types a new value to commit.
@@ -1117,23 +1119,41 @@ export function GroupBody({
 
 	if (group === "vendors") {
 		return (
-			<FormField
-				label="Applications"
-				description="Approve: you approve each application on the Vendors page. Anyone: the settings link is emailed as soon as they apply."
-				error={errors.vendorApplications}
-			>
-				<Select
-					value={(eff("vendorApplications", saved, draft) as string | null) ?? "approve"}
-					options={Object.entries(APPLICATION_MODE_LABELS).map(([value, label]) => ({
-						value,
-						label,
-					}))}
-					onChange={(e) =>
-						setField("vendorApplications", e.currentTarget.value as VendorApplicationMode)
-					}
-					disabled={disabled}
-				/>
-			</FormField>
+			<>
+				<FormField
+					label="Applications"
+					description="Approve: you approve each application on the Vendors page. Anyone: the settings link is emailed as soon as they apply."
+					error={errors.vendorApplications}
+				>
+					<Select
+						value={(eff("vendorApplications", saved, draft) as string | null) ?? "approve"}
+						options={Object.entries(APPLICATION_MODE_LABELS).map(([value, label]) => ({
+							value,
+							label,
+						}))}
+						onChange={(e) =>
+							setField("vendorApplications", e.currentTarget.value as VendorApplicationMode)
+						}
+						disabled={disabled}
+					/>
+				</FormField>
+				<FormField
+					label="Payment fee %"
+					description="The most your payment provider charges, as a percentage of the payment. A coupon is refused when it would leave you less than this on items with a vendor price."
+					error={errors.paymentFeePercent}
+				>
+					<NumberInput
+						value={eff("paymentFeePercent", saved, draft) as number | null | undefined}
+						onChange={(v) => setField("paymentFeePercent", v ?? 0)}
+						min={0}
+						max={100}
+						step={0.1}
+						suffix="%"
+						disabled={disabled}
+						{...(errors.paymentFeePercent ? { invalid: true } : {})}
+					/>
+				</FormField>
+			</>
 		);
 	}
 

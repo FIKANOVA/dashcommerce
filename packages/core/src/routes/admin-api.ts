@@ -267,6 +267,7 @@ function isPaymentSetting(key: string): boolean {
 const VENDOR_PAYOUT_SETTINGS_KEYS: ReadonlySet<string> = new Set<string>([
 	"connectEnabled",
 	"connectPlatformFeePercent",
+	"paymentFeePercent",
 	"stripeConnectWebhookSecret",
 	"vendorApplications",
 ]);
@@ -510,11 +511,17 @@ async function getOrderDetail(
 		})
 	).items.map((r) => ({ ...(r.data as Refund), id: r.id }));
 	const duplicateOf = await loadDuplicateOf(ctx, order);
+	const vendorNames: Record<string, string> = {};
+	for (const { vendorId } of order.sellerSplits ?? []) {
+		const vendor = vendorId ? await getVendor(ctx, vendorId) : null;
+		if (vendor) vendorNames[vendor.id] = vendor.name;
+	}
 	return json({
 		order: { ...order, id: orderId },
 		items,
 		refunds,
 		canRefund,
+		vendorNames,
 		unconfirmedRefund: await loadUnconfirmedRefund(ctx, orderId),
 		...(duplicateOf ? { duplicateOf } : {}),
 	});
