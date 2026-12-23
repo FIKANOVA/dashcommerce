@@ -1,30 +1,15 @@
 /** Read the products out of an uploaded Excel or CSV sheet. Checks nothing about them. */
 
+import {
+	FILE_TOO_BIG,
+	IMPORT_COLUMNS,
+	type ImportColumn,
+	MAX_ROWS,
+	MAX_SHEET_BYTES,
+	type SourceRow,
+} from "./columns";
 import { readCsv } from "./csv";
 import { UnzippedTooBigError, readXlsx } from "./xlsx";
-
-export const MAX_SHEET_BYTES = 2 * 1024 * 1024;
-export const MAX_ROWS = 200;
-
-export const IMPORT_COLUMNS = [
-	"sku",
-	"name",
-	"vendor_list_price",
-	"shop_price",
-	"description",
-	"category",
-	"stock",
-	"weight_grams",
-	"picture",
-] as const;
-export type ImportColumn = (typeof IMPORT_COLUMNS)[number];
-
-/** One product as the sheet has it. Blank cells are left out. */
-export interface SourceRow {
-	/** Row number in the sheet, counting the headings. */
-	line: number;
-	cells: Partial<Record<ImportColumn, string>>;
-}
 
 export interface Sheet {
 	rows: SourceRow[];
@@ -44,7 +29,6 @@ export class SheetError extends Error {
 }
 
 export const WRONG_FILE_TYPE = "Use an Excel (.xlsx) or CSV file.";
-export const FILE_TOO_BIG = `This file is too big. Use up to ${MAX_ROWS} products and 2 MB.`;
 
 const startsWith = (bytes: Uint8Array, start: number[]) =>
 	start.every((byte, index) => bytes[index] === byte);

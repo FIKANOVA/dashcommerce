@@ -26,6 +26,7 @@ import {
 	Table,
 	usePluginAPI,
 } from "../kit";
+import { downloadCsv } from "../csv";
 import { T } from "../theme";
 import { EmptyState } from "../ui/EmptyState";
 import { TabBar, TabPanel } from "../ui/Tabs";
@@ -528,26 +529,4 @@ function Sparkline({
 			/>
 		</svg>
 	);
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// CSV helper
-// ────────────────────────────────────────────────────────────────────────────
-
-function escapeCsv(cell: string): string {
-	if (/[",\n\r]/.test(cell)) return `"${cell.replace(/"/g, '""')}"`;
-	return cell;
-}
-
-function downloadCsv(filename: string, rows: string[][]): void {
-	const body = rows.map((row) => row.map(escapeCsv).join(",")).join("\r\n");
-	const blob = new Blob([body], { type: "text/csv;charset=utf-8;" });
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement("a");
-	a.href = url;
-	a.download = filename;
-	document.body.appendChild(a);
-	a.click();
-	document.body.removeChild(a);
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

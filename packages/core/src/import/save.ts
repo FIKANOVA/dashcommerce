@@ -7,9 +7,6 @@ import { type PlannedRow, planRow, repeatedSkus } from "./plan";
 import { rememberImportSettings } from "./settings";
 import type { ImportResult, ImportRow, ImportSettings } from "./types";
 
-/** Rows one request may save, so that none runs too long. */
-export const MAX_BATCH = 10;
-
 const LOCK_KEY = "import:saving";
 /** Longer than a batch takes. A request that was cut off frees its place after this. */
 const LOCK_MS = 60_000;

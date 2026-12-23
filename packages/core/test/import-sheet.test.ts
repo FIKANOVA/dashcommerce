@@ -3,7 +3,8 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
-import { MAX_SHEET_BYTES, SheetError, readSheet } from "../src/import/sheet";
+import { MAX_SHEET_BYTES } from "../src/import/columns";
+import { SheetError, readSheet } from "../src/import/sheet";
 import { type Cell, workbook } from "./helpers/workbook";
 
 const fixture = (name: string) =>

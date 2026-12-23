@@ -16,6 +16,7 @@ import { AppearancePage } from "./pages/AppearancePage";
 import { CounterSalePage } from "./pages/CounterSalePage";
 import { CouponsPage } from "./pages/CouponsPage";
 import { CustomersPage } from "./pages/CustomersPage";
+import { ImportPage } from "./pages/ImportPage";
 import { MenusPage } from "./pages/MenusPage";
 import { OrdersPage } from "./pages/OrdersPage";
 import { ReportsPage } from "./pages/ReportsPage";
@@ -72,6 +73,7 @@ export const pages: Record<string, ComponentType> = {
 	"/subscriptions": withPortals(SubscriptionsPage),
 	"/reviews": withPortals(ReviewsPage),
 	"/vendors": withPortals(VendorsPage),
+	"/import": withPortals(ImportPage),
 	"/menus": withPortals(MenusPage),
 	"/reports": withPortals(ReportsPage),
 	"/appearance": withPortals(AppearancePage),

@@ -2,7 +2,7 @@
 
 import type { CurrencyCode } from "../money";
 import type { PriceRule } from "./prices";
-import type { ImportColumn, SourceRow } from "./sheet";
+import type { ImportColumn, SourceRow } from "./columns";
 
 export interface ImportSettings extends PriceRule {
 	/** Null for the shop's own products. */

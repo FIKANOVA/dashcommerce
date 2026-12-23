@@ -9,14 +9,15 @@
 
 import type { PluginContext, RouteContext } from "emdash";
 import { importHost, loadCatalogue } from "../import/catalogue";
+import { IMPORT_COLUMNS, MAX_BATCH, MAX_SHEET_BYTES } from "../import/columns";
 import { planRow, repeatedSkus } from "../import/plan";
-import { ImportBusyError, MAX_BATCH, type PreviewedRow, applyImport } from "../import/save";
+import { ImportBusyError, type PreviewedRow, applyImport } from "../import/save";
 import {
 	ImportSettingsError,
 	lastImportSettings,
 	parseImportSettings,
 } from "../import/settings";
-import { IMPORT_COLUMNS, MAX_SHEET_BYTES, SheetError, readSheet } from "../import/sheet";
+import { SheetError, readSheet } from "../import/sheet";
 
 /** EmDash's `Role.ADMIN`. */
 const EMDASH_ADMIN_ROLE = 50;

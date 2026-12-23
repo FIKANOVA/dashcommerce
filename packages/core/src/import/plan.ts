@@ -4,7 +4,7 @@ import { vendorPriceProblem } from "../products/vendor-price-map";
 import { type Catalogue, type CatalogueProduct, type Picture, plainSku } from "./catalogue";
 import { portableTextToPlain, plainToPortableText } from "./description";
 import { readPrice, workOutPrices } from "./prices";
-import type { SourceRow } from "./sheet";
+import type { SourceRow } from "./columns";
 import type { ImportPrices, ImportRow, ImportSettings } from "./types";
 
 const MAX_NAME = 200;

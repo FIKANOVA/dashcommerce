@@ -3,7 +3,7 @@
 import type { PluginContext } from "emdash";
 import { normalizeProductFields } from "../products/normalize";
 import type { ProductFields, ProductVariant } from "../types";
-import type { SourceRow } from "./sheet";
+import type { SourceRow } from "./columns";
 
 const PRODUCTS = "products";
 export const CATEGORIES = "product_category";
