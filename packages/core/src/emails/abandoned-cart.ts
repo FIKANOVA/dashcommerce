@@ -4,6 +4,7 @@
  * still live with the cron for single-responsibility.
  */
 
+import { lineName } from "../astro/item-options";
 import { t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { CartState } from "../types";
 import { formatMoney } from "./format";
@@ -32,7 +33,7 @@ export function composeAbandonedCart(
 		t("email.hi", text),
 		"",
 		t(bodyKey, text, vars),
-		...cart.items.map((it) => `  • ${it.quantity} × ${it.title}`),
+		...cart.items.map((it) => `  • ${it.quantity} × ${lineName(it)}`),
 		"",
 		t("email.abandoned.cartTotal", text, vars),
 		"",
@@ -48,7 +49,7 @@ export function composeAbandonedCart(
 			(it) => `
 				<tr>
 					<td class="qty">${it.quantity}×</td>
-					<td>${escapeHtml(it.title)}</td>
+					<td>${escapeHtml(lineName(it))}</td>
 					<td class="amt">${escapeHtml(formatMoney(it.lineSubtotal))}</td>
 				</tr>`,
 		)

@@ -140,9 +140,9 @@ export interface CartLineItem {
 	unitPrice: Money; // resolved server-side per cart.currency
 	lineSubtotal: Money;
 	title: string;
-	/** The variant's SKU, or the product's own. Set at checkout, for the order. */
+	/** The variant's SKU; at checkout, the product's own when it has no variants. */
 	sku?: string;
-	/** The variant's options, e.g. `{ size: "M" }`. Set at checkout, for the order. */
+	/** The variant's options, e.g. `{ size: "M" }`. Read again at checkout, for the order. */
 	attributes?: Record<string, string>;
 	imageMediaId?: string;
 	isDigital: boolean;
