@@ -1242,6 +1242,8 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				label: "View all N products",
 				default: "View all {count} products",
 			},
+			{ key: "home.pauseMotion", label: "Pause moving content (for screen readers)", default: "Pause moving content" },
+			{ key: "home.playMotion", label: "Play moving content (for screen readers)", default: "Play moving content" },
 			{ key: "home.journalTitle", label: "Homepage journal fallback title", default: "From the editors" },
 			{
 				key: "home.journalSubtitle",

@@ -38,8 +38,10 @@ export interface Banner {
   bg_type?: string;
   bg_css?: string;
   bg_image?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
+  bg_image_dark?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_focal_point?: string;
   bg_video_url?: string;
+  bg_video_url_dark?: string;
   bg_video_poster?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_overlay?: string;
   createdAt: Date;
@@ -83,8 +85,10 @@ export interface HeroSlide {
   bg_type?: string;
   bg_css?: string;
   bg_image?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
+  bg_image_dark?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_focal_point?: string;
   bg_video_url?: string;
+  bg_video_url_dark?: string;
   bg_video_poster?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_overlay?: string;
   accent_css?: string;
@@ -185,8 +189,10 @@ export interface SectionHeader {
   bg_type?: string;
   bg_css?: string;
   bg_image?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
+  bg_image_dark?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_focal_point?: string;
   bg_video_url?: string;
+  bg_video_url_dark?: string;
   bg_video_poster?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_overlay?: string;
   createdAt: Date;

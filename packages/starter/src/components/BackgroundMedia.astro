@@ -1,0 +1,154 @@
+---
+/**
+ * The image or video file behind a hero slide, banner or section band. The
+ * parent keeps the wrapper and the classes, so skins style it as before.
+ *
+ * - `imageDark` and `videoDark` replace the light versions while the page is
+ *   dark. The parent passes them only when the active skin has a dark mode
+ *   (`darkVersion` in lib/background-media.ts).
+ * - The image under a video is its poster. It stays when the video cannot
+ *   play, and for visitors who prefer reduced motion or save data.
+ * - A video is fetched once it is on screen, and pauses when it leaves.
+ */
+import type { MediaValue } from "emdash";
+import { Image } from "emdash/ui";
+
+type Media = string | MediaValue | null;
+
+interface Props {
+	image?: Media;
+	imageDark?: Media;
+	/** Direct video file (MP4 or WebM). */
+	video?: string;
+	videoDark?: string | null;
+	focal?: string;
+	imgClass: string;
+	videoClass: string;
+	/** Load the image straight away: the first thing on the page. */
+	eager?: boolean;
+}
+
+const { image, imageDark, video, videoDark, focal = "center", imgClass, videoClass, eager = false } = Astro.props;
+const position = `object-position: ${focal};`;
+// With two versions, lazy loading fetches only the one that shows.
+const loading = eager && !imageDark ? "eager" : "lazy";
+---
+
+{image && (
+	<Image image={image} alt="" class={`${imgClass} bg-media${imageDark ? " bg-media-light" : ""}`} loading={loading} decoding="async" style={position} />
+)}
+{imageDark && (
+	<Image image={imageDark} alt="" class={`${imgClass} bg-media bg-media-dark`} loading="lazy" decoding="async" style={position} />
+)}
+{video && (
+	<video
+		class={`${videoClass} bg-media bg-media-video`}
+		data-bg-video={video}
+		data-bg-video-dark={videoDark || undefined}
+		data-bg-poster={image || imageDark ? "" : undefined}
+		muted
+		loop
+		playsinline
+		preload="none"
+		aria-hidden="true"
+		tabindex="-1"
+		style={position}
+	></video>
+)}
+
+<style is:global>
+	/* The parent's scoped styles do not reach these elements. */
+	.bg-media {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.bg-media-video {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		transition: opacity .4s;
+	}
+	.bg-media-video.is-ready { opacity: 1; }
+	/* Skins set display on these images; only one version may show. */
+	.bg-media-dark { display: none !important; }
+	html[data-color-mode="dark"] .bg-media-dark { display: block !important; }
+	html[data-color-mode="dark"] .bg-media-light { display: none !important; }
+	@media (prefers-color-scheme: dark) {
+		html:not([data-color-mode="light"]) .bg-media-dark { display: block !important; }
+		html:not([data-color-mode="light"]) .bg-media-light { display: none !important; }
+	}
+</style>
+
+<script>
+	import { planVideo } from "../lib/background-media";
+
+	const root = document.documentElement;
+	const prefersDark = matchMedia("(prefers-color-scheme: dark)");
+	const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+	const saveData = Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData);
+	const videos = Array.from(document.querySelectorAll<HTMLVideoElement>("video[data-bg-video]"));
+	const onScreen = new Set<Element>();
+
+	function update(video: HTMLVideoElement) {
+		const mode = root.dataset.colorMode;
+		const plan = planVideo(
+			{ light: video.dataset.bgVideo ?? "", dark: video.dataset.bgVideoDark ?? "" },
+			{
+				dark: mode ? mode === "dark" : prefersDark.matches,
+				reducedMotion: reducedMotion.matches,
+				saveData,
+				paused: root.dataset.motion === "paused",
+				visible: onScreen.has(video) && !video.parentElement?.closest('[aria-hidden="true"].hero-slide'),
+				hasPoster: video.dataset.bgPoster !== undefined,
+			},
+		);
+		if (video.getAttribute("src") !== plan.src) {
+			// The other mode's picture must not show while this one loads.
+			video.classList.remove("is-ready");
+			if (plan.load) {
+				video.preload = "auto";
+				video.src = plan.src;
+			}
+		}
+		if (plan.play && video.getAttribute("src")) {
+			video.muted = true;
+			// Refused (low power mode, for example): the poster stays.
+			video.play().catch(() => {});
+		} else {
+			video.pause();
+		}
+		if (reducedMotion.matches && video.dataset.bgPoster !== undefined) video.classList.remove("is-ready");
+	}
+	const updateAll = () => videos.forEach(update);
+
+	if (videos.length > 0) {
+		for (const video of videos) {
+			const ready = () => {
+				if (!reducedMotion.matches || video.dataset.bgPoster === undefined) video.classList.add("is-ready");
+			};
+			video.addEventListener("playing", ready);
+			// A still first frame, when there is no poster to show instead.
+			video.addEventListener("loadeddata", () => {
+				if (video.dataset.bgPoster === undefined) ready();
+			});
+		}
+		const seen = new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				if (entry.isIntersecting) onScreen.add(entry.target);
+				else onScreen.delete(entry.target);
+				update(entry.target as HTMLVideoElement);
+			}
+		});
+		videos.forEach((video) => seen.observe(video));
+
+		const changes = new MutationObserver(updateAll);
+		changes.observe(root, { attributes: true, attributeFilter: ["data-color-mode", "data-motion"] });
+		for (const slide of document.querySelectorAll(".hero-slide")) {
+			changes.observe(slide, { attributes: true, attributeFilter: ["aria-hidden"] });
+		}
+		prefersDark.addEventListener("change", updateAll);
+		reducedMotion.addEventListener("change", updateAll);
+	}
+</script>

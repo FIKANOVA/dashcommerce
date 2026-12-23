@@ -2,13 +2,15 @@
 import type { MediaValue } from "emdash";
 import { getEmDashCollection, getEntryTerms } from "emdash";
 import { Image } from "emdash/ui";
+import BackgroundMedia from "../components/BackgroundMedia.astro";
 import Banner from "../components/Banner.astro";
 import SectionHeader from "../components/SectionHeader.astro";
 import ProductArt from "../components/ProductArt.astro";
 import Shop from "../layouts/Shop.astro";
 import { getSiteMeta } from "../lib/site-meta";
 import { formatPrice, type PriceMap } from "../lib/price";
-import { loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
+import { darkVersion } from "../lib/background-media";
+import { getActiveSkin, loadStorefrontTextOverrides, shopperCurrency, t } from "@dashcommerce/core/astro";
 import { LiveSoldOut, stockCardId } from "@dashcommerce/core/astro";
 import { SANDBOXED } from "../lib/edition";
 import {
@@ -172,6 +174,9 @@ type HeroSlide = {
   videoUrl: string;
   videoKind: EmbedKind;
   videoPoster: string | MediaValue | null;
+  /** Versions for dark mode; null unless the active skin has one. */
+  bgImageDark: string | MediaValue | null;
+  videoUrlDark: string | null;
   accent: string;
 };
 
@@ -245,10 +250,13 @@ const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     videoUrl: "",
     videoKind: null,
     videoPoster: null,
+    bgImageDark: null,
+    videoUrlDark: null,
     accent: "linear-gradient(90deg, #c8a46e, #8b6520)",
   },
 ];
 
+const darkMode = (await getActiveSkin(Astro))?.darkMode;
 let heroSlides: HeroSlide[];
 try {
   const { entries: slideEntries } = await getEmDashCollection("hero_slides");
@@ -321,6 +329,8 @@ try {
         videoUrl: video.src,
         videoKind: video.kind,
         videoPoster: e.data.bg_video_poster ?? null,
+        bgImageDark: darkVersion(e.data.bg_image_dark, darkMode),
+        videoUrlDark: darkVersion(String(e.data.bg_video_url_dark ?? "").trim(), darkMode),
         accent: String(
           e.data.accent_css ?? "linear-gradient(90deg, #c8a46e, #8b6520)",
         ),
@@ -441,32 +451,28 @@ const marqueeLoop = marqueeItems.length
         <!-- Background media layer (image or video). Sits under the overlay + content. -->
         {slide.layout === "full" && slide.bgType === "image" && slide.bgImage && (
           <div class="hero-bg-media">
-            <Image
+            <BackgroundMedia
               image={slide.bgImage}
-              alt=""
-              class="hero-bg-img"
-              loading={i === 0 ? "eager" : "lazy"}
-              decoding="async"
-              style={`object-position: ${slide.bgFocal};`}
+              imageDark={slide.bgImageDark}
+              focal={slide.bgFocal}
+              imgClass="hero-bg-img"
+              videoClass="hero-bg-video"
+              eager={i === 0}
             />
           </div>
         )}
         {slide.layout === "full" && slide.bgType === "video" && slide.videoKind === "mp4" && slide.videoUrl && (
           <div class="hero-bg-media">
-            <video
-              class="hero-bg-video"
-              src={slide.videoUrl}
-              autoplay
-              muted
-              loop
-              playsinline
-              preload="metadata"
-              aria-hidden="true"
-            >
-              {slide.videoPoster && (
-                <Image image={slide.videoPoster} alt="" class="hero-bg-img" />
-              )}
-            </video>
+            <BackgroundMedia
+              image={slide.videoPoster ?? slide.bgImage}
+              imageDark={slide.bgImageDark}
+              video={slide.videoUrl}
+              videoDark={slide.videoUrlDark}
+              focal={slide.bgFocal}
+              imgClass="hero-bg-img"
+              videoClass="hero-bg-video"
+              eager={i === 0}
+            />
           </div>
         )}
         {slide.layout === "full" && slide.bgType === "video" && (slide.videoKind === "youtube" || slide.videoKind === "vimeo") && slide.videoUrl && (
@@ -511,16 +517,25 @@ const marqueeLoop = marqueeItems.length
           <div class="hero-visual" aria-hidden="true">
             <div class="hero-visual-inner">
               {slide.layout === "split" && slide.bgType === "image" && slide.bgImage ? (
-                <Image
+                <BackgroundMedia
                   image={slide.bgImage}
-                  alt=""
-                  class="hero-visual-photo"
-                  loading={i === 0 ? "eager" : "lazy"}
-                  decoding="async"
-                  style={`object-position: ${slide.bgFocal};`}
+                  imageDark={slide.bgImageDark}
+                  focal={slide.bgFocal}
+                  imgClass="hero-visual-photo"
+                  videoClass="hero-visual-photo"
+                  eager={i === 0}
                 />
               ) : slide.layout === "split" && slide.bgType === "video" && slide.videoKind === "mp4" && slide.videoUrl ? (
-                <video class="hero-visual-photo" src={slide.videoUrl} autoplay muted loop playsinline preload="metadata"></video>
+                <BackgroundMedia
+                  image={slide.videoPoster ?? slide.bgImage}
+                  imageDark={slide.bgImageDark}
+                  video={slide.videoUrl}
+                  videoDark={slide.videoUrlDark}
+                  focal={slide.bgFocal}
+                  imgClass="hero-visual-photo"
+                  videoClass="hero-visual-photo"
+                  eager={i === 0}
+                />
               ) : slide.layout === "split" && slide.bgType === "video" && slide.videoUrl ? (
                 <iframe
                   class="hero-visual-photo hero-visual-embed"
@@ -553,6 +568,22 @@ const marqueeLoop = marqueeItems.length
         </div>
       </div>
     ))}
+
+    <!-- Stops the slides, background videos and marquee (WCAG 2.2.2). -->
+    {(heroSlides.length > 1 || heroSlides.some((s) => s.bgType === "video")) && (
+      <button
+        type="button"
+        class="hero-pause"
+        aria-label={t("home.pauseMotion", text)}
+        data-label-pause={t("home.pauseMotion", text)}
+        data-label-play={t("home.playMotion", text)}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path class="hero-pause-on" d="M4 3h3v10H4zM9 3h3v10H9z" />
+          <path class="hero-pause-off" d="M4.5 2.5l9 5.5-9 5.5z" />
+        </svg>
+      </button>
+    )}
 
     <!-- Slide controls -->
     <div class="hero-controls" role="tablist" aria-label="Slide navigation">
@@ -1073,6 +1104,23 @@ const marqueeLoop = marqueeItems.length
     transition: background .3s, width .3s var(--ease);
   }
   .hero-dot.active { background: var(--gold); width: 48px; }
+
+  .hero-pause {
+    position: absolute;
+    right: clamp(.75rem, 3vw, 2rem); bottom: 1.25rem;
+    z-index: 10;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px;
+    border: 1px solid var(--border-mid); border-radius: 50%;
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .hero-pause-off, :global(html[data-motion="paused"]) .hero-pause-on { display: none; }
+  :global(html[data-motion="paused"]) .hero-pause-off { display: inline; }
+  /* Nothing moves by itself for these visitors, so there is nothing to pause. */
+  @media (prefers-reduced-motion: reduce) { .hero-pause { display: none; } }
+  :global(html[data-motion="paused"]) .marquee-track { animation-play-state: paused; }
 
   /* Hero progress */
   .hero-progress {
@@ -1619,14 +1667,17 @@ const marqueeLoop = marqueeItems.length
     slides[current].setAttribute("aria-hidden", "false");
     dots[current].classList.add("active");
     dots[current].setAttribute("aria-selected", "true");
-    if (fill) { fill.style.transition = "none"; fill.style.width = "0%"; requestAnimationFrame(() => { fill.style.transition = `width ${INTERVAL}ms linear`; fill.style.width = "100%"; }); }
+    if (fill && !paused() && !reduceMotion.matches) { fill.style.transition = "none"; fill.style.width = "0%"; requestAnimationFrame(() => { fill.style.transition = `width ${INTERVAL}ms linear`; fill.style.width = "100%"; }); }
   }
 
   // No auto-advance for visitors who prefer reduced motion; dots and arrow keys still work.
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+  const paused = () => document.documentElement.dataset.motion === "paused";
+
   function start() {
-    if (slides.length <= 1 || reduceMotion.matches) return;
+    clearInterval(timer);
+    if (slides.length <= 1 || reduceMotion.matches || paused()) return;
     timer = setInterval(() => goTo(current + 1), INTERVAL);
     if (fill) { fill.style.transition = `width ${INTERVAL}ms linear`; fill.style.width = "100%"; }
   }
@@ -1637,6 +1688,15 @@ const marqueeLoop = marqueeItems.length
   const hero = document.querySelector<HTMLElement>(".hero-slider");
   hero?.addEventListener("mouseenter", stop);
   hero?.addEventListener("mouseleave", start);
+
+  const pauseButton = document.querySelector<HTMLButtonElement>(".hero-pause");
+  pauseButton?.addEventListener("click", () => {
+    if (paused()) delete document.documentElement.dataset.motion;
+    else document.documentElement.dataset.motion = "paused";
+    pauseButton.setAttribute("aria-label", (paused() ? pauseButton.dataset.labelPlay : pauseButton.dataset.labelPause) ?? "");
+    stop();
+    start();
+  });
 
   // Keyboard nav
   hero?.addEventListener("keydown", (e) => {

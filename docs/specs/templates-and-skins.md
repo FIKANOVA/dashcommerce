@@ -165,6 +165,7 @@ Decided: **uploads first** (Q5), then npm.
 ### 5.1.1 Leaving room for skins
 
 - Layout choices belong to the merchant, not the skin. The starter's hero slides have a **Layout** field: *Full width* (text over the slide's image, video or gradient), *Side by side* (text left, the slide's own image or video in a panel right, or the featured product when it has none) and *Auto* (full width with media, side by side without). The template marks each slide `hero-layout-full` or `hero-layout-split`, and a skin styles both; it must not force one layout on every slide.
+- Hero slides, banners and section bands can carry a second image and video for dark mode (`bg_image_dark`, `bg_video_url_dark`). The template renders them only when the active skin has a `darkScheme`, and shows the one for the page's mode. Background images and videos share the `bg-media` class; a video sits over its poster and appears when it plays, never for visitors who prefer reduced motion. `html[data-motion="paused"]` is set while a shopper has paused moving content: a skin with looping animation should stop it then.
 - The starter's hero also has per-slide **text panel** fields. Defaults keep the previous look (`card`, `auto`, `left`). The template puts the resolved values on both `.hero-slide` and the copy box (`.hero-copy.hero-panel`) as data attributes; skins style every combination and must not remove the hooks or force one combination on every slide.
 
   | Attribute | Values | Default | Meaning |

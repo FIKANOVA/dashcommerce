@@ -16,7 +16,10 @@
  */
 import type { MediaValue } from "emdash";
 import { getEmDashEntry } from "emdash";
-import { Image, PortableText } from "emdash/ui";
+import { getActiveSkin } from "@dashcommerce/core/astro";
+import { darkVersion } from "../lib/background-media";
+import BackgroundMedia from "./BackgroundMedia.astro";
+import { PortableText } from "emdash/ui";
 
 interface Props {
 	/** Slug of the banner entry in the `banners` collection. */
@@ -65,6 +68,9 @@ const bgOverlay = String(
 		"linear-gradient(180deg, rgba(11,11,11,.55) 0%, rgba(11,11,11,.8) 100%)",
 );
 const bgVideoPoster = (d.bg_video_poster ?? null) as string | MediaValue | null;
+const darkMode = (await getActiveSkin(Astro))?.darkMode;
+const bgImageDark = darkVersion(d.bg_image_dark as string | MediaValue | null, darkMode);
+const bgVideoUrlDark = darkVersion(String(d.bg_video_url_dark ?? "").trim(), darkMode);
 
 // Detect embed kind for the video background (mirrors hero logic).
 type EmbedKind = "mp4" | "youtube" | "vimeo" | null;
@@ -102,32 +108,26 @@ const video = bgType === "video" ? parseVideo(bgVideoUrl) : { kind: null, src: "
 		{/* Background media layer (image or video) */}
 		{bgType === "image" && bgImage && (
 			<div class="cc-banner-media">
-				<Image
+				<BackgroundMedia
 					image={bgImage}
-					alt=""
-					class="cc-banner-img"
-					loading="lazy"
-					decoding="async"
-					style={`object-position: ${bgFocal};`}
+					imageDark={bgImageDark}
+					focal={bgFocal}
+					imgClass="cc-banner-img"
+					videoClass="cc-banner-video"
 				/>
 			</div>
 		)}
 		{bgType === "video" && video.kind === "mp4" && video.src && (
 			<div class="cc-banner-media">
-				<video
-					class="cc-banner-video"
-					src={video.src}
-					autoplay
-					muted
-					loop
-					playsinline
-					preload="metadata"
-					aria-hidden="true"
-				>
-					{bgVideoPoster && (
-						<Image image={bgVideoPoster} alt="" class="cc-banner-img" />
-					)}
-				</video>
+				<BackgroundMedia
+					image={bgVideoPoster ?? bgImage}
+					imageDark={bgImageDark}
+					video={video.src}
+					videoDark={bgVideoUrlDark}
+					focal={bgFocal}
+					imgClass="cc-banner-img"
+					videoClass="cc-banner-video"
+				/>
 			</div>
 		)}
 		{bgType === "video" && (video.kind === "youtube" || video.kind === "vimeo") && video.src && (

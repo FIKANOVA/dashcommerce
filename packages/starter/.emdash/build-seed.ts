@@ -176,6 +176,13 @@ const heroSlidesCollection = {
 			help: "If set, takes precedence over the gradient. Recommended: 2400×1200, JPG/WebP. Leave empty to use the gradient.",
 		},
 		{
+			slug: "bg_image_dark",
+			label: "Background image in dark mode",
+			type: "image",
+			required: false,
+			help: "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode.",
+		},
+		{
 			slug: "bg_focal_point",
 			label: "Image focal point",
 			type: "string",
@@ -189,6 +196,13 @@ const heroSlidesCollection = {
 			type: "string",
 			required: false,
 			help: "If set, overrides both the image and the gradient. Paste a direct MP4/WebM URL, a YouTube link, or a Vimeo link. Leave empty to use the image or gradient instead.",
+		},
+		{
+			slug: "bg_video_url_dark",
+			label: "Video URL in dark mode",
+			type: "string",
+			required: false,
+			help: "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo.",
 		},
 		{
 			slug: "bg_video_poster",
@@ -845,6 +859,13 @@ const bannersCollection = {
 			help: "If set, takes precedence over the gradient. Leave empty to use the gradient.",
 		},
 		{
+			slug: "bg_image_dark",
+			label: "Background image in dark mode",
+			type: "image",
+			required: false,
+			help: "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode.",
+		},
+		{
 			slug: "bg_focal_point",
 			label: "Image focal point",
 			type: "string",
@@ -858,6 +879,13 @@ const bannersCollection = {
 			type: "string",
 			required: false,
 			help: "If set, overrides both the image and the gradient. Paste a direct MP4/WebM URL, a YouTube link, or a Vimeo link.",
+		},
+		{
+			slug: "bg_video_url_dark",
+			label: "Video URL in dark mode",
+			type: "string",
+			required: false,
+			help: "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo.",
 		},
 		{
 			slug: "bg_video_poster",
@@ -1262,6 +1290,13 @@ const sectionHeadersCollection = {
 			required: false,
 		},
 		{
+			slug: "bg_image_dark",
+			label: "Background image in dark mode",
+			type: "image",
+			required: false,
+			help: "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode.",
+		},
+		{
 			slug: "bg_focal_point",
 			label: "Image focal point",
 			type: "string",
@@ -1275,6 +1310,13 @@ const sectionHeadersCollection = {
 			type: "string",
 			required: false,
 			help: "MP4/WebM direct URL, YouTube, or Vimeo link.",
+		},
+		{
+			slug: "bg_video_url_dark",
+			label: "Video URL in dark mode",
+			type: "string",
+			required: false,
+			help: "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo.",
 		},
 		{
 			slug: "bg_video_poster",
