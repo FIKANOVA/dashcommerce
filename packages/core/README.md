@@ -475,7 +475,7 @@ To restyle it, set any of these CSS variables in your admin: `--dc-card-bg`, `--
 | `shop_price` | Needed for the store's own products. With a vendor, it replaces the worked-out price and is kept exactly as typed |
 | `description` | Plain text; a blank line starts a new paragraph |
 | `category` | The name or slug of a category that exists. Refused on a published product, where it would show at once |
-| `stock`, `weight_grams` | Whole numbers. A new product without `stock` does not track stock |
+| `stock`, `weight_grams` | Whole numbers. A new product without `stock` does not track stock. A new `stock` number replaces what is left when you publish; the same number as last time changes nothing, even after sales |
 | `picture` | The file name of a picture in the media library. New products only |
 
 With a vendor, the shop price is the list price plus the markup (or the smallest markup if that is more), and the vendor price is the list price less the payment fee on the shop price. Both are rounded to the nearest whole unit. With a 20% markup and a 2.5% fee, a list price of 1,000 sells at 1,200 and pays the vendor 970.

@@ -242,6 +242,18 @@ export function ImportFailure({
 	);
 }
 
+export function LoadFailure({ failure, onRetry }: { failure: RunFailure; onRetry: () => void }) {
+	if (failure.kind === "refused") return <Alert type="error">{failure.message}</Alert>;
+	return (
+		<Alert type="error">
+			<p style={{ margin: "0 0 8px" }}>
+				This page could not load. Check your connection, then try again.
+			</p>
+			<Button onClick={onRetry}>Try again</Button>
+		</Alert>
+	);
+}
+
 /** Warn before leaving while rows are being saved, by a link in the admin or by closing the tab. */
 function useLeaveWarning(active: boolean): void {
 	useEffect(() => {
@@ -281,7 +293,8 @@ export function ImportPage() {
 	const api = usePluginAPI();
 	const busyNow = useRef(false);
 	const [choices, setChoices] = useState<ShopChoices | null>(null);
-	const [loadError, setLoadError] = useState<string | null>(null);
+	const [loadFailure, setLoadFailure] = useState<RunFailure | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	const [settings, setSettings] = useState<ImportSettings | null>(null);
 	const [file, setFile] = useState<File | null>(null);
 	const [busy, setBusy] = useState<"reading" | "saving" | null>(null);
@@ -292,6 +305,7 @@ export function ImportPage() {
 	const [failure, setFailure] = useState<RunFailure | null>(null);
 	useLeaveWarning(busy === "saving");
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` loads the page again
 	useEffect(() => {
 		let alive = true;
 		(async () => {
@@ -312,12 +326,12 @@ export function ImportPage() {
 			});
 			setSettings(last);
 		})().catch((error) => {
-			if (alive) setLoadError(error instanceof Error ? error.message : "Could not load the page.");
+			if (alive) setLoadFailure(readFailure(error));
 		});
 		return () => {
 			alive = false;
 		};
-	}, [api]);
+	}, [api, attempt]);
 
 	/** What is on screen no longer matches the file or the settings. */
 	function clearPreview() {
@@ -414,7 +428,17 @@ export function ImportPage() {
 			setFailure(run.failure ?? null);
 		});
 
-	if (loadError) return <Alert type="error">{loadError}</Alert>;
+	if (loadFailure) {
+		return (
+			<LoadFailure
+				failure={loadFailure}
+				onRetry={() => {
+					setLoadFailure(null);
+					setAttempt((count) => count + 1);
+				}}
+			/>
+		);
+	}
 	if (!choices || !settings) return <Loading />;
 
 	const factor = minorUnitsFactor(settings.currency);
@@ -648,7 +672,7 @@ const COLUMN_HELP: Array<[string, string]> = [
 	],
 	["description", "Plain text. A blank line starts a new paragraph."],
 	["category", "Name or slug of a category that exists. Only for products not yet published."],
-	["stock", "Whole number. Empty on a new product means stock is not tracked."],
+	["stock", "Whole number. Empty on a new product means stock is not tracked. A new number replaces what is left when you publish; the same number as last time changes nothing."],
 	["weight_grams", "Whole number."],
 	["picture", "File name of a picture already in the media library. Only for new products."],
 ];

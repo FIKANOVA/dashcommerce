@@ -5,13 +5,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
 	IMPORT_TEMPLATE,
 	previewProblemsFirst,
+	readFailure,
 	resultRows,
 	saveInBatches,
 	toSave,
 } from "../src/admin/import-run";
 import { pages } from "../src/admin/entry";
 import { AdminApiError } from "../src/admin/kit";
-import { ImportFailure, PreviewList, ResultList } from "../src/admin/pages/ImportPage";
+import { ImportFailure, LoadFailure, PreviewList, ResultList } from "../src/admin/pages/ImportPage";
 import { readSheet } from "../src/import/sheet";
 import type { ImportResult, ImportRow, ImportSettings } from "../src/import/types";
 
@@ -188,6 +189,26 @@ describe("results and failures", () => {
 		);
 		expect(show({ kind: "server" })).toContain("Preview again");
 		expect(show({ kind: "refused", message: "Busy." })).toContain("Busy.");
+	});
+});
+
+describe("when the page cannot load", () => {
+	const show = (error: unknown) =>
+		text(renderToStaticMarkup(<LoadFailure failure={readFailure(error)} onRetry={() => {}} />));
+
+	it("tells an editor who can import, in place of EmDash's own refusal", () => {
+		const shown = show(new AdminApiError("Insufficient permissions", 403));
+		expect(shown).toContain("Only admins can import products.");
+		expect(shown).not.toContain("Insufficient permissions");
+		expect(shown).not.toContain("Try again");
+	});
+
+	it("offers another try when the connection or the shop failed", () => {
+		for (const error of [new TypeError("Failed to fetch"), new AdminApiError("boom", 500)]) {
+			const shown = show(error);
+			expect(shown).toContain("This page could not load. Check your connection, then try again.");
+			expect(shown).toContain("Try again");
+		}
 	});
 });
 

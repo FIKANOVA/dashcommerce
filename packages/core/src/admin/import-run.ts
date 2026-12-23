@@ -50,6 +50,8 @@ export interface ImportRun {
 
 export function readFailure(error: unknown): RunFailure {
 	if (!(error instanceof AdminApiError)) return { kind: "network" };
+	// EmDash refuses an editor before the import's own route can say why.
+	if (error.status === 403) return { kind: "refused", message: "Only admins can import products." };
 	return error.status >= 500 && error.status !== 501
 		? { kind: "server" }
 		: { kind: "refused", message: error.message };
