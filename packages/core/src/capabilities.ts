@@ -17,7 +17,10 @@ const ALWAYS: PluginCapability[] = [
  * refuses a plugin that asks for a permission it does not know, so its types
  * lack them too.
  */
-const FROM_EMDASH_1 = ["content:revisions:read", "taxonomies:write"] as PluginCapability[];
+const FROM_EMDASH_1 = [
+	"content:revisions:read",
+	"taxonomies:write",
+] as string[] as PluginCapability[];
 
 /** Without a known version, ask only for what every supported EmDash has. */
 export function capabilitiesFor(emdashVersion?: string | null): PluginCapability[] {
