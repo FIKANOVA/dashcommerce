@@ -7,12 +7,14 @@
 
 import type { PluginContext } from "emdash";
 import { intervalLabel } from "../astro/interval-label";
+import { nameWithOptions } from "../astro/item-options";
 import {
 	type StorefrontTextMap,
 	loadStorefrontTextOverridesFromKv,
 	t,
 } from "../astro/storefront-text";
 import { normalizeProductFields } from "../products/normalize";
+import { readVariantDetails } from "../products/variant-details";
 import { renewalAmountOf } from "../subscriptions/renewal-amount";
 import { subscriptionManageUrl } from "../subscriptions/tokens";
 import type { Customer, Subscription } from "../types";
@@ -89,14 +91,16 @@ export function composeSubscriptionStarted(input: ComposeSubscriptionStartedInpu
 /** The subscribed product's name, or the shop's name if it is gone. */
 export async function subscriptionProductTitle(
 	ctx: PluginContext,
-	sub: Pick<Subscription, "productId">,
+	sub: Pick<Subscription, "productId" | "variantId">,
 ): Promise<string> {
 	const product =
 		ctx.content && sub.productId ? await ctx.content.get("products", sub.productId) : null;
 	const title = product
 		? normalizeProductFields(product.data as Record<string, unknown>).title
 		: "";
-	return title || ctx.site.name;
+	if (!title) return ctx.site.name;
+	const details = sub.variantId ? await readVariantDetails(ctx, sub.variantId) : {};
+	return nameWithOptions({ name: title, attributes: details.attributes });
 }
 
 /** Set once the email has gone out, so later webhooks send no second one. */

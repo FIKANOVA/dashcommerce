@@ -27,6 +27,7 @@ import { releaseLock } from "../cart/lock";
 import { type IssuedGrant, issueGrantsForOrder } from "../downloads/grant";
 import { OversoldError, decrementForOrderItem } from "../inventory/decrement";
 import { money, zero } from "../money";
+import { withVariantDetails } from "../products/variant-details";
 import { tableTaxResolver } from "../tax/calculate";
 import type { StripePaymentIntent } from "../stripe/payment-intents";
 import type {
@@ -540,7 +541,9 @@ async function createClaimedOrder(
 			duplicateOfOrderId: paidLater.orderId,
 		});
 	}
-	const items: OrderItem[] = cart.items.map((line) => {
+	// A checkout started before lines recorded their options is filled in here.
+	const lines = await withVariantDetails(ctx, cart.items);
+	const items: OrderItem[] = lines.map((line) => {
 		const lineItem: OrderItem = {
 			id: randomId(),
 			orderId,

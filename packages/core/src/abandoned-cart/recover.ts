@@ -19,6 +19,7 @@
 import type { PluginContext, StorageCollection } from "emdash";
 import { loadStorefrontTextOverridesFromKv } from "../astro/storefront-text";
 import { composeAbandonedCart } from "../emails";
+import { withVariantDetails } from "../products/variant-details";
 import type { CartState } from "../types";
 import { randomId } from "../util/ids";
 import { isUniqueViolation } from "../util/storage";
@@ -164,7 +165,7 @@ export async function recoverAbandoned(ctx: PluginContext): Promise<RecoverResul
 				`/_emdash/api/plugins/${ctx.plugin.id}/cart/restore?token=${encodeURIComponent(token)}`,
 			);
 			const { subject, text, html } = composeAbandonedCart({
-				cart,
+				cart: { ...cart, items: await withVariantDetails(ctx, cart.items) },
 				restoreUrl,
 				siteName: ctx.site.name,
 				text: await loadStorefrontTextOverridesFromKv(ctx.kv),

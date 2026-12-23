@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { lineName } from "../item-options";
 import { minorUnitsFactor } from "../minor-units";
 import { t, type StorefrontTextMap } from "../storefront-text";
 
@@ -31,6 +32,7 @@ interface CartLine {
 	unitPrice: Money;
 	lineSubtotal: Money;
 	title: string;
+	attributes?: Record<string, string>;
 }
 
 interface CartState {
@@ -57,6 +59,70 @@ export interface CartDrawerIslandProps {
 	checkoutHref?: string;
 	cartHref?: string;
 	text?: StorefrontTextMap;
+}
+
+/** One line of the cart, with its quantity and remove buttons. */
+export function DrawerLine({
+	line,
+	pending,
+	onQuantity,
+	onRemove,
+	text,
+}: {
+	line: CartLine;
+	pending: boolean;
+	onQuantity: (lineId: string, quantity: number) => void;
+	onRemove: (lineId: string) => void;
+	text?: StorefrontTextMap;
+}) {
+	const name = lineName(line);
+	return (
+		<li>
+			<div className="dc-line-top">
+				<span className="dc-line-title">{name}</span>
+				<span className="dc-line-total">
+					{formatMoney(line.lineSubtotal)}
+				</span>
+			</div>
+			<div className="dc-line-bottom">
+				<div
+					className="dc-qty-controls"
+					role="group"
+					aria-label={t("cart.qtyOf", text, { title: name })}
+				>
+					<button
+						type="button"
+						aria-label={t("cart.decreaseQty", text, { title: name })}
+						disabled={pending || line.quantity <= 1}
+						onClick={() => onQuantity(line.lineId, line.quantity - 1)}
+					>
+						−
+					</button>
+					<span className="dc-qty-val" aria-live="polite">
+						{line.quantity}
+					</span>
+					<button
+						type="button"
+						aria-label={t("cart.increaseQty", text, { title: name })}
+						disabled={pending}
+						onClick={() => onQuantity(line.lineId, line.quantity + 1)}
+					>
+						+
+					</button>
+				</div>
+				<button
+					type="button"
+					className="dc-remove"
+					aria-label={t("cart.removeItem", text, { title: name })}
+					title={t("cart.remove", text)}
+					disabled={pending}
+					onClick={() => onRemove(line.lineId)}
+				>
+					×
+				</button>
+			</div>
+		</li>
+	);
 }
 
 export default function CartDrawerIsland({
@@ -233,51 +299,14 @@ export default function CartDrawerIsland({
 						<>
 							<ul>
 								{cart.items.map((it) => (
-									<li key={it.lineId}>
-										<div className="dc-line-top">
-											<span className="dc-line-title">{it.title}</span>
-											<span className="dc-line-total">
-												{formatMoney(it.lineSubtotal)}
-											</span>
-										</div>
-										<div className="dc-line-bottom">
-											<div
-												className="dc-qty-controls"
-												role="group"
-												aria-label={t("cart.qtyOf", text, { title: it.title })}
-											>
-												<button
-													type="button"
-													aria-label={t("cart.decreaseQty", text, { title: it.title })}
-													disabled={pending || it.quantity <= 1}
-													onClick={() => updateQuantity(it.lineId, it.quantity - 1)}
-												>
-													−
-												</button>
-												<span className="dc-qty-val" aria-live="polite">
-													{it.quantity}
-												</span>
-												<button
-													type="button"
-													aria-label={t("cart.increaseQty", text, { title: it.title })}
-													disabled={pending}
-													onClick={() => updateQuantity(it.lineId, it.quantity + 1)}
-												>
-													+
-												</button>
-											</div>
-											<button
-												type="button"
-												className="dc-remove"
-												aria-label={t("cart.removeItem", text, { title: it.title })}
-												title={t("cart.remove", text)}
-												disabled={pending}
-												onClick={() => removeLine(it.lineId)}
-											>
-												×
-											</button>
-										</div>
-									</li>
+									<DrawerLine
+										key={it.lineId}
+										line={it}
+										pending={pending}
+										onQuantity={updateQuantity}
+										onRemove={removeLine}
+										text={text}
+									/>
 								))}
 							</ul>
 							<footer>

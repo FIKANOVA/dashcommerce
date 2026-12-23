@@ -16,6 +16,7 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { lineName } from "../astro/item-options";
 import { EARLIER_PAYMENT_PROCESSING, recordAttempt, stopEarlierAttempt } from "../cart/attempt";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
 import { holdStock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
@@ -48,6 +49,7 @@ import { isComingSoon } from "../products/coming-soon";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { requiresShipping } from "../products/types";
+import { variantDetails } from "../products/variant-details";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { getVariant } from "../products/variants";
 import { type CheckoutMode, DEFAULT_CHECKOUT_MODE } from "../settings/schema";
@@ -236,12 +238,10 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 		// What was bought, as it is now, so the order still says so if the
 		// variant is edited or deleted later.
 		const { sku: _sku, attributes: _attributes, ...kept } = line;
-		const sku = variant?.sku ?? fields.sku;
-		const hasOptions = Object.keys(variant?.attributes ?? {}).length > 0;
 		const repriced: CartLineItem = {
 			...kept,
-			...(sku ? { sku } : {}),
-			...(variant && hasOptions ? { attributes: variant.attributes } : {}),
+			...(fields.sku ? { sku: fields.sku } : {}),
+			...variantDetails(variant),
 			unitPrice: priced.unit,
 			lineSubtotal: money(priced.unit.currency, priced.unit.amount * line.quantity),
 			title: fields.title,
@@ -1003,7 +1003,7 @@ export const checkoutRoutes = {
 				const lineItems: CheckoutLineItem[] = recalculated.items.map((line) => ({
 					amount: line.unitPrice.amount,
 					currency: line.unitPrice.currency.toLowerCase(),
-					name: line.title,
+					name: lineName(line),
 					quantity: line.quantity,
 					metadata: {
 						productId: line.productId,
