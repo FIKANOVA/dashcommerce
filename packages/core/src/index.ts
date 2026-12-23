@@ -79,7 +79,9 @@ function resolveAllowedHosts(extra: string[] | undefined): string[] {
 export function dashcommerce(options: DashCommerceOptions = {}): PluginDescriptor {
 	const id = options.id ?? DASHCOMMERCE_PLUGIN_ID;
 	const allowedHosts = resolveAllowedHosts(options.allowedHosts);
-	const emdashVersion = options.emdashVersion ?? detectEmDashVersionAtBuildTime() ?? undefined;
+	const installedVersion = detectEmDashVersionAtBuildTime();
+	const emdashVersion = options.emdashVersion ?? installedVersion ?? undefined;
+	const capabilities = capabilitiesFor(emdashVersion, installedVersion);
 	warnIfEmDashPatchMissing(emdashVersion);
 
 	return {
@@ -93,7 +95,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 		// returns a ResolvedPlugin via adaptSandboxEntry.
 		format: "native",
 		entrypoint: "@dashcommerce/core/sandbox",
-		capabilities: capabilitiesFor(emdashVersion),
+		capabilities,
 		allowedHosts,
 		storage: DASHCOMMERCE_STORAGE,
 		// Native React admin UI. Pages + widgets populated progressively in Phase 12.
@@ -206,7 +208,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 		options: {
 			id,
 			version: DASHCOMMERCE_VERSION,
-			capabilities: capabilitiesFor(emdashVersion),
+			capabilities,
 			allowedHosts,
 			// Lets createPlugin run the version and shipped-patch check at init.
 			...(emdashVersion ? { emdashVersion } : {}),
