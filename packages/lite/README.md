@@ -59,6 +59,25 @@ in localStorage under `dashcommerce-cart`.
 The DashCommerce starter (`packages/starter`) has the kit wired in behind
 `DASHCOMMERCE_EDITION=sandboxed`. See its README.
 
+## Coming-soon products
+
+Give your `products` collection a boolean field with the slug `coming_soon`
+(the starter's has one) and a published product with it on can be shown but
+not bought. Lite refuses the sale itself, so hiding Add to cart isn't the
+only guard:
+
+- `cart/items` answers `COMING_SOON` with "This product is coming soon and
+  isn't on sale yet." So does `cart/item` when it changes the quantity of a
+  line already in a cart; removing the line still works.
+- `checkout/session` answers `CART_INVALID` for a cart that already holds
+  one, with `COMING_SOON` on its line in `errors`. No order is written and no
+  payment starts.
+- A payment a shopper had already started still becomes an order. A checkout
+  sent in several requests uses the products it has already read for up to 5
+  minutes, so a switch made in between can take that long to apply to it.
+
+A product without the field, or with it off, sells as usual.
+
 ## Development
 
 ```sh

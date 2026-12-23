@@ -177,19 +177,16 @@ export async function createCheckoutHandler(
 	);
 	// After reading the coupon, keep 1 call to store what was read.
 	await loadProducts(ctx, load, remaining(ctx) - (couponRead ? 1 : needed));
-	if (!couponRead && load.missing.size === 0 && load.pending.length > 0) {
+	if (!couponRead && load.refused.size === 0 && load.pending.length > 0) {
 		// Too many to read in one request: read what fits now.
 		await loadProducts(ctx, load, remaining(ctx) - 1);
 	}
 	const errors: Array<{ lineId: string; code: string; message: string }> = [];
-	if (load.missing.size > 0) {
+	if (load.refused.size > 0) {
 		for (const line of cart.items) {
-			if (!load.missing.has(line.productId)) continue;
-			errors.push({
-				lineId: line.lineId,
-				code: "PRODUCT_NOT_FOUND",
-				message: "Product not found or unavailable",
-			});
+			const refusal = load.refused.get(line.productId);
+			if (!refusal) continue;
+			errors.push({ lineId: line.lineId, code: refusal.code, message: refusal.message });
 		}
 		return fail("CART_INVALID", "Some items cannot be bought", { errors });
 	}

@@ -5,6 +5,14 @@ npm), so it keeps its own changelog here.
 
 ## Unreleased
 
+### Coming-soon products are not sold
+
+- A product whose `coming_soon` field is on can no longer be added to a cart
+  or checked out, also by a direct request. The cart routes answer
+  `COMING_SOON`; checkout answers `CART_INVALID` with `COMING_SOON` on the
+  line. Payments already started still become orders, and products without
+  the field sell as before.
+
 ### Coupons
 
 - Shoppers can enter a coupon code on the cart. A coupon takes a
