@@ -205,6 +205,10 @@ Give your `products` collection a boolean field with the slug `coming_soon` (the
 
 A product without the field, or with it off, sells as usual.
 
+### Which variant was bought
+
+A cart line and an order item both carry the variant's options as `attributes` (`{ "Size": "M" }`) and its `sku`. The cart, the checkout summary, the order pages, the emails and the line names sent to the payment provider all show them after the name: "Logo tee (Size: M)". Checkout reads them from the variant again, so the order keeps what was true when it was placed even if the variant is later edited or deleted. A storefront with its own cart should show `attributes` too, or two sizes of one product look the same.
+
 ### Vendor settings link
 
 Vendors have no login. An Admin sends a vendor a link with `POST /admin/vendors/settings-link` `{ vendorId }`, which answers `{ url, expiresAt, emailed }` and emails the link to the vendor when a mail transport exists. The link is `{site url}/vendor/settings#token=…`: the token sits in the URL fragment, which browsers do not send, and the page passes it to the `/vendor/settings` routes in the `X-Vendor-Token` header. The routes never read it from the query string or the body.

@@ -41,6 +41,7 @@ import { regionCode, regionLabel, regionName } from "../data/regions";
 import { COMING_SOON, isComingSoon } from "../products/coming-soon";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
+import { variantDetails } from "../products/variant-details";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { getVariant } from "../products/variants";
 import {
@@ -562,6 +563,7 @@ export const cartRoutes = {
 					lineId,
 					productId,
 					...(body.variantId ? { variantId: body.variantId } : {}),
+					...variantDetails(variant),
 					quantity: qty,
 					unitPrice: priced.unit,
 					lineSubtotal: {

@@ -15,3 +15,8 @@ export function nameWithOptions(item: {
 	const options = optionsText(item.attributes);
 	return options ? `${item.name} (${options})` : item.name;
 }
+
+/** The same for a cart line, which calls its name `title`. */
+export function lineName(line: { title: string; attributes?: Record<string, string> }): string {
+	return nameWithOptions({ name: line.title, attributes: line.attributes });
+}

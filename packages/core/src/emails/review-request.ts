@@ -11,6 +11,7 @@
  */
 
 import type { PluginContext } from "emdash";
+import { nameWithOptions } from "../astro/item-options";
 import { loadStorefrontTextOverridesFromKv, t, type StorefrontTextMap } from "../astro/storefront-text";
 import type { Order, OrderItem } from "../types";
 import { greetAddress } from "./format";
@@ -32,7 +33,7 @@ export function composeReviewRequest(
 	const { order, items, siteName, reviewCtaUrl, text } = input;
 
 	const physicalItems = items.filter((it) => !it.isDigital);
-	const names = physicalItems.map((it) => it.name);
+	const names = physicalItems.map(nameWithOptions);
 	const vars = { site: siteName, url: reviewCtaUrl ?? "" };
 
 	const subject = t("email.review.subject", text, vars);
@@ -54,7 +55,7 @@ export function composeReviewRequest(
 		.join("\n");
 
 	const listHtml = physicalItems
-		.map((it) => `<li>${escapeHtml(it.name)}</li>`)
+		.map((it) => `<li>${escapeHtml(nameWithOptions(it))}</li>`)
 		.join("");
 
 	const body = `

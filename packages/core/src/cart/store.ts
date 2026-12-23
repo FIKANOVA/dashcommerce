@@ -12,6 +12,7 @@
 
 import type { PluginContext } from "emdash";
 import { money, zero } from "../money";
+import { withVariantDetails } from "../products/variant-details";
 import type { CartState, CurrencyCode } from "../types";
 
 const CART_KEY_PREFIX = "cart:";
@@ -43,7 +44,10 @@ export async function getCart(
 	ctx: PluginContext,
 	sessionId: string,
 ): Promise<CartState | null> {
-	return (await ctx.kv.get<CartState>(cartKey(sessionId))) ?? null;
+	const cart = await ctx.kv.get<CartState>(cartKey(sessionId));
+	if (!cart) return null;
+	const items = await withVariantDetails(ctx, cart.items);
+	return items === cart.items ? cart : { ...cart, items };
 }
 
 export async function getOrCreate(
