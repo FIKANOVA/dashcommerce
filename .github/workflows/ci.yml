@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Fork only: sync-upstream.yml starts CI on the branch it opens.
+  workflow_dispatch:
 
 jobs:
   verify:
