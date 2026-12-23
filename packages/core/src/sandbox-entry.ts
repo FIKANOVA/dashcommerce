@@ -61,16 +61,9 @@ import { vendorSettingsRoutes } from "./routes/vendor-settings";
 import { subscriptionsPublicRoutes } from "./routes/subscriptions-public";
 import { webhookRoutes } from "./routes/webhook";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
+import { capabilitiesFor } from "./capabilities";
 import { validateEmDashCompatibility } from "./version-check";
 
-const DEFAULT_CAPABILITIES: PluginCapability[] = [
-	"content:read",
-	"content:write",
-	"media:read",
-	"users:read",
-	"network:request",
-	"email:send",
-];
 const DEFAULT_ALLOWED_HOSTS = ["api.stripe.com", "files.stripe.com"];
 
 /** Declared request policy (EmDash 1.1+). Omitted on routes that use legacy JSON parse. */
@@ -202,6 +195,7 @@ const ADMIN_PAGES: PluginAdminPage[] = [
 	{ path: "/reviews", label: "Reviews", icon: "message-square" },
 	{ path: "/vendors", label: "Vendors", icon: "store" },
 	{ path: "/menus", label: "Menus", icon: "list" },
+	{ path: "/import", label: "Import products", icon: "upload" },
 	{ path: "/reports", label: "Reports", icon: "bar-chart" },
 	{ path: "/appearance", label: "Appearance", icon: "palette" },
 	{ path: "/storefront-text", label: "Storefront text", icon: "type" },
@@ -271,7 +265,7 @@ export function createPlugin(options: CreatePluginOptions = {}) {
 	return definePlugin({
 		id: options.id ?? "dashcommerce",
 		version: options.version ?? "0.0.0",
-		capabilities: options.capabilities ?? DEFAULT_CAPABILITIES,
+		capabilities: options.capabilities ?? capabilitiesFor(options.emdashVersion),
 		allowedHosts: options.allowedHosts ?? DEFAULT_ALLOWED_HOSTS,
 		storage: toStorageConfig(DASHCOMMERCE_STORAGE),
 		hooks: HOOKS,

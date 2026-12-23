@@ -10,6 +10,7 @@
 import type { PluginDescriptor } from "emdash";
 
 import pkg from "../package.json" with { type: "json" };
+import { capabilitiesFor } from "./capabilities";
 import { DASHCOMMERCE_STORAGE } from "./storage-collections";
 import { detectEmDashVersionAtBuildTime, warnIfEmDashPatchMissing } from "./version-check";
 
@@ -92,14 +93,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 		// returns a ResolvedPlugin via adaptSandboxEntry.
 		format: "native",
 		entrypoint: "@dashcommerce/core/sandbox",
-		capabilities: [
-			"content:read",
-			"content:write",
-			"media:read",
-			"users:read",
-			"network:request",
-			"email:send",
-		],
+		capabilities: capabilitiesFor(emdashVersion),
 		allowedHosts,
 		storage: DASHCOMMERCE_STORAGE,
 		// Native React admin UI. Pages + widgets populated progressively in Phase 12.
@@ -122,6 +116,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 			{ path: "/reviews", label: "Reviews", icon: "message-square" },
 			{ path: "/vendors", label: "Vendors", icon: "store" },
 			{ path: "/menus", label: "Menus", icon: "list" },
+			{ path: "/import", label: "Import products", icon: "upload" },
 			{ path: "/reports", label: "Reports", icon: "bar-chart" },
 			{ path: "/appearance", label: "Appearance", icon: "palette" },
 			{ path: "/storefront-text", label: "Storefront text", icon: "type" },
@@ -211,14 +206,7 @@ export function dashcommerce(options: DashCommerceOptions = {}): PluginDescripto
 		options: {
 			id,
 			version: DASHCOMMERCE_VERSION,
-			capabilities: [
-				"content:read",
-				"content:write",
-				"media:read",
-				"users:read",
-				"network:request",
-				"email:send",
-			],
+			capabilities: capabilitiesFor(emdashVersion),
 			allowedHosts,
 			// Lets createPlugin run the version and shipped-patch check at init.
 			...(emdashVersion ? { emdashVersion } : {}),
