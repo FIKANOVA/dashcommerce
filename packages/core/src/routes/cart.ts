@@ -38,6 +38,7 @@ import { getCart, getOrCreate, newCart, save, switchCurrency } from "../cart/sto
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
 import { regionCode, regionLabel, regionName } from "../data/regions";
+import { COMING_SOON, isComingSoon } from "../products/coming-soon";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { isVariantOfProduct } from "../products/variant-guard";
@@ -458,6 +459,9 @@ export const cartRoutes = {
 			// downstream read.
 			const fields = normalizeProductFields(product.data as Record<string, unknown>);
 
+			if (await isComingSoon(ctx, fields)) {
+				return jsonResponse(COMING_SOON, withSessionCookie(setCookie, { status: 409 }));
+			}
 			if (fields.vendorId) {
 				const vendor = await getVendor(ctx, fields.vendorId);
 				if (await vendorSellBlock(ctx, vendor, requiresShipping(fields))) {

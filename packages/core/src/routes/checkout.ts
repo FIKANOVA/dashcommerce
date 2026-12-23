@@ -44,6 +44,7 @@ import {
 	resolveProvider,
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
+import { isComingSoon } from "../products/coming-soon";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { requiresShipping } from "../products/types";
@@ -143,6 +144,10 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 			continue;
 		}
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
+		if (await isComingSoon(ctx, fields)) {
+			errors.push({ lineId: line.lineId, productId: line.productId, reason: "not on sale yet" });
+			continue;
+		}
 		if (fields.vendorId) {
 			// Asked again here: the vendor may have been suspended, or lost their
 			// payout account or shipping rules, after the item went into the cart.

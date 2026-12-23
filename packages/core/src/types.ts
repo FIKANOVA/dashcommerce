@@ -95,6 +95,8 @@ export interface ProductFields {
 	featured: boolean;
 	isDownloadable: boolean;
 	isVirtual: boolean;
+	/** Announced but not on sale: cart, checkout and counter refuse it. */
+	comingSoon?: boolean;
 	downloadableFiles?: DownloadableFile[];
 	vendorId?: string;
 	subscriptionConfig?: SubscriptionConfig;
