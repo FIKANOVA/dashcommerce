@@ -50,6 +50,7 @@ import { counterRoutes } from "./routes/counter";
 import { customerPortalRoutes } from "./routes/customer-portal";
 import { downloadsRoutes } from "./routes/downloads";
 import { extensionApiRoutes } from "./routes/extension-api";
+import { importRoutes } from "./routes/import";
 import { ordersPublicRoutes } from "./routes/orders-public";
 import { productsPublicRoutes } from "./routes/products-public";
 import { reviewsPublicRoutes } from "./routes/reviews-public";
@@ -126,6 +127,7 @@ export const ROUTES = {
 	...skinsRoutes,
 	...adminApiRoutes,
 	...counterRoutes,
+	...importRoutes,
 } as unknown as Record<string, CommerceRouteEntry>;
 
 /**
