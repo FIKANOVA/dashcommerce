@@ -100,6 +100,8 @@ export function normalizeProductFields(raw: RawFields): ProductFields {
 		isVirtual: readBool(raw.is_virtual),
 	};
 
+	if (readBool(raw.coming_soon)) fields.comingSoon = true;
+
 	const downloadableFiles = readJson<ProductFields["downloadableFiles"]>(
 		raw.downloadable_files,
 	);
