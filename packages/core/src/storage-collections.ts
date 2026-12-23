@@ -106,6 +106,10 @@ export const DASHCOMMERCE_STORAGE: StorageConfig = {
 		indexes: ["vendorId", "createdAt"],
 		uniqueIndexes: ["stripePayoutId"],
 	},
+	// Read by id (`${orderId}:${vendorId}`) only. See `vendors/repayments.ts`.
+	vendor_repayments: {
+		indexes: [],
+	},
 	inventory_ledger: {
 		indexes: ["productId", "variantId", "orderId", "createdAt"],
 	},

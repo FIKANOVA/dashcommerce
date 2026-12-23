@@ -91,6 +91,11 @@ export function makeRouteContext(
 					async get(id: string) {
 						return col.get(id) ?? null;
 					},
+					async getMany(ids: string[]) {
+						return new Map(
+							ids.flatMap((id) => (col.has(id) ? [[id, col.get(id) as Row] as const] : [])),
+						);
+					},
 					async put(id: string, data: Row) {
 						for (const field of uniqueIndexes(prop)) {
 							if (data[field] === undefined || data[field] === null) continue;

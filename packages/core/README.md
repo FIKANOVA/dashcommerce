@@ -322,6 +322,8 @@ POST   /admin/stripe/ping                 Live-key sanity check
 POST   /admin/payments/check-connection   Same check for another provider ({ providerId })
 GET    /admin/orders, /admin/orders/:id   Order list + detail
 POST   /admin/orders/:id/refund           Full or partial refund
+POST   /admin/orders/vendor-repayment      What a vendor owes after a refund `{ vendorId, owed?, repaid? }`, minor units
+GET    /admin/vendors/repayments          Every open vendor debt
 PATCH  /admin/orders/:id/status           Transition order status (triggers review-request etc.)
 POST   /admin/stock/set                   Set live on-hand for a product or variant `{ productId, variantId?, quantity }`
 GET    /admin/customers …                 Customer CRUD
@@ -341,14 +343,14 @@ GET    /admin/reports/mrr                 Active subscription MRR by currency
 
 ### Plugin storage collections
 
-25 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
+26 collections declared in [`storage-collections.ts`](./src/storage-collections.ts):
 
 ```
 orders · order_items · refunds · refund_dispatches · abandoned_cart_reminders
 customers · customer_addresses · product_variants
 coupons · coupon_usage · shipping_zones · shipping_methods · shipping_classes
 tax_rates · subscriptions · subscription_invoices · reviews · review_summaries
-vendors · vendor_payouts · inventory_ledger · stock_levels · download_grants
+vendors · vendor_payouts · vendor_repayments · inventory_ledger · stock_levels · download_grants
 stripe_events · integration_events
 ```
 
@@ -423,7 +425,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Tax (mode + flat rate + rate table + Stripe Tax status). In the rate table, rates at different priorities add up; at the same priority only the most specific match applies (postcode, then region, then country)
 - Subscriptions (list, detail, pause/resume, invoice history)
 - Reviews (moderation queue, bulk approve/reject)
-- Vendors (invite, onboarding status, whether each vendor is selling and why not, shipping rules, settings link, payout history)
+- Vendors (invite, onboarding status, whether each vendor is selling and why not, shipping rules, settings link, payout history, what vendors owe the shop after refunds)
 - Menus (storefront nav editor, nested up to 4 levels)
 - Reports (revenue + top products + top customers + MRR)
 - Appearance (storefront skins: activate, preview, upload, delete)
@@ -446,7 +448,7 @@ EmDash refuses a private plugin route to anyone without the route's `permission`
 
 Editors can still change things that affect what customers pay: they create and edit coupons, shipping rates and tax rates, change the tax mode, flat tax rate and currencies in Settings, and set an order to processing, on hold, completed or cancelled. None of these moves money at the provider; cancelling changes the order's status only. `POST /admin/stock/set` writes live on-hand in `stock_levels` plus a ledger entry. Publishing the same `stock_quantity` again is a no-op in EmDash, so this is how a merchant restocks back to the published baseline.
 
-Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/settings-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/stripe/ping` and `/admin/payments/check-connection`. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
+Routes that are Admin-only throughout declare no permission, so EmDash refuses Editors before DashCommerce runs: `/admin/orders/refund`, `/admin/orders/vendor-repayment`, `/admin/subscriptions/action`, `/admin/vendors/onboard-link`, `/admin/vendors/settings-link`, `/admin/vendors/payout-account` and its `/resolve`, `/admin/vendors/refresh`, `/admin/vendors/payouts`, `/admin/vendors/repayments`, `/admin/stripe/ping` and `/admin/payments/check-connection`. EmDash 0.37 has no route permissions, so there only Admins reach any admin route.
 
 A call with no signed-in user is refused. The order detail and settings responses carry `canRefund` and `_canManagePayments`, so the admin shows non-admins a short note instead of the refund form and greys out the payment cards.
 

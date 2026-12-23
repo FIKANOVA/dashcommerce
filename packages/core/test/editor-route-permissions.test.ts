@@ -61,6 +61,7 @@ const EDITOR_ROUTES = [
 const ADMIN_ONLY_ROUTES = [
 	"admin/orders/refund",
 	"admin/orders/refund-hold/discard",
+	"admin/orders/vendor-repayment",
 	"admin/subscriptions/action",
 	"admin/subscription-invoice/refunds",
 	"admin/vendors/onboard-link",
@@ -69,6 +70,7 @@ const ADMIN_ONLY_ROUTES = [
 	"admin/vendors/payout-account/resolve",
 	"admin/vendors/refresh",
 	"admin/vendors/payouts",
+	"admin/vendors/repayments",
 	"admin/vendor-applications/approve",
 	"admin/vendor-applications/decline",
 	"admin/vendor-applications/item",

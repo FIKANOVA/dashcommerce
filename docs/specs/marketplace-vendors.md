@@ -138,6 +138,15 @@ Each vendor is emailed their part of a new order: their lines, the ship-to addre
 
 A refund comes out of the seller whose items are refunded. On a destination charge that is the transfer reversal in #210. On a multi-seller order the refund names the seller, and core reverses that seller's transfer and the matching share of the platform fee.
 
+**Providers that don't take the vendor's share back.** Paystack and Flutterwave refund from the platform's balance and the vendor keeps their share. The platform claims it back outside DashCommerce, which keeps the record and moves no money:
+
+- When the whole order is refunded, each vendor owes the `vendorAmount` they were paid. For part of an order an Admin says how much, because a refund names an amount and not the items it is for. Until then the amount is unknown, not zero.
+- A later refund makes an amount out of date, so the Admin is asked again. A refund the provider fails clears the debt.
+- A lost dispute counts as a refund. So does an order an Admin marks refunded by hand after refunding it in the provider's dashboard.
+- An Admin records the total repaid so far. It cannot be more than what is owed, and what is owed cannot be more than the vendor was paid. Together, vendors cannot owe more than was refunded.
+- The debt is worked out from the order each time. Only what an Admin records is stored, in `vendor_repayments` (row id `<orderId>:<vendorId>`) and not on the order, which refunds and status changes write back whole.
+- Stripe reverses the transfer with the refund, so there is nothing to record. A lost Stripe dispute does not reverse it, and is not covered.
+
 ### 5.4 Tax
 
 The split needs tax per seller.
@@ -157,7 +166,7 @@ A percentage cannot pay a vendor an exact amount when the store's markup is not 
 
 **Coupons.** A coupon on such a line comes out of the platform's part, whoever made the coupon, because the vendor's pay is fixed. That includes coupons a vendor makes on their settings page. `paymentFeePercent` (Settings, Multi-vendor) is the most the payment provider charges. A coupon is refused, in the cart and again at checkout, when it would leave the platform less than that percentage of what the shopper pays for those lines, their delivery and tax included. Left at 0, a coupon may use up the platform's part but never reach the vendor's. A provider's fixed fee per payment is not counted.
 
-**Refunds.** The refund is unchanged: the vendor keeps what they were paid and the order keeps its record of it.
+**Refunds.** The refund is unchanged: the vendor keeps what they were paid and the order keeps its record of it. What they then owe is in §5.3.
 
 **Existing stores.** `defineProductsCollection()` has the field for new stores. An existing store adds a JSON field `vendor_prices` with the widget `dashcommerce:vendor-price-map` to its products collection. Without it, everything is paid by percentage as before.
 
@@ -193,9 +202,10 @@ A full vendor portal (orders, products, statements) is separate work.
 - **Vendors page**: payout country, ready-to-sell state with the reason when not ready, shipping rules, suspend and unsuspend, "send settings link".
 - **Settings**: `vendorPayoutCountries`, and the confirmation in §3.3 when a provider change would stop vendors being ready.
 - **Coupons**: an owner field, Admin-only.
-- **Order detail**: the per-seller table from §5.2 for every provider.
+- **Order detail**: the per-seller table from §5.2 for every provider, and what each vendor owes after a refund (§5.3).
+- **Vendors page, "Owed to the shop"**: every open debt across orders.
 
-Payout country, payout accounts, suspension and coupon ownership stay Admin-only, like the existing vendor payout routes.
+Payout country, payout accounts, suspension, coupon ownership and recording what a vendor owes stay Admin-only, like the existing vendor payout routes.
 
 ## 9. Not in this spec
 

@@ -292,6 +292,7 @@ export type {
 	TaxRate,
 	Vendor,
 	VendorPayout,
+	VendorRepayment,
 	VendorSplit,
 } from "./types";
 

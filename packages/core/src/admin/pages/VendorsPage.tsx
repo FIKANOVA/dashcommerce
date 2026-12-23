@@ -39,6 +39,7 @@ import { T } from "../theme";
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
 import { TabBar, TabPanel } from "../ui/Tabs";
+import { OpenRepaymentsCard } from "./OpenRepaymentsCard";
 import { VendorApplicationsCard } from "./VendorApplicationsCard";
 
 /** A vendor as `GET admin/vendors` lists them. */
@@ -101,7 +102,7 @@ interface SettingsGateState {
 
 type PageState = "loading" | "disabled" | "ready" | "error";
 
-type VendorsTab = "vendors" | "applications" | "add";
+type VendorsTab = "vendors" | "applications" | "owed" | "add";
 
 export function VendorsPage() {
 	const api = usePluginAPI();
@@ -327,6 +328,7 @@ export function VendorsPage() {
 						label:
 							applicationsPending > 0 ? `Applications (${applicationsPending})` : "Applications",
 					},
+					...(gate?.canManagePayments ? [{ id: "owed" as const, label: "Owed to the shop" }] : []),
 					...(canAdd ? [{ id: "add" as const, label: "Add a vendor" }] : []),
 				]}
 			/>
@@ -571,6 +573,11 @@ export function VendorsPage() {
 					}}
 				/>
 			</TabPanel>
+			{gate?.canManagePayments && (
+				<TabPanel idPrefix="dc-vendors" id="owed" active={tab}>
+					<OpenRepaymentsCard />
+				</TabPanel>
+			)}
 			{canAdd && (
 				<TabPanel idPrefix="dc-vendors" id="add" active={tab}>
 					{gate?.connectEnabled ? (

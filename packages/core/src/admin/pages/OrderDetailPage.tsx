@@ -38,7 +38,9 @@ import type {
 	Refund,
 	SellerSplit,
 } from "../../types";
+import type { VendorDebt } from "../../vendors/repayments";
 import { T } from "../theme";
+import { VendorRepaymentsCard } from "./VendorRepaymentsCard";
 
 /** Stable id for one refund attempt, so a retry after a timeout is idempotent. */
 function newRefundRequestId(): string {
@@ -269,6 +271,8 @@ interface OrderDetail {
 	canRefund?: boolean;
 	/** Names of the vendors on the order, by id. */
 	vendorNames?: Record<string, string>;
+	/** What vendors owe the shop after refunds on this order. */
+	vendorDebts?: VendorDebt[];
 	/** A refund whose outcome isn't confirmed yet; no other refund until it is. */
 	unconfirmedRefund?: UnconfirmedRefund | null;
 	/** Set when this order is a late duplicate payment and the first order still exists. */
@@ -351,6 +355,13 @@ export function OrderDetailPage() {
 				/>
 			)}
 			<RefundHistoryCard refunds={refunds} />
+			<VendorRepaymentsCard
+				orderId={order.id}
+				debts={data.vendorDebts ?? []}
+				vendorNames={data.vendorNames ?? {}}
+				canEdit={canRefund !== false}
+				onSaved={reload}
+			/>
 		</div>
 	);
 }

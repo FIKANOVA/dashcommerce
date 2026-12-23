@@ -270,8 +270,13 @@ export type PaymentStatus = "pending" | "paid" | "failed" | "refunded" | "partia
 /** Where an order was taken: the online shop or a counter sale. */
 export type OrderChannel = "online" | "in_person";
 
-/** What an admin recorded about a vendor's debt on a refunded order. Minor units, order currency. */
+/**
+ * What an admin recorded about a vendor's debt on a refunded order. Minor
+ * units, order currency. See `vendors/repayments.ts`.
+ */
 export interface VendorRepayment {
+	orderId: string;
+	vendorId: string;
 	/** What the vendor owes, when an admin said so. */
 	owed?: number;
 	/** The order's refunded total when `owed` was said. A later refund makes it out of date. */
@@ -402,8 +407,6 @@ export interface Order {
 	vendorSplits?: VendorSplit[];
 	/** What each seller was due when the payment was started. Set when a vendor has lines. */
 	sellerSplits?: SellerSplit[];
-	/** What each vendor owes the shop after refunds, by vendor id. See `vendors/repayments.ts`. */
-	vendorRepayments?: Record<string, VendorRepayment>;
 	/** Checkout sent split allocations to the payment provider. */
 	providerSplitRequested?: boolean;
 	/** Provider-reported settlement of a split payment, for reconciliation. */

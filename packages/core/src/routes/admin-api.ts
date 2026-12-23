@@ -123,6 +123,12 @@ import {
 	POSTCODE_MAX_ENTRIES,
 } from "../shipping/postcodes";
 import { syncPayoutsFromStripe } from "../vendors/payouts";
+import {
+	openRepayments,
+	orderVendorDebts,
+	saveRepayment,
+	type VendorRepaymentInput,
+} from "../vendors/repayments";
 import { EDITOR_ROUTE_PERMISSION } from "./route-permissions";
 import { adminVariantRoutes } from "./admin-variants";
 
@@ -522,6 +528,7 @@ async function getOrderDetail(
 		refunds,
 		canRefund,
 		vendorNames,
+		vendorDebts: await orderVendorDebts(ctx, { ...order, id: orderId }),
 		unconfirmedRefund: await loadUnconfirmedRefund(ctx, orderId),
 		...(duplicateOf ? { duplicateOf } : {}),
 	});
@@ -697,6 +704,29 @@ async function discardRefundHold(
 		userId: (routeCtx as { user?: { id?: string } }).user?.id,
 	});
 	return json({ unconfirmedRefund: null });
+}
+
+async function postVendorRepayment(
+	ctx: PluginContext,
+	orderId: string,
+	routeCtx: RouteContext,
+): Promise<Response> {
+	const order = await storeOf<Order>(ctx, "orders").get(orderId);
+	if (!order) return json({ error: "Order not found" }, 404);
+	const input = (routeCtx.input ?? {}) as VendorRepaymentInput;
+	const result = await saveRepayment(ctx, { ...order, id: orderId }, input);
+	if ("error" in result) {
+		return json({ error: { code: "INVALID_REPAYMENT", message: result.error } }, 400);
+	}
+	const { vendorId, owed, repaid } = result.repayment;
+	ctx.log.info("Vendor repayment recorded", {
+		orderId,
+		vendorId,
+		owed,
+		repaid,
+		userId: routeCtx.user?.id,
+	});
+	return json({ vendorDebts: result.vendorDebts });
 }
 
 const REFUNDED_STATUSES: ReadonlySet<Order["status"]> = new Set<Order["status"]>([
@@ -2932,6 +2962,16 @@ export const adminApiRoutes = {
 			return discardRefundHold(ctx, id, routeCtx);
 		},
 	},
+	"admin/orders/vendor-repayment": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can record what a vendor owes.");
+			if (routeCtx.request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+			const ctx = getCtx(routeCtx, _c);
+			const id = queryOrPath(routeCtx.request, "id", "orders");
+			if (!id) return json({ error: "Missing order id" }, 400);
+			return postVendorRepayment(ctx, id, routeCtx);
+		},
+	},
 	"admin/orders/status": {
 		permission: EDITOR_ROUTE_PERMISSION,
 		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
@@ -3239,6 +3279,12 @@ export const adminApiRoutes = {
 			const id = queryOrPath(routeCtx.request, "id", "vendors");
 			if (!id) return json({ error: "Missing vendor id" }, 400);
 			return getVendorPayouts(ctx, id, routeCtx.request);
+		},
+	},
+	"admin/vendors/repayments": {
+		handler: async (routeCtx: RouteContext, _c?: PluginContext) => {
+			if (!isAdmin(routeCtx)) return adminOnly("Only an admin can see what vendors owe.");
+			return json({ items: await openRepayments(getCtx(routeCtx, _c)) });
 		},
 	},
 	"admin/vendor-applications": {
