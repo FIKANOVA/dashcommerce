@@ -773,6 +773,23 @@ function isActive(href: string | undefined): boolean {
       font-size: clamp(.75rem, 4vw, 1.15rem);
     }
     .header-row .logo :global(.site-logo-img) { max-width: 100%; }
+    /* The count sits in the cart button's corner, so a filled cart takes no
+       more room from the name than an empty one. */
+    .header-actions :global(.dc-cart-trigger) {
+      position: relative;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0;
+    }
+    .header-actions :global(.dc-cart-trigger__count) {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      font-size: .65rem;
+      font-weight: 700;
+      line-height: 1;
+    }
   }
 
   @media (max-width: 359px) {
