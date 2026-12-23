@@ -31,7 +31,9 @@ export const PRODUCTS_COLLECTION_SLUG = "products";
 export class ProductValidationError extends Error {
 	constructor(message: string) {
 		super(message);
-		this.name = "ProductValidationError";
+		// The name EmDash looks for to show the message to the editor. Any other
+		// error reads "A plugin hook failed while saving content".
+		this.name = "ContentSaveRejectedError";
 	}
 }
 

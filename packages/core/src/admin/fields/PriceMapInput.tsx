@@ -229,7 +229,7 @@ export function PriceMapEditor({
 			description={
 				field?.help ??
 				(forVendor
-					? "What the vendor is paid for each one sold. Leave empty to pay by percentage."
+					? "What the vendor is paid for each one sold. The shop keeps the rest of the price. Leave empty to pay by percentage. Shoppers never see it."
 					: "Set a price for each currency you accept, e.g. 19.99.")
 			}
 			{...(field?.required ? { required: true } : {})}

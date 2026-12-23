@@ -115,7 +115,8 @@ function store(
 			},
 		};
 	};
-	for (const id of ["v1", "v2"]) getCol("vendors").set(id, vendor(id, options.shipping ?? 0) as never);
+	for (const id of ["v1", "v2"])
+		getCol("vendors").set(id, vendor(id, options.shipping ?? 0) as never);
 	getCol("shipping_zones").set("ke", { name: "Kenya", order: 0, locations: [{ country: "KE" }] });
 	getCol("shipping_methods").set("courier", {
 		title: "Courier",
@@ -237,7 +238,10 @@ describe("a vendor price pays the vendor exactly that", () => {
 	});
 
 	it("counts every unit, and adds the vendor's delivery on top", async () => {
-		const s = store({ mug: { price: 54_000, vendorId: "v1", vendorPrice: 49_000 } }, { shipping: 30_000 });
+		const s = store(
+			{ mug: { price: 54_000, vendorId: "v1", vendorPrice: 49_000 } },
+			{ shipping: 30_000 },
+		);
 		await s.fill(["mug", 3]);
 
 		await s.checkout();
@@ -356,19 +360,22 @@ describe("coupons on a line with a vendor price", () => {
 		{ off: 7_263, status: 409 },
 		// 3.8% of (132,000 − 7,259) is 4,740.158: 4,741 has to be left, and is.
 		{ off: 7_259, status: 200 },
-	])("may take $off off when the shop must keep a 3.8% payment fee: $status", async ({ off, status }) => {
-		const s = store(mug, { feePercent: 3.8 });
-		await s.fill(["mug"]);
+	])(
+		"may take $off off when the shop must keep a 3.8% payment fee: $status",
+		async ({ off, status }) => {
+			const s = store(mug, { feePercent: 3.8 });
+			await s.fill(["mug"]);
 
-		const applied = await s.coupon("fixed_cart", off);
+			const applied = await s.coupon("fixed_cart", off);
 
-		expect(applied.status).toBe(status);
-		if (status === 409) {
-			expect(applied.body.error).toBe(
-				"This coupon takes too much off the items in your cart. Remove it, or try another.",
-			);
-		}
-	});
+			expect(applied.status).toBe(status);
+			if (status === 409) {
+				expect(applied.body.error).toBe(
+					"This coupon takes too much off the items in your cart. Remove it, or try another.",
+				);
+			}
+		},
+	);
 
 	it("counts the payment fee on delivery too", async () => {
 		const s = store(mug, { feePercent: 3.8, shipping: 60_000 });
@@ -416,7 +423,10 @@ describe("coupons on a line with a vendor price", () => {
 	});
 
 	it("does not stop a sale without a coupon when the fee is more than the shop's part", async () => {
-		const s = store({ mug: { price: 54_000, vendorId: "v1", vendorPrice: 53_000 } }, { feePercent: 3.8 });
+		const s = store(
+			{ mug: { price: 54_000, vendorId: "v1", vendorPrice: 53_000 } },
+			{ feePercent: 3.8 },
+		);
 		await s.fill(["mug"]);
 
 		expect((await s.checkout()).status).toBe(200);
@@ -437,24 +447,28 @@ describe("refunds", () => {
 	it.each([
 		{ name: "all of it", amount: 54_000, status: "refunded" },
 		{ name: "part of it", amount: 20_000, status: "partially-refunded" },
-	])("give the shopper back $name from the shop, and keep what the vendor was paid", async ({
-		amount,
-		status,
-	}) => {
-		const s = store({ mug: { price: 54_000, vendorId: "v1", vendorPrice: 49_000 } });
-		await s.fill(["mug"]);
-		const session = await s.checkout();
-		const order = await s.pay(session.body.orderDraftId, 54_000);
-		const before = order.sellerSplits;
-		expect(before?.[0]?.vendorAmount).toEqual(kes(49_000));
+	])(
+		"give the shopper back $name from the shop, and keep what the vendor was paid",
+		async ({ amount, status }) => {
+			const s = store({ mug: { price: 54_000, vendorId: "v1", vendorPrice: 49_000 } });
+			await s.fill(["mug"]);
+			const session = await s.checkout();
+			const order = await s.pay(session.body.orderDraftId, 54_000);
+			const before = order.sellerSplits;
+			expect(before?.[0]?.vendorAmount).toEqual(kes(49_000));
 
-		await refundOrder(s.ctx, { orderId: order.id, amount: kes(amount), idempotencyKey: "refund-1" });
+			await refundOrder(s.ctx, {
+				orderId: order.id,
+				amount: kes(amount),
+				idempotencyKey: "refund-1",
+			});
 
-		expect(s.refunds.map((r) => r.amount)).toEqual([amount]);
-		const after = s.getCol("orders").get(order.id) as unknown as Order;
-		expect(after.status).toBe(status as Order["status"]);
-		expect(after.sellerSplits).toEqual(before);
-	});
+			expect(s.refunds.map((r) => r.amount)).toEqual([amount]);
+			const after = s.getCol("orders").get(order.id) as unknown as Order;
+			expect(after.status).toBe(status as Order["status"]);
+			expect(after.sellerSplits).toEqual(before);
+		},
+	);
 });
 
 describe("shoppers never see a vendor price", () => {
@@ -503,12 +517,20 @@ describe("saving a vendor price", () => {
 	});
 
 	const save = (content: Record<string, unknown>) =>
-		productBeforeSave({ collection: "products", content, isNew: false } as never, {} as PluginContext);
+		productBeforeSave(
+			{ collection: "products", content, isNew: false } as never,
+			{} as PluginContext,
+		);
 
 	it("refuses one above the product's price, in the fields EmDash sends", async () => {
 		const prices = { KES: { amount: 54_000 } };
 		await expect(save({ prices, vendor_prices: { KES: { amount: 60_000 } } })).rejects.toThrow(
 			/more than the price/,
+		);
+		// EmDash shows the editor the message of an error with this name only.
+		await expect(save({ prices, vendor_prices: { KES: { amount: 0 } } })).rejects.toHaveProperty(
+			"name",
+			"ContentSaveRejectedError",
 		);
 		await save({ prices, vendor_prices: { KES: { amount: 49_000 } } });
 		await save({ prices, vendor_prices: null });

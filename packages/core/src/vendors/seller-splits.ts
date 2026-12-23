@@ -254,7 +254,8 @@ export async function computeSellerSplits(
 		if (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 100) {
 			throw new Error(`Vendor ${vendor.name} has an invalid platform fee percentage`);
 		}
-		const platformFee = pct(money(currency, seller.byPercent ?? 0), feePercent).amount + seller.margin;
+		const platformFee =
+			pct(money(currency, seller.byPercent ?? 0), feePercent).amount + seller.margin;
 		const vendorAmount = part - platformFee;
 		if (!Number.isSafeInteger(vendorAmount) || vendorAmount <= 0) {
 			throw new Error(

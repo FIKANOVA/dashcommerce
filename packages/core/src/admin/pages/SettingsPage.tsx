@@ -107,7 +107,8 @@ const GROUPS: GroupSpec[] = [
 	{
 		id: "vendors",
 		title: "Vendors",
-		description: "How sellers join from the Sell with us page, and what coupons may take off their items.",
+		description:
+			"How sellers join from the Sell with us page, and what coupons may take off their items.",
 	},
 	{
 		id: "extensions",
