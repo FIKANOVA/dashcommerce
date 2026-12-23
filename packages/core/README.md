@@ -324,6 +324,9 @@ GET    /admin/orders, /admin/orders/:id   Order list + detail
 POST   /admin/orders/:id/refund           Full or partial refund
 PATCH  /admin/orders/:id/status           Transition order status (triggers review-request etc.)
 POST   /admin/stock/set                   Set live on-hand for a product or variant `{ productId, variantId?, quantity }`
+POST   /admin/import/preview              Read a sheet (raw .xlsx or .csv body, settings in the query) and check it; saves nothing
+POST   /admin/import/apply                Save up to 10 previewed rows as drafts `{ settings, rows }`
+GET    /admin/import/settings?vendorId=   The settings last used for a vendor, or for the store's own products
 GET    /admin/customers …                 Customer CRUD
 GET    /admin/reports/revenue             Range-sliced revenue with comparison
 GET    /admin/reports/top-products        Best sellers by qty or revenue
@@ -419,6 +422,7 @@ React pages served at `/_emdash/admin/plugins/dashcommerce/*`:
 - Customers (list, detail, order history)
 - Coupons (CRUD + usage reports)
 - Variants (sizes, colours and other option combinations on a product)
+- Import products (an Excel or CSV sheet becomes draft products; see "Importing products" below)
 - Shipping (zones + methods + classes)
 - Tax (mode + flat rate + rate table + Stripe Tax status). In the rate table, rates at different priorities add up; at the same priority only the most specific match applies (postcode, then region, then country)
 - Subscriptions (list, detail, pause/resume, invoice history)
@@ -453,6 +457,32 @@ A call with no signed-in user is refused. The order detail and settings response
 The admin follows the EmDash admin's light or dark mode: its colours come from EmDash's theme tokens, with light fallbacks for hosts without them. It uses CSS `color-mix()`, so it needs a browser from 2023 or later (Chrome 111, Safari 16.2, Firefox 113).
 
 To restyle it, set any of these CSS variables in your admin: `--dc-card-bg`, `--dc-card-fg`, `--dc-text-muted`, `--dc-text-subtle`, `--dc-label`, `--dc-input-bg`, `--dc-input-fg`, `--dc-border`, `--dc-hairline`. Status badges, destructive buttons, dialog backdrops and shadows use fixed colours that read the same in both modes.
+
+### Importing products
+
+**Import products** in the admin turns an Excel (`.xlsx`) or CSV sheet into draft products: up to 200 rows and 2 MB, one row per product. It needs EmDash 1.1 or later and is for Admins only.
+
+1. Upload the pictures to the media library, then download the template and fill it in. Extra columns are ignored and named in the preview.
+2. Choose the vendor, if any, and the pricing: a markup, a smallest markup and a payment fee. They are remembered for next time.
+3. Check the preview. It lists every price that would change and every row with a problem, and saves nothing.
+4. Import. Good rows are saved and rows with a problem are left out.
+
+| Column | Notes |
+|---|---|
+| `sku` | Needed on every row. A SKU already in the store updates that product; capitals make no difference |
+| `name` | Needed for a new product |
+| `vendor_list_price` | What the vendor charges. Needed when a vendor is chosen |
+| `shop_price` | Needed for the store's own products. With a vendor, it replaces the worked-out price and is kept exactly as typed |
+| `description` | Plain text; a blank line starts a new paragraph |
+| `category` | The name or slug of a category that exists. Refused on a published product, where it would show at once |
+| `stock`, `weight_grams` | Whole numbers. A new product without `stock` does not track stock |
+| `picture` | The file name of a picture in the media library. New products only |
+
+With a vendor, the shop price is the list price plus the markup (or the smallest markup if that is more), and the vendor price is the list price less the payment fee on the shop price. Both are rounded to the nearest whole unit. With a 20% markup and a 2.5% fee, a list price of 1,000 sells at 1,200 and pays the vendor 970.
+
+New products are drafts, and changes to a published product wait until someone publishes it, so nothing in the store changes during an import. An empty cell leaves that detail alone. Uploading the same sheet again is safe: rows already saved show as unchanged. `apply` works every price out again and refuses a row whose price differs from the preview, or whose product was edited since.
+
+On EmDash 1.x the plugin asks for two more permissions for this: `content:revisions:read`, to compare a sheet with changes waiting to be published, and `taxonomies:write`, to put a product in a category. On Cloudflare, one request saves up to 10 rows and makes up to about 300 database queries, plus one for each product with unpublished changes. That fits the Workers Paid limit of 1,000 queries per request but not the Free limit of 50. Products with variants are refused: change those by hand.
 
 ### Counter sales
 
