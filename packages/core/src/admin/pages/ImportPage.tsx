@@ -51,6 +51,16 @@ const SAVE_TIMEOUT_MS = 60_000;
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 const listStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0 };
 const itemStyle: CSSProperties = { padding: "10px 0", borderTop: `1px solid ${T.hairline}` };
+const fileStyle: CSSProperties = {
+	width: "100%",
+	boxSizing: "border-box",
+	padding: "8px 10px",
+	border: `1px solid ${T.border}`,
+	borderRadius: 6,
+	background: T.inputBg,
+	color: T.inputFg,
+	cursor: "pointer",
+};
 const hintStyle: CSSProperties = { margin: "4px 0", color: T.textMuted, fontSize: "0.9em" };
 
 const ACTIONS: Record<ImportRow["action"], { label: string; colour: string }> = {
@@ -417,7 +427,9 @@ export function ImportPage() {
 	const finished = started && !saving && !failure;
 
 	return (
-		<div style={{ display: "grid", gap: 16, color: T.text, minWidth: 0 }}>
+		<div
+			style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 16, color: T.text }}
+		>
 			<Card title={<Heading>1. Fill in a sheet</Heading>}>
 				<p style={{ margin: "0 0 10px" }}>
 					Use one row for each product, up to {MAX_ROWS}. A product already in the shop is found by
@@ -534,7 +546,7 @@ export function ImportPage() {
 							id="dc-import-file"
 							type="file"
 							accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-							style={{ maxWidth: "100%", color: T.text }}
+							style={fileStyle}
 							onChange={(event) => {
 								setFile(event.currentTarget.files?.[0] ?? null);
 								clearPreview();
