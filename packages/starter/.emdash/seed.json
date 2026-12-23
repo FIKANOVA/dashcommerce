@@ -245,6 +245,116 @@
 					"type": "string",
 					"widget": "dashcommerce:vendor-select",
 					"help": "Marketplace vendor whose Stripe Connect account receives funds for this product. Only active when multi-vendor is enabled in Settings."
+				},
+				{
+					"slug": "layout",
+					"label": "Design: layout",
+					"type": "select",
+					"default": "standard",
+					"help": "The visual shown when the product has no photos. Terminal suits agent-ready and software products, grid suits websites, specimen suits brand work, merch suits print-on-demand items.",
+					"options": [
+						{
+							"value": "standard",
+							"label": "Standard"
+						},
+						{
+							"value": "terminal",
+							"label": "Terminal"
+						},
+						{
+							"value": "grid",
+							"label": "Grid"
+						},
+						{
+							"value": "specimen",
+							"label": "Specimen"
+						},
+						{
+							"value": "merch",
+							"label": "Merch"
+						}
+					]
+				},
+				{
+					"slug": "tone",
+					"label": "Design: tone",
+					"type": "select",
+					"default": "auto",
+					"help": "Auto follows the store. Light or dark fixes this product's page to one, with a skin that supports it.",
+					"options": [
+						{
+							"value": "auto",
+							"label": "Auto"
+						},
+						{
+							"value": "light",
+							"label": "Light"
+						},
+						{
+							"value": "dark",
+							"label": "Dark"
+						}
+					]
+				},
+				{
+					"slug": "spec_line",
+					"label": "Design: spec line",
+					"type": "string",
+					"help": "A short line shown in small capitals under the title, such as DASHCOMMERCE · WEBMCP · MULTI-CURRENCY."
+				},
+				{
+					"slug": "story",
+					"label": "Design: story post",
+					"type": "string",
+					"help": "The slug of the journal post that tells this product's story. Adds a Read the story link."
+				},
+				{
+					"slug": "includes",
+					"label": "Details: what you get",
+					"type": "text",
+					"help": "One item per line. Shown as a numbered What you get list."
+				},
+				{
+					"slug": "steps",
+					"label": "Details: how it works",
+					"type": "text",
+					"help": "One step per line, in order. Shown as How it works. Suits service packages."
+				},
+				{
+					"slug": "faq",
+					"label": "Details: questions",
+					"type": "text",
+					"help": "Each question on its own line, its answer on the next line, and a blank line between pairs."
+				},
+				{
+					"slug": "enquiry_label",
+					"label": "Enquiry: button label",
+					"type": "string",
+					"help": "Label for a second button under the price, such as Book a call or Notify me. Needs an enquiry link."
+				},
+				{
+					"slug": "enquiry_url",
+					"label": "Enquiry: link",
+					"type": "url",
+					"help": "Where the second button goes: a booking page, an enquiry form or a mailto: link."
+				},
+				{
+					"slug": "batch_size",
+					"label": "Pre-order: batch size",
+					"type": "integer",
+					"help": "How many pre-orders a print run needs. Shows a progress bar on pre-order items."
+				},
+				{
+					"slug": "batch_filled",
+					"label": "Pre-order: orders so far",
+					"type": "integer",
+					"help": "How many of the batch are ordered so far. Update it as orders come in."
+				},
+				{
+					"slug": "coming_soon",
+					"label": "Coming soon",
+					"type": "boolean",
+					"help": "Show the product without a price or Add to cart, as Coming later. Pair it with a Notify me enquiry link."
 				}
 			],
 			"taxonomies": [
@@ -425,6 +535,13 @@
 					"help": "If set, takes precedence over the gradient. Recommended: 2400×1200, JPG/WebP. Leave empty to use the gradient."
 				},
 				{
+					"slug": "bg_image_dark",
+					"label": "Background image in dark mode",
+					"type": "image",
+					"required": false,
+					"help": "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode."
+				},
+				{
 					"slug": "bg_focal_point",
 					"label": "Image focal point",
 					"type": "string",
@@ -438,6 +555,13 @@
 					"type": "string",
 					"required": false,
 					"help": "If set, overrides both the image and the gradient. Paste a direct MP4/WebM URL, a YouTube link, or a Vimeo link. Leave empty to use the image or gradient instead."
+				},
+				{
+					"slug": "bg_video_url_dark",
+					"label": "Video URL in dark mode",
+					"type": "string",
+					"required": false,
+					"help": "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo."
 				},
 				{
 					"slug": "bg_video_poster",
@@ -544,6 +668,55 @@
 					"type": "portableText",
 					"required": false,
 					"help": "Rich article content — supports headings, paragraphs, lists, quotes, images, and embeds."
+				}
+			]
+		},
+		{
+			"slug": "pages",
+			"label": "Pages",
+			"labelSingular": "Page",
+			"description": "Standalone pages such as About, FAQ and returns. Link to them from the menus.",
+			"icon": "file",
+			"supports": [
+				"drafts",
+				"revisions",
+				"seo",
+				"search"
+			],
+			"urlPattern": "/{slug}",
+			"hasSeo": true,
+			"fields": [
+				{
+					"slug": "title",
+					"label": "Title",
+					"type": "string",
+					"required": true
+				},
+				{
+					"slug": "intro",
+					"label": "Intro",
+					"type": "text",
+					"required": false,
+					"help": "One or two sentences under the title. Also the search description."
+				},
+				{
+					"slug": "body",
+					"label": "Body",
+					"type": "portableText",
+					"required": false
+				},
+				{
+					"slug": "cta_label",
+					"label": "Button label",
+					"type": "string",
+					"required": false,
+					"help": "Optional button under the text. Needs a link too."
+				},
+				{
+					"slug": "cta_href",
+					"label": "Button link",
+					"type": "string",
+					"required": false
 				}
 			]
 		},
@@ -687,6 +860,13 @@
 					"help": "If set, takes precedence over the gradient. Leave empty to use the gradient."
 				},
 				{
+					"slug": "bg_image_dark",
+					"label": "Background image in dark mode",
+					"type": "image",
+					"required": false,
+					"help": "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode."
+				},
+				{
 					"slug": "bg_focal_point",
 					"label": "Image focal point",
 					"type": "string",
@@ -700,6 +880,13 @@
 					"type": "string",
 					"required": false,
 					"help": "If set, overrides both the image and the gradient. Paste a direct MP4/WebM URL, a YouTube link, or a Vimeo link."
+				},
+				{
+					"slug": "bg_video_url_dark",
+					"label": "Video URL in dark mode",
+					"type": "string",
+					"required": false,
+					"help": "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo."
 				},
 				{
 					"slug": "bg_video_poster",
@@ -1088,6 +1275,13 @@
 					"required": false
 				},
 				{
+					"slug": "bg_image_dark",
+					"label": "Background image in dark mode",
+					"type": "image",
+					"required": false,
+					"help": "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode."
+				},
+				{
 					"slug": "bg_focal_point",
 					"label": "Image focal point",
 					"type": "string",
@@ -1101,6 +1295,13 @@
 					"type": "string",
 					"required": false,
 					"help": "MP4/WebM direct URL, YouTube, or Vimeo link."
+				},
+				{
+					"slug": "bg_video_url_dark",
+					"label": "Video URL in dark mode",
+					"type": "string",
+					"required": false,
+					"help": "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo."
 				},
 				{
 					"slug": "bg_video_poster",
@@ -1342,22 +1543,22 @@
 				{
 					"type": "custom",
 					"label": "FAQ",
-					"url": "/shop"
+					"url": "/faq"
 				},
 				{
 					"type": "custom",
 					"label": "Shipping Policy",
-					"url": "/shop"
+					"url": "/shipping"
 				},
 				{
 					"type": "custom",
 					"label": "Returns",
-					"url": "/shop"
+					"url": "/returns"
 				},
 				{
 					"type": "custom",
 					"label": "Contact",
-					"url": "/shop"
+					"url": "/contact"
 				}
 			]
 		},
@@ -1368,12 +1569,12 @@
 				{
 					"type": "custom",
 					"label": "Privacy Policy",
-					"url": "/shop"
+					"url": "/privacy"
 				},
 				{
 					"type": "custom",
 					"label": "Terms of Service",
-					"url": "/shop"
+					"url": "/terms"
 				}
 			]
 		}
@@ -2572,6 +2773,197 @@
 				"taxonomies": {
 					"post_category": [
 						"buying-guides"
+					]
+				}
+			}
+		],
+		"pages": [
+			{
+				"id": "page-about",
+				"slug": "about",
+				"status": "published",
+				"data": {
+					"title": "About",
+					"intro": "A small shop for things worth keeping.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Use this page to say who you are, what you sell and why."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-faq",
+				"slug": "faq",
+				"status": "published",
+				"data": {
+					"title": "FAQ",
+					"intro": "Answers to common questions.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "h2",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "Is this a real shop?"
+								}
+							]
+						},
+						{
+							"_type": "block",
+							"_key": "b-1",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-1",
+									"marks": [],
+									"text": "No. This is a demo, so nothing here is shipped or charged."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-shipping",
+				"slug": "shipping",
+				"status": "published",
+				"data": {
+					"title": "Shipping",
+					"intro": "Where you deliver, how long it takes and what it costs.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Delivery options and costs are shown at checkout."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-returns",
+				"slug": "returns",
+				"status": "published",
+				"data": {
+					"title": "Returns",
+					"intro": "How to send something back.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Replace it with your returns policy."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-contact",
+				"slug": "contact",
+				"status": "published",
+				"data": {
+					"title": "Contact",
+					"intro": "How to reach the shop.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Add your email address, phone number and opening hours."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-privacy",
+				"slug": "privacy",
+				"status": "published",
+				"data": {
+					"title": "Privacy policy",
+					"intro": "What you collect and why.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Replace it with your privacy policy before you open."
+								}
+							]
+						}
+					]
+				}
+			},
+			{
+				"id": "page-terms",
+				"slug": "terms",
+				"status": "published",
+				"data": {
+					"title": "Terms of service",
+					"intro": "The terms customers agree to.",
+					"body": [
+						{
+							"_type": "block",
+							"_key": "b-0",
+							"style": "normal",
+							"markDefs": [],
+							"children": [
+								{
+									"_type": "span",
+									"_key": "s-0",
+									"marks": [],
+									"text": "This is sample text. Replace it with your terms before you open."
+								}
+							]
+						}
 					]
 				}
 			}

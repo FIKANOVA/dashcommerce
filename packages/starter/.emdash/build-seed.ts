@@ -176,6 +176,13 @@ const heroSlidesCollection = {
 			help: "If set, takes precedence over the gradient. Recommended: 2400×1200, JPG/WebP. Leave empty to use the gradient.",
 		},
 		{
+			slug: "bg_image_dark",
+			label: "Background image in dark mode",
+			type: "image",
+			required: false,
+			help: "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode.",
+		},
+		{
 			slug: "bg_focal_point",
 			label: "Image focal point",
 			type: "string",
@@ -189,6 +196,13 @@ const heroSlidesCollection = {
 			type: "string",
 			required: false,
 			help: "If set, overrides both the image and the gradient. Paste a direct MP4/WebM URL, a YouTube link, or a Vimeo link. Leave empty to use the image or gradient instead.",
+		},
+		{
+			slug: "bg_video_url_dark",
+			label: "Video URL in dark mode",
+			type: "string",
+			required: false,
+			help: "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo.",
 		},
 		{
 			slug: "bg_video_poster",
@@ -368,6 +382,105 @@ function ptList(style: "bullet" | "number", items: string[]) {
 		children: [{ _type: "span", _key: ptKey("s"), marks: [], text }],
 	}));
 }
+
+// ── Product design fields ────────────────────────────────────────
+// Optional fields that give each product its own look and detail sections on
+// its page. Core's product schema is untouched: the starter adds them here and
+// reads them in src/lib/product-design.ts.
+const productDesignFields = [
+	{
+		slug: "layout",
+		label: "Design: layout",
+		type: "select",
+		default: "standard",
+		help: "The visual shown when the product has no photos. Terminal suits agent-ready and software products, grid suits websites, specimen suits brand work, merch suits print-on-demand items.",
+		options: [
+			{ value: "standard", label: "Standard" },
+			{ value: "terminal", label: "Terminal" },
+			{ value: "grid", label: "Grid" },
+			{ value: "specimen", label: "Specimen" },
+			{ value: "merch", label: "Merch" },
+		],
+	},
+	{
+		slug: "tone",
+		label: "Design: tone",
+		type: "select",
+		default: "auto",
+		help: "Auto follows the store. Light or dark fixes this product's page to one, with a skin that supports it.",
+		options: [
+			{ value: "auto", label: "Auto" },
+			{ value: "light", label: "Light" },
+			{ value: "dark", label: "Dark" },
+		],
+	},
+	{
+		slug: "spec_line",
+		label: "Design: spec line",
+		type: "string",
+		help: "A short line shown in small capitals under the title, such as DASHCOMMERCE · WEBMCP · MULTI-CURRENCY.",
+	},
+	{
+		slug: "story",
+		label: "Design: story post",
+		type: "string",
+		help: "The slug of the journal post that tells this product's story. Adds a Read the story link.",
+	},
+	{
+		slug: "includes",
+		label: "Details: what you get",
+		type: "text",
+		help: "One item per line. Shown as a numbered What you get list.",
+	},
+	{
+		slug: "steps",
+		label: "Details: how it works",
+		type: "text",
+		help: "One step per line, in order. Shown as How it works. Suits service packages.",
+	},
+	{
+		slug: "faq",
+		label: "Details: questions",
+		type: "text",
+		help: "Each question on its own line, its answer on the next line, and a blank line between pairs.",
+	},
+	{
+		slug: "enquiry_label",
+		label: "Enquiry: button label",
+		type: "string",
+		help: "Label for a second button under the price, such as Book a call or Notify me. Needs an enquiry link.",
+	},
+	{
+		slug: "enquiry_url",
+		label: "Enquiry: link",
+		type: "url",
+		help: "Where the second button goes: a booking page, an enquiry form or a mailto: link.",
+	},
+	{
+		slug: "batch_size",
+		label: "Pre-order: batch size",
+		type: "integer",
+		help: "How many pre-orders a print run needs. Shows a progress bar on pre-order items.",
+	},
+	{
+		slug: "batch_filled",
+		label: "Pre-order: orders so far",
+		type: "integer",
+		help: "How many of the batch are ordered so far. Update it as orders come in.",
+	},
+	{
+		slug: "coming_soon",
+		label: "Coming soon",
+		type: "boolean",
+		help: "Show the product without a price or Add to cart, as Coming later. Pair it with a Notify me enquiry link.",
+	},
+];
+
+const baseProducts = defineProductsCollection();
+const productsCollection = {
+	...baseProducts,
+	fields: [...baseProducts.fields, ...productDesignFields],
+};
 
 // ── Demo posts ───────────────────────────────────────────────────────────────
 interface DemoPost {
@@ -746,6 +859,13 @@ const bannersCollection = {
 			help: "If set, takes precedence over the gradient. Leave empty to use the gradient.",
 		},
 		{
+			slug: "bg_image_dark",
+			label: "Background image in dark mode",
+			type: "image",
+			required: false,
+			help: "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode.",
+		},
+		{
 			slug: "bg_focal_point",
 			label: "Image focal point",
 			type: "string",
@@ -759,6 +879,13 @@ const bannersCollection = {
 			type: "string",
 			required: false,
 			help: "If set, overrides both the image and the gradient. Paste a direct MP4/WebM URL, a YouTube link, or a Vimeo link.",
+		},
+		{
+			slug: "bg_video_url_dark",
+			label: "Video URL in dark mode",
+			type: "string",
+			required: false,
+			help: "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo.",
 		},
 		{
 			slug: "bg_video_poster",
@@ -1163,6 +1290,13 @@ const sectionHeadersCollection = {
 			required: false,
 		},
 		{
+			slug: "bg_image_dark",
+			label: "Background image in dark mode",
+			type: "image",
+			required: false,
+			help: "Optional. Replaces the background image or video poster while a shopper is in dark mode. Used only when the active skin has a dark mode.",
+		},
+		{
 			slug: "bg_focal_point",
 			label: "Image focal point",
 			type: "string",
@@ -1176,6 +1310,13 @@ const sectionHeadersCollection = {
 			type: "string",
 			required: false,
 			help: "MP4/WebM direct URL, YouTube, or Vimeo link.",
+		},
+		{
+			slug: "bg_video_url_dark",
+			label: "Video URL in dark mode",
+			type: "string",
+			required: false,
+			help: "Optional. A direct MP4/WebM URL that replaces the video while a shopper is in dark mode. Works with direct video files, not YouTube or Vimeo.",
 		},
 		{
 			slug: "bg_video_poster",
@@ -1715,10 +1856,10 @@ const footerHelpMenu = {
 	name: "footer-help",
 	label: "Footer · Help column",
 	items: [
-		{ type: "custom", label: "FAQ", url: "/shop" },
-		{ type: "custom", label: "Shipping Policy", url: "/shop" },
-		{ type: "custom", label: "Returns", url: "/shop" },
-		{ type: "custom", label: "Contact", url: "/shop" },
+		{ type: "custom", label: "FAQ", url: "/faq" },
+		{ type: "custom", label: "Shipping Policy", url: "/shipping" },
+		{ type: "custom", label: "Returns", url: "/returns" },
+		{ type: "custom", label: "Contact", url: "/contact" },
 	],
 };
 
@@ -1726,10 +1867,110 @@ const footerLegalMenu = {
 	name: "footer-legal",
 	label: "Footer · Legal (bottom bar)",
 	items: [
-		{ type: "custom", label: "Privacy Policy", url: "/shop" },
-		{ type: "custom", label: "Terms of Service", url: "/shop" },
+		{ type: "custom", label: "Privacy Policy", url: "/privacy" },
+		{ type: "custom", label: "Terms of Service", url: "/terms" },
 	],
 };
+
+/**
+ * The shop's own pages (About, FAQ, delivery and returns, legal), shown at
+ * `/{slug}` by src/pages/[slug].astro.
+ */
+const pagesCollection = {
+	slug: "pages",
+	label: "Pages",
+	labelSingular: "Page",
+	description: "Standalone pages such as About, FAQ and returns. Link to them from the menus.",
+	icon: "file",
+	supports: ["drafts", "revisions", "seo", "search"],
+	urlPattern: "/{slug}",
+	hasSeo: true,
+	fields: [
+		{ slug: "title", label: "Title", type: "string", required: true },
+		{
+			slug: "intro",
+			label: "Intro",
+			type: "text",
+			required: false,
+			help: "One or two sentences under the title. Also the search description.",
+		},
+		{ slug: "body", label: "Body", type: "portableText", required: false },
+		{
+			slug: "cta_label",
+			label: "Button label",
+			type: "string",
+			required: false,
+			help: "Optional button under the text. Needs a link too.",
+		},
+		{ slug: "cta_href", label: "Button link", type: "string", required: false },
+	],
+};
+
+/** Portable Text from plain lines; a line starting "## " is a heading. */
+function pageBody(...lines: string[]) {
+	return lines.map((line, i) => ({
+		_type: "block",
+		_key: `b-${i}`,
+		style: line.startsWith("## ") ? "h2" : "normal",
+		markDefs: [],
+		children: [{ _type: "span", _key: `s-${i}`, marks: [], text: line.replace(/^## /, "") }],
+	}));
+}
+
+function demoPage(slug: string, title: string, intro: string, ...body: string[]): GenericEntry {
+	return {
+		id: `page-${slug}`,
+		slug,
+		status: "published",
+		data: { title, intro, body: pageBody(...body) },
+	};
+}
+
+const demoPages: GenericEntry[] = [
+	demoPage(
+		"about",
+		"About",
+		"A small shop for things worth keeping.",
+		"This is sample text. Use this page to say who you are, what you sell and why.",
+	),
+	demoPage(
+		"faq",
+		"FAQ",
+		"Answers to common questions.",
+		"## Is this a real shop?",
+		"No. This is a demo, so nothing here is shipped or charged.",
+	),
+	demoPage(
+		"shipping",
+		"Shipping",
+		"Where you deliver, how long it takes and what it costs.",
+		"This is sample text. Delivery options and costs are shown at checkout.",
+	),
+	demoPage(
+		"returns",
+		"Returns",
+		"How to send something back.",
+		"This is sample text. Replace it with your returns policy.",
+	),
+	demoPage(
+		"contact",
+		"Contact",
+		"How to reach the shop.",
+		"This is sample text. Add your email address, phone number and opening hours.",
+	),
+	demoPage(
+		"privacy",
+		"Privacy policy",
+		"What you collect and why.",
+		"This is sample text. Replace it with your privacy policy before you open.",
+	),
+	demoPage(
+		"terms",
+		"Terms of service",
+		"The terms customers agree to.",
+		"This is sample text. Replace it with your terms before you open.",
+	),
+];
 
 const seed = {
 	$schema: "https://emdashcms.com/seed.schema.json",
@@ -1764,9 +2005,10 @@ const seed = {
 		},
 	},
 	collections: [
-		defineProductsCollection(),
+		productsCollection,
 		heroSlidesCollection,
 		postsCollection,
+		pagesCollection,
 		bannersCollection,
 		trustItemsCollection,
 		categoryTilesCollection,
@@ -1789,6 +2031,7 @@ const seed = {
 		products: demoProducts,
 		hero_slides: demoHeroSlides,
 		posts: demoPosts,
+		pages: demoPages,
 		banners: demoBanners,
 		trust_items: demoTrustItems,
 		category_tiles: demoCategoryTiles,

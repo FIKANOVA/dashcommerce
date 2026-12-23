@@ -20,6 +20,7 @@ import { type BrandFonts, isGoogleFont, parseBrandFonts } from "../astro/brand-f
 import type { PluginContext, RouteContext } from "emdash";
 import {
 	SCHEME_ID_PATTERN,
+	type SkinPalette,
 	buildSkinColorCss,
 	defaultScheme,
 	emptyColorSelection,
@@ -108,12 +109,16 @@ function cssResponse(css: string, cache: string, etag?: string): Response {
 	});
 }
 
+const NO_PALETTE: SkinPalette = { colors: [], schemes: [] };
+
 async function serveSkinColors(ctx: PluginContext, request: Request): Promise<Response> {
 	const url = new URL(request.url);
 	const id = url.searchParams.get("id") ?? "";
 	if (!SKIN_ID_PATTERN.test(id)) return notFoundCss();
-	const palette = (await getSkinColorFields(ctx, id)) ?? { colors: [], schemes: [] };
-	const stored = parseColorSelection(await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`));
+	const palette = (await getSkinColorFields(ctx, id)) ?? NO_PALETTE;
+	const stored = parseColorSelection(
+		await ctx.kv.get(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`),
+	);
 	// The Customize tab's preview frame passes unsaved fonts; listed names only.
 	const previewing = url.searchParams.has("heading") || url.searchParams.has("body");
 	const selection = previewing
@@ -125,7 +130,7 @@ async function serveSkinColors(ctx: PluginContext, request: Request): Promise<Re
 				}),
 			}
 		: stored;
-	const css = buildSkinColorCss(id, palette.colors, palette.schemes, selection);
+	const css = buildSkinColorCss(id, palette.colors, palette.schemes, selection, palette.darkScheme);
 	const hash = await skinColorCssHash(css);
 	const v = url.searchParams.get("v");
 	const body = css || "/* default scheme */\n";
@@ -390,7 +395,7 @@ export const skinsRoutes = {
 				return json({ error: `There is no skin "${body.skinId}".` }, 404);
 			}
 			// A skin without colour tokens can still take brand fonts.
-			const palette = (await getSkinColorFields(ctx, body.skinId)) ?? { colors: [], schemes: [] };
+			const palette = (await getSkinColorFields(ctx, body.skinId)) ?? NO_PALETTE;
 			const schemeId =
 				body.schemeId === undefined || body.schemeId === null || body.schemeId === ""
 					? (defaultScheme(palette.schemes)?.id ?? "")
@@ -457,7 +462,13 @@ export const skinsRoutes = {
 				fonts = picked.heading || picked.body ? picked : undefined;
 			}
 			const colors = { skinId: body.skinId, schemeId, overrides, ...(fonts ? { fonts } : {}) };
-			const css = buildSkinColorCss(body.skinId, palette.colors, palette.schemes, colors);
+			const css = buildSkinColorCss(
+				body.skinId,
+				palette.colors,
+				palette.schemes,
+				colors,
+				palette.darkScheme,
+			);
 			await ctx.kv.set(`settings:${STOREFRONT_SKIN_COLORS_SETTING}`, colors);
 			ctx.log.info("Storefront skin colours changed", {
 				skinId: body.skinId,

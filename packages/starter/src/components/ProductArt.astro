@@ -18,14 +18,16 @@ const { type = "simple", title = "", class: className = "" } = Astro.props;
 const t = title.toLowerCase();
 const ty = type.toLowerCase();
 
-type Kind = "mug" | "tee" | "box" | "docs" | "bundle" | "ext" | "bag";
+type Kind = "mug" | "tee" | "box" | "docs" | "bundle" | "ext" | "book" | "plan" | "bag";
 let kind: Kind = "bag";
-if (ty === "subscription" || t.includes("box")) kind = "box";
+if (ty === "subscription" && t.includes("plan")) kind = "plan";
+else if (ty === "subscription" || t.includes("box")) kind = "box";
 else if (ty === "grouped" || t.includes("bundle")) kind = "bundle";
 else if (ty === "external" || t.includes("partner")) kind = "ext";
 else if (t.includes("mug") || t.includes("cup")) kind = "mug";
 else if (t.includes("tee") || t.includes("shirt") || ty === "variable") kind = "tee";
-else if (t.includes("template") || t.includes("digital") || t.includes("download")) kind = "docs";
+else if (t.includes("notebook")) kind = "book";
+else if (t.includes("template") || t.includes("starter pack") || t.includes("digital") || t.includes("download")) kind = "docs";
 ---
 
 <span class={`tpl-art tpl-art--${kind} ${className}`.trim()} aria-hidden="true">
@@ -72,6 +74,20 @@ else if (t.includes("template") || t.includes("digital") || t.includes("download
         <path class="tpl-art-fill" d="M22 38h44l24 24-24 24H22z" />
         <circle class="tpl-art-dot" cx="38" cy="62" r="6" />
         <path class="tpl-art-line" d="M74 22h24v24M98 22 72 48" fill="none" stroke-width="7" />
+      </g>
+    )}
+    {kind === "book" && (
+      <g>
+        <rect class="tpl-art-fill" x="32" y="22" width="56" height="76" rx="5" />
+        <path class="tpl-art-edge" d="M44 22v76" fill="none" />
+        <path class="tpl-art-line" d="M74 22v76" fill="none" stroke-width="3" />
+      </g>
+    )}
+    {kind === "plan" && (
+      <g>
+        <rect class="tpl-art-fill" x="22" y="30" width="76" height="66" rx="6" />
+        <path class="tpl-art-line" d="M42 22v14M78 22v14" fill="none" stroke-width="6" />
+        <path class="tpl-art-edge" d="M22 50h76M46 73l10 10 19-20" fill="none" />
       </g>
     )}
     {kind === "bag" && (

@@ -65,6 +65,13 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 			{ key: "header.account", label: "Account", default: "Your account" },
 			{ key: "header.currency", label: "Currency", default: "Currency" },
 			{
+				key: "header.colorModeAuto",
+				label: "Light/dark switch: auto",
+				default: "Colours: auto (matches your device)",
+			},
+			{ key: "header.colorModeLight", label: "Light/dark switch: light", default: "Colours: light" },
+			{ key: "header.colorModeDark", label: "Light/dark switch: dark", default: "Colours: dark" },
+			{
 				key: "header.homeAria",
 				label: "Logo home label",
 				description: "{title} is the site name from Site Settings.",
@@ -167,6 +174,7 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				description: "{cc} is the currency code.",
 				default: "Not available in {cc}.",
 			},
+			{ key: "product.free", label: "Free product price", default: "Free" },
 			{ key: "product.sku", label: "SKU label", default: "SKU:" },
 			{ key: "product.skuShort", label: "SKU (short)", default: "SKU" },
 			{ key: "product.notFound", label: "Product not found", default: "Product not found" },
@@ -1234,6 +1242,8 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				label: "View all N products",
 				default: "View all {count} products",
 			},
+			{ key: "home.pauseMotion", label: "Pause moving content (for screen readers)", default: "Pause moving content" },
+			{ key: "home.playMotion", label: "Play moving content (for screen readers)", default: "Play moving content" },
 			{ key: "home.journalTitle", label: "Homepage journal fallback title", default: "From the editors" },
 			{
 				key: "home.journalSubtitle",

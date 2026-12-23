@@ -122,6 +122,11 @@
         }
       }
     },
+    "darkScheme": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,39}$",
+      "description": "Optional. Id of the scheme in `schemes` shown in dark mode. Requires `colorScheme` \"light\" and must not be the default scheme."
+    },
     "schemes": {
       "type": "array",
       "minItems": 1,

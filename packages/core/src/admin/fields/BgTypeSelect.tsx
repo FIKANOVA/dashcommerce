@@ -43,8 +43,8 @@ export interface BgTypeSelectProps {
 // modes, so we leave them alone).
 const MODE_FIELDS: Record<BgTypeValue, string[]> = {
 	gradient: ["bg_css"],
-	image: ["bg_image", "bg_focal_point", "bg_overlay"],
-	video: ["bg_video_url", "bg_video_poster", "bg_overlay"],
+	image: ["bg_image", "bg_image_dark", "bg_focal_point", "bg_overlay"],
+	video: ["bg_video_url", "bg_video_url_dark", "bg_video_poster", "bg_image_dark", "bg_focal_point", "bg_overlay"],
 };
 
 // The universe of sub-fields we might toggle. Keeping this explicit means
@@ -53,8 +53,10 @@ const MODE_FIELDS: Record<BgTypeValue, string[]> = {
 const ALL_BG_FIELDS: string[] = [
 	"bg_css",
 	"bg_image",
+	"bg_image_dark",
 	"bg_focal_point",
 	"bg_video_url",
+	"bg_video_url_dark",
 	"bg_video_poster",
 	"bg_overlay",
 ];

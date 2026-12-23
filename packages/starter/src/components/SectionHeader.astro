@@ -31,7 +31,9 @@
  */
 import type { MediaValue } from "emdash";
 import { getEmDashEntry } from "emdash";
-import { Image } from "emdash/ui";
+import { getActiveSkin } from "@dashcommerce/core/astro";
+import { darkVersion } from "../lib/background-media";
+import BackgroundMedia from "./BackgroundMedia.astro";
 
 interface Props {
 	/** Slug of the entry in the `section_headers` collection. */
@@ -100,6 +102,9 @@ const bgOverlay = String(
 		"linear-gradient(180deg, rgba(11,11,11,.55) 0%, rgba(11,11,11,.8) 100%)",
 );
 const bgVideoPoster = (d.bg_video_poster ?? null) as string | MediaValue | null;
+const darkMode = (await getActiveSkin(Astro))?.darkMode;
+const bgImageDark = darkVersion(d.bg_image_dark as string | MediaValue | null, darkMode);
+const bgVideoUrlDark = darkVersion(String(d.bg_video_url_dark ?? "").trim(), darkMode);
 
 type EmbedKind = "mp4" | "youtube" | "vimeo" | null;
 function parseVideo(raw: string): { kind: EmbedKind; src: string } {
@@ -173,32 +178,26 @@ const hasAnything = Boolean(titleRaw || eyebrow || subtitle);
 	>
 		{bgType === "image" && bgImage && (
 			<div class="sh-band-media">
-				<Image
+				<BackgroundMedia
 					image={bgImage}
-					alt=""
-					class="sh-band-img"
-					loading="lazy"
-					decoding="async"
-					style={`object-position: ${bgFocal};`}
+					imageDark={bgImageDark}
+					focal={bgFocal}
+					imgClass="sh-band-img"
+					videoClass="sh-band-video"
 				/>
 			</div>
 		)}
 		{bgType === "video" && video.kind === "mp4" && video.src && (
 			<div class="sh-band-media">
-				<video
-					class="sh-band-video"
-					src={video.src}
-					autoplay
-					muted
-					loop
-					playsinline
-					preload="metadata"
-					aria-hidden="true"
-				>
-					{bgVideoPoster && (
-						<Image image={bgVideoPoster} alt="" class="sh-band-img" />
-					)}
-				</video>
+				<BackgroundMedia
+					image={bgVideoPoster ?? bgImage}
+					imageDark={bgImageDark}
+					video={video.src}
+					videoDark={bgVideoUrlDark}
+					focal={bgFocal}
+					imgClass="sh-band-img"
+					videoClass="sh-band-video"
+				/>
 			</div>
 		)}
 		{bgType === "video" && (video.kind === "youtube" || video.kind === "vimeo") && video.src && (

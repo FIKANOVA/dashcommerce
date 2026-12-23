@@ -8,6 +8,7 @@ import ProductDetails, { type ProductDetailsProduct } from "@dashcommerce/core/a
 import SandboxedProductInfo from "../../components/SandboxedProductInfo.astro";
 import { SANDBOXED } from "../../lib/edition";
 import { formatPrice } from "../../lib/price";
+import { parseProductDesign } from "../../lib/product-design";
 import { loadStorefrontTextOverrides, minorUnitsFactor, scriptJson, shopperCurrency, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
@@ -72,6 +73,22 @@ const typeGrad: Record<string, string> = {
 };
 const getGrad = (type?: string) => (type && typeGrad[type as string]) ?? typeGrad.simple;
 
+// Optional design and detail fields (see src/lib/product-design.ts).
+const design = parseProductDesign(d as unknown as Record<string, unknown>);
+const { layout } = design;
+const terminalText = [
+  `$ open ${d.slug ?? record.id}`,
+  `> ${d.title ?? ""}`,
+  ...design.includes.slice(0, 4).map((item) => `- ${item}`),
+  "$ ",
+].join("\n");
+// Link the story only once its post is published, so it never leads to a 404.
+const hasStory = design.storySlug
+  ? await getEmDashCollection("posts", { status: "published" })
+      .then(({ entries }) => entries.some((p) => (p.data.slug ?? p.id) === design.storySlug))
+      .catch(() => false)
+  : false;
+
 const priceMap = (d.prices ?? {}) as Record<string, { amount: number; compareAtAmount?: number }>;
 const canonical     = `${Astro.url.origin}/shop/${d.slug ?? record.id}`;
 
@@ -92,7 +109,7 @@ const relatedCards = related.map((p) => {
     type:  String(p.data.type ?? "simple"),
     grad:  getGrad(String(p.data.type)),
     image: img ?? null,
-    price: formatPrice(pm, currency),
+    price: formatPrice(pm, currency, t("product.free", text)),
   };
 });
 
@@ -180,7 +197,7 @@ const jsonLd = scriptJson({
   sku: d.sku,
   ...(descPlain ? { description: descPlain } : {}),
   url: canonical,
-  ...(offerPrice && offerCurrency
+  ...(offerPrice && offerCurrency && !design.comingSoon
     ? {
         offers: {
           "@type": "Offer",
@@ -188,7 +205,9 @@ const jsonLd = scriptJson({
           price: (offerPrice.amount / offerFactor).toFixed(String(offerFactor).length - 1),
           availability: d.stock_status === "outofstock"
             ? "https://schema.org/OutOfStock"
-            : "https://schema.org/InStock",
+            : design.isPreorder
+              ? "https://schema.org/BackOrder"
+              : "https://schema.org/InStock",
           url: canonical,
         },
       }
@@ -207,6 +226,7 @@ const metaDescription = descPlain.length > 0
   ogType="product"
   jsonLd={jsonLd}
 >
+  <div class={`pdp pdp-l-${layout} pdp-tone-${design.tone}`}>
   <!-- Breadcrumb -->
   <nav class="breadcrumb container" aria-label={t("header.breadcrumbAria", text)}>
     <a href="/">{t("nav.home", text)}</a>
@@ -248,10 +268,41 @@ const metaDescription = descPlain.length > 0
           )}
         </>
       ) : (
-        <div class="pdp-main-img" style={`background: ${getGrad(d.type as string)};`} aria-hidden="true">
-          <ProductArt type={String(d.type ?? "simple")} title={String(d.title ?? "")} />
-          <div class="pdp-img-deco pdp-img-deco-1"></div>
-          <div class="pdp-img-deco pdp-img-deco-2"></div>
+        <div
+          class={`pdp-main-img${layout === "standard" ? "" : ` pdp-vis pdp-vis-${layout}`}`}
+          style={layout === "standard" ? `background: ${getGrad(d.type as string)};` : undefined}
+          aria-hidden="true"
+        >
+          {layout === "terminal" ? (
+            <>
+              <div class="pdp-term-bar"><span></span><span></span><span></span></div>
+              <pre class="pdp-term-body">{terminalText}<span class="t-cursor">▍</span></pre>
+              {design.specLine && <div class="pdp-term-foot">{design.specLine}</div>}
+            </>
+          ) : layout === "grid" ? (
+            <>
+              <div class="pdp-grid-cols"><span></span><span></span><span></span><span></span></div>
+              <p class="pdp-grid-head">{d.title}</p>
+              <div class="pdp-grid-frames"><i></i><i></i><i></i></div>
+            </>
+          ) : layout === "specimen" ? (
+            <>
+              <p class="pdp-spec-aa">Aa</p>
+              <p class="pdp-spec-scale"><span>48</span><span>32</span><span>24</span><span>16</span><span>12</span></p>
+              <div class="pdp-spec-swatches"><i></i><i></i><i></i></div>
+            </>
+          ) : layout === "merch" ? (
+            <>
+              <ProductArt type={String(d.type ?? "simple")} title={String(d.title ?? "")} />
+              <p class="pdp-merch-label">{design.specLine || d.title}</p>
+            </>
+          ) : (
+            <>
+              <ProductArt type={String(d.type ?? "simple")} title={String(d.title ?? "")} />
+              <div class="pdp-img-deco pdp-img-deco-1"></div>
+              <div class="pdp-img-deco pdp-img-deco-2"></div>
+            </>
+          )}
           <img class="pdp-variant-img" data-pdp-variant-img hidden alt="" />
         </div>
       )}
@@ -301,7 +352,24 @@ const metaDescription = descPlain.length > 0
 
     <!-- Right: details from core -->
     <div class="pdp-info">
-      {SANDBOXED ? (
+      {(design.isPreorder || design.specLine || design.comingSoon) && (
+        <div class="pdp-design-meta">
+          {design.comingSoon && <span class="pdp-status">Coming later</span>}
+          {design.isPreorder && (
+            <span class="pdp-status">Pre-order{layout === "merch" ? " · printed when paid" : ""}</span>
+          )}
+          {design.specLine && <p class="pdp-specline">{design.specLine}</p>}
+        </div>
+      )}
+      {design.comingSoon ? (
+        <div class="pdp-coming">
+          <h1 class="pdp-coming-title">{d.title}</h1>
+          <p class="pdp-coming-note">Not on sale yet.</p>
+          {descBlocks.length > 0 && (
+            <div class="pdp-description"><PortableText value={[...descBlocks]} /></div>
+          )}
+        </div>
+      ) : SANDBOXED ? (
         <SandboxedProductInfo id={productDbId} data={d as unknown as Record<string, unknown>} />
       ) : (
         <ProductDetails
@@ -318,7 +386,69 @@ const metaDescription = descPlain.length > 0
           )}
         </ProductDetails>
       )}
+      {design.batch && (
+        <div class="pdp-batch">
+          <div class="pdp-batch-row">
+            <span class="pdp-label">Pre-order batch</span>
+            <span class="pdp-batch-count">{design.batch.filled} of {design.batch.size}</span>
+          </div>
+          <div
+            class="pdp-batch-bar"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax={design.batch.size}
+            aria-valuenow={design.batch.filled}
+            aria-label="Pre-orders so far"
+          >
+            <span style={`width: ${design.batch.percent}%`}></span>
+          </div>
+          <p class="pdp-batch-note">We start production when the batch fills.</p>
+        </div>
+      )}
+      {design.enquiry && (
+        <a
+          href={design.enquiry.url}
+          class="btn-ghost pdp-enquiry"
+          {...(design.enquiry.external ? { target: "_blank", rel: "noopener" } : {})}
+        >{design.enquiry.label}</a>
+      )}
+      {design.includes.length > 0 && (
+        <section class="pdp-extra" aria-labelledby="pdp-includes">
+          <h2 id="pdp-includes" class="pdp-label">What you get</h2>
+          <ol class="pdp-list" role="list">
+            {design.includes.map((item, i) => (
+              <li><span class="pdp-num" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span><span>{item}</span></li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {design.steps.length > 0 && (
+        <section class="pdp-extra" aria-labelledby="pdp-steps">
+          <h2 id="pdp-steps" class="pdp-label">How it works</h2>
+          <ol class="pdp-list pdp-list-steps" role="list">
+            {design.steps.map((step, i) => (
+              <li><span class="pdp-num" aria-hidden="true">{i + 1}</span><span>{step}</span></li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {design.faq.length > 0 && (
+        <section class="pdp-extra" aria-labelledby="pdp-faq">
+          <h2 id="pdp-faq" class="pdp-label">Questions</h2>
+          {design.faq.map((f) => (
+            <details class="pdp-faq">
+              <summary>{f.q}</summary>
+              <p>{f.a}</p>
+            </details>
+          ))}
+        </section>
+      )}
+      {hasStory && (
+        <a href={`/blog/${design.storySlug}`} class="pdp-story-link pdp-label">Read the story</a>
+      )}
     </div>
+  </div>
+
   </div>
 
   <!-- Related products -->
@@ -591,6 +721,70 @@ const metaDescription = descPlain.length > 0
   @media (max-width: 480px) {
     .related-grid { grid-template-columns: 1fr; }
   }
+
+  /* ── Per-product design and detail fields (src/lib/product-design.ts) ── */
+  .pdp-label {
+    font-family: var(--font-mono); font-size: .75rem; font-weight: 500;
+    letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted);
+  }
+  .pdp-design-meta { display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; margin: 3rem 0 -1.5rem; padding: 0 1.5rem; }
+  .pdp-status {
+    padding: .3rem .6rem; border: 1px solid var(--text); color: var(--text);
+    font-family: var(--font-mono); font-size: .7rem; font-weight: 500;
+    letter-spacing: .1em; text-transform: uppercase; line-height: 1.2;
+  }
+  .pdp-specline { margin: 0; font-family: var(--font-mono); font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted); }
+  .pdp-coming { padding: 3rem 1.5rem 0; }
+  .pdp-coming-title { font-size: clamp(2rem, 4vw, 3rem); }
+  .pdp-coming-note { color: var(--text-muted); }
+  .pdp-batch { margin: 1.25rem 1.5rem 0; padding: .9rem 1rem; border: 1px solid var(--border-mid); border-radius: var(--radius); display: grid; gap: .6rem; }
+  .pdp-batch-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+  .pdp-batch-count { font-family: var(--font-mono); font-size: .8rem; }
+  .pdp-batch-bar { height: 6px; background: var(--border-mid); border-radius: 3px; overflow: hidden; }
+  .pdp-batch-bar span { display: block; height: 100%; background: var(--accent); }
+  .pdp-batch-note { margin: 0; font-size: .85rem; color: var(--text-muted); }
+  .pdp-enquiry { display: flex; justify-content: center; min-height: 48px; margin: 1rem 1.5rem 0; }
+  .pdp-extra { margin: 2rem 1.5rem 0; }
+  .pdp-extra h2 { margin: 0 0 .5rem; }
+  .pdp-list { list-style: none; margin: 0; padding: 0; }
+  .pdp-list li { display: flex; gap: .75rem; align-items: baseline; padding: .6rem 0; border-bottom: 1px solid var(--border); font-size: .95rem; }
+  .pdp-num { flex-shrink: 0; font-family: var(--font-mono); font-size: .75rem; color: var(--text-muted); }
+  .pdp-list-steps li { align-items: center; }
+  .pdp-list-steps .pdp-num { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--text); }
+  .pdp-faq { border-bottom: 1px solid var(--border); }
+  .pdp-faq summary { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; cursor: pointer; font-weight: 600; list-style: none; }
+  .pdp-faq summary::-webkit-details-marker { display: none; }
+  .pdp-faq summary::after { content: "+"; font-family: var(--font-mono); }
+  .pdp-faq[open] summary::after { content: "\2212"; }
+  .pdp-faq p { margin: 0 0 1rem; color: var(--text-mid); font-size: .95rem; }
+  .pdp-story-link { display: inline-flex; align-items: center; min-height: 44px; margin: 1rem 1.5rem 0; text-decoration: underline; text-underline-offset: .3em; }
+  .pdp-story-link:hover { color: var(--text); }
+
+  /* Drawn visuals, shown when the product has no photos. */
+  .pdp-vis { display: flex; flex-direction: column; background: var(--bg-2); color: var(--text); }
+  .pdp-vis p { margin: 0; }
+  .pdp-term-bar { display: flex; gap: 6px; padding: .75rem 1rem; border-bottom: 1px solid var(--border-mid); }
+  .pdp-term-bar span { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--border-strong); }
+  .pdp-term-body { flex: 1; min-height: 0; overflow: hidden; margin: 0; padding: 1.5rem 1.25rem; font-family: var(--font-mono); font-size: .8rem; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-mid); }
+  .t-cursor { animation: pdp-blink 1.1s steps(1) infinite; }
+  @keyframes pdp-blink { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .t-cursor { animation: none; } }
+  .pdp-term-foot { padding: .75rem 1rem; border-top: 1px solid var(--border-mid); font-family: var(--font-mono); font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; color: var(--text-muted); }
+  .pdp-vis-grid, .pdp-vis-specimen { padding: 2rem; justify-content: space-between; }
+  .pdp-grid-cols { position: absolute; inset: 0 2rem; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .pdp-grid-cols span { border-left: 1px solid var(--border); }
+  .pdp-grid-cols span:last-child { border-right: 1px solid var(--border); }
+  .pdp-grid-head { position: relative; font-family: var(--font-display); font-weight: 700; font-size: clamp(2rem, 4vw, 3.25rem); line-height: 1; }
+  .pdp-grid-frames { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
+  .pdp-grid-frames i { aspect-ratio: 4 / 3; border: 1px solid var(--text-muted); border-top-width: 6px; background: var(--bg-3); }
+  .pdp-spec-aa { font-family: var(--font-display); font-weight: 700; font-size: clamp(5rem, 12vw, 9rem); line-height: .9; }
+  .pdp-spec-scale { display: flex; gap: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border-mid); font-family: var(--font-mono); font-size: .75rem; color: var(--text-muted); }
+  .pdp-spec-swatches { display: grid; grid-template-columns: repeat(3, 1fr); height: 64px; border: 1px solid var(--border-mid); }
+  .pdp-spec-swatches i:nth-child(1) { background: var(--text); }
+  .pdp-spec-swatches i:nth-child(2) { background: var(--text-muted); }
+  .pdp-spec-swatches i:nth-child(3) { background: var(--accent); }
+  .pdp-vis-merch { background: repeating-linear-gradient(135deg, transparent 0 14px, var(--border) 14px 15px), var(--bg-2); }
+  .pdp-merch-label { position: absolute; inset: auto 0 0; padding: 1rem 1.25rem; text-align: center; font-family: var(--font-mono); font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; color: var(--text-muted); }
 </style>
 
 <script>

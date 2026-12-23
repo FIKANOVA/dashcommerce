@@ -54,6 +54,18 @@ const readShopSetting: ShopSettingReader = async (key) => {
 };
 
 /**
+ * Imported by package name, not path: payment packages register with that
+ * copy of the registry, and this folder ships as source beside it.
+ */
+async function providerCheck() {
+	try {
+		return (await import("@dashcommerce/core/payment-provider")).providerTakesCurrency;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * The currency to show prices in: the cart's (from the cookie), or, before
  * the shopper has a cart, the currency their cart will start in (the
  * starting currency for the request's country, else the shop's default).
@@ -76,5 +88,5 @@ export async function shopperCurrency(
 	if (!fallback) return undefined;
 	const read = (key: string) =>
 		key === "defaultCurrency" ? Promise.resolve(fallback) : readSetting(key);
-	return currencyCode(await startingCurrencyFor(request, read));
+	return currencyCode(await startingCurrencyFor(request, read, await providerCheck()));
 }

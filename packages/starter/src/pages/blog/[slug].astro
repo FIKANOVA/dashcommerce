@@ -1,5 +1,5 @@
 ---
-import type { MediaValue, PortableTextBlock } from "emdash";
+import type { MediaValue } from "emdash";
 import {
   getEmDashEntry,
   getEntryTerms,
@@ -8,6 +8,7 @@ import {
 } from "emdash";
 import { Image, PortableText } from "emdash/ui";
 import Shop from "../../layouts/Shop.astro";
+import { richTextBlocks } from "../../lib/rich-text";
 import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 
 export const prerender = false;
@@ -28,24 +29,7 @@ const coverGradient =
   "linear-gradient(135deg, #2d1800 0%, #0b0b0b 100%)";
 const author = post.data.author_name ?? "";
 const minutes = post.data.reading_minutes ?? 0;
-// `body` is a portable-text array, but depending on how the entry was saved
-// (seeded vs edited via admin vs draft revisions), emdash may return it as
-// either a parsed array, a stringified JSON array, or null. Normalise all
-// three shapes so the rendered page always has real PT blocks when content
-// exists — otherwise the portable-text component silently renders nothing
-// and the page looks bodyless.
-const rawBody: unknown = post.data.body;
-let body: PortableTextBlock[] = [];
-if (Array.isArray(rawBody)) {
-  body = rawBody as PortableTextBlock[];
-} else if (typeof rawBody === "string" && rawBody.trim().startsWith("[")) {
-  try {
-    const parsed = JSON.parse(rawBody) as unknown;
-    if (Array.isArray(parsed)) body = parsed as PortableTextBlock[];
-  } catch {
-    // Malformed JSON — fall through to empty body.
-  }
-}
+const body = richTextBlocks(post.data.body);
 
 const fmtDate = (raw: string | Date | undefined | null) => {
   if (!raw) return "";

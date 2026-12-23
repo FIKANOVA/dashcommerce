@@ -155,6 +155,8 @@ export default function CurrencySwitcherIsland({
 	if (currencies.length < 2) {
 		return null;
 	}
+	// A cart started before a currency was withdrawn still shows its own.
+	const options = current && !currencies.includes(current) ? [current, ...currencies] : currencies;
 
 	// The cart route refuses to change the currency of a cart with items in
 	// it, so say so where shoppers can see it, not only in a tooltip.
@@ -170,7 +172,7 @@ export default function CurrencySwitcherIsland({
 				aria-label={currencyLabel}
 				aria-describedby={cartHasItems ? "dc-currency-switcher-hint" : undefined}
 			>
-				{currencies.map((c) => (
+				{options.map((c) => (
 					<option key={c} value={c}>
 						{c}
 					</option>

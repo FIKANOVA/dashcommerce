@@ -31,6 +31,9 @@ env:
 
 jobs:
   sync:
+    # Only the upstream repo mirrors its starter: a fork never pushes to the
+    # public template, even if this workflow is turned on there.
+    if: github.repository == 'emdashCommerce/dashcommerce'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout monorepo

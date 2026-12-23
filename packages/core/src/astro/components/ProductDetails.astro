@@ -71,6 +71,7 @@ const cc = (currency ?? Object.keys(prices)[0] ?? "USD").toUpperCase();
 const price = prices[cc];
 
 const formatMoney = (amountMinor: number) => {
+	if (amountMinor === 0) return t("product.free", text);
 	try {
 		return new Intl.NumberFormat(locale ?? "en-US", {
 			style: "currency",

@@ -66,6 +66,8 @@ export interface SkinLinkInfo {
 	colors?: SkinColorToken[];
 	/** Optional prebuilt schemes; id `default` (or the first) is the skin's own look. */
 	schemes?: SkinColorSchemeDef[];
+	/** Id of the scheme shown in dark mode. */
+	darkScheme?: string;
 }
 
 export function skinCssHref(id: string, hash: string): string {

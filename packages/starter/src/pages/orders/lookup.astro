@@ -9,7 +9,7 @@ const text = await loadStorefrontTextOverrides();
 if (SANDBOXED) return new Response("Not found", { status: 404 });
 ---
 <Shop title={t("lookup.title", text)} description={t("lookup.metaDescription", text)}>
-	<div class="container-narrow" style="padding: 3rem 0;">
+	<div class="container-narrow" style="padding-block: 3rem;">
 		<h1>{t("lookup.title", text)}</h1>
 		<p class="lead">{t("lookup.lead", text)}</p>
 

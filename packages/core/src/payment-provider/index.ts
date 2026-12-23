@@ -29,6 +29,7 @@ export {
 	SubscriptionActionRefusedError,
 	TrialNotPossibleError,
 } from "./errors";
+export { providerTakesCurrency } from "./currencies";
 export { createMockPaymentProvider } from "./mock-provider";
 export type { MockPaymentProviderOptions } from "./mock-provider";
 export {

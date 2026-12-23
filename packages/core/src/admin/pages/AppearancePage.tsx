@@ -32,6 +32,7 @@ interface SkinManifestView {
 	author?: string;
 	colors?: SkinColorToken[];
 	schemes?: SkinColorSchemeDef[];
+	darkScheme?: string;
 }
 
 interface SkinRow {
@@ -388,7 +389,13 @@ export function AppearancePage() {
 											{skin.manifest.name}
 										</strong>
 										{skin.active && <Badge tone="success">Active</Badge>}
-										<Badge>{skin.manifest.colorScheme === "dark" ? "Dark" : "Light"}</Badge>
+										<Badge>
+											{skin.manifest.darkScheme
+												? "Light and dark"
+												: skin.manifest.colorScheme === "dark"
+													? "Dark"
+													: "Light"}
+										</Badge>
 										<Badge>{skin.source === "builtin" ? "Built-in" : "Uploaded"}</Badge>
 									</div>
 									{skin.manifest.description && (

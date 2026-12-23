@@ -1,5 +1,6 @@
 ---
 import CartDrawer from "@dashcommerce/core/astro/components/CartDrawer.astro";
+import ColorModeToggle from "@dashcommerce/core/astro/components/ColorModeToggle.astro";
 import CurrencySwitcher from "@dashcommerce/core/astro/components/CurrencySwitcher.astro";
 import { loadStorefrontTextOverrides, t } from "@dashcommerce/core/astro";
 import { getMenu } from "emdash";
@@ -24,6 +25,13 @@ import SiteLogo from "./SiteLogo.astro";
  * - CSS class `is-accent` on a top-level item turns it into a hot callout
  *   (e.g. Sale, New Arrivals).
  */
+interface Props {
+  /** Show the light/dark switch: the active skin has a dark mode. */
+  colorModeToggle?: boolean;
+}
+
+const { colorModeToggle = false } = Astro.props;
+
 const primary = await getMenu("primary");
 const items = primary?.items ?? [];
 const text = await loadStorefrontTextOverrides();
@@ -150,6 +158,7 @@ function isActive(href: string | undefined): boolean {
 
     <!-- Actions -->
     <div class="header-actions">
+      {colorModeToggle && <ColorModeToggle class="header-color-mode" />}
       {SANDBOXED ? (
         <a href="/cart" class="icon-btn sbx-cart" aria-label={t("header.cart", text)}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -181,6 +190,7 @@ function isActive(href: string | undefined): boolean {
   <aside class="mobile-nav-panel" aria-label={t("header.mainNav", text)} role="dialog" aria-modal="true">
     <div class="mobile-nav-head">
       <SiteLogo variant="header" class="logo" data-nav-close />
+      {colorModeToggle && <ColorModeToggle class="mobile-color-mode" />}
       <button type="button" class="mobile-nav-close" aria-label={t("header.closeMenu", text)} data-nav-close>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round"/>
@@ -595,6 +605,7 @@ function isActive(href: string | undefined): boolean {
     padding: 1rem 1.25rem;
     border-bottom: 1px solid var(--border);
   }
+  .mobile-nav-head :global(.mobile-color-mode) { margin-left: auto; margin-right: .5rem; }
   .mobile-nav-close {
     width: 36px; height: 36px;
     display: flex; align-items: center; justify-content: center;
@@ -751,6 +762,8 @@ function isActive(href: string | undefined): boolean {
   @media (max-width: 480px) {
     .header-row { gap: .75rem; padding-left: 1rem; padding-right: 1rem; }
     .header-actions { gap: .25rem; }
+    /* The menu has the light/dark switch on phones. */
+    .header-actions :global(.header-color-mode) { display: none; }
     .header-row .logo { flex-shrink: 1; min-width: 0; }
     .header-row .logo :global(.site-logo-text) {
       overflow: hidden;

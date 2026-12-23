@@ -9,7 +9,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as draft from "../../../docs/specs/tools/check-skin.mjs";
 import {
+	activeDarkScheme,
 	buildSkinColorCss,
+	colorFieldsFrom,
 	contrastRatio,
 	contrastWarnings,
 	defaultScheme,
@@ -18,6 +20,7 @@ import {
 	sanitizeCssColor,
 	tokenRole,
 } from "../src/astro/skin-colors";
+import { nextColorMode } from "../src/astro/color-mode";
 import { checkSkinSource, validateManifest } from "../src/skins/validate";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -288,5 +291,74 @@ describe("contrast", () => {
 		expect(w.some((x) => x.tokenA === "--text" && x.tokenB === "--bg")).toBe(true);
 		expect(w.some((x) => x.tokenA === "--button-text" && x.tokenB === "--button-bg")).toBe(true);
 		expect(contrastRatio("#121218", "#ffffff") ?? 0).toBeGreaterThan(4.5);
+	});
+});
+
+describe("light and dark mode", () => {
+	const manifest = fixtureManifest({
+		colors: [
+			{ token: "--bg", label: "Background" },
+			{ token: "--accent", label: "Accent", default: "#aa0000" },
+		],
+		schemes: [
+			{ id: "default", name: "Day", values: { "--bg": "#ffffff" } },
+			{ id: "night", name: "Night", values: { "--bg": "#000000" } },
+			{ id: "sand", name: "Sand", values: { "--bg": "#eeddcc" } },
+		],
+		darkScheme: "night",
+	});
+	const palette = colorFieldsFrom(manifest);
+	if (!palette) throw new Error("fixture palette");
+	const css = (selection: Parameters<typeof buildSkinColorCss>[3]) =>
+		buildSkinColorCss("fixture", palette.colors, palette.schemes, selection, palette.darkScheme);
+	const pick = (schemeId: string, overrides = {}) => ({ skinId: "fixture", schemeId, overrides });
+
+	it("follows the system unless the visitor chose light, and honours a dark choice", () => {
+		const block = "{--bg:#000000;--accent:#aa0000;color-scheme:dark!important}";
+		const expected = `@media (prefers-color-scheme:dark){html[data-skin="fixture"]:not([data-color-mode="light"])${block}}html[data-skin="fixture"][data-color-mode="dark"]${block}`;
+		expect(css(null)).toBe(expected);
+		expect(css(pick("default"))).toBe(expected);
+		expect(css({ skinId: "other", schemeId: "", overrides: {} })).toBe(expected);
+	});
+
+	it("applies the merchant's colours in light mode only", () => {
+		const out = css(pick("default", { "--accent": "#00ff00" }));
+		expect(out.startsWith('html[data-skin="fixture"]{--bg:#ffffff;--accent:#00ff00}@media')).toBe(
+			true,
+		);
+		expect(out.split("#00ff00").length).toBe(2);
+	});
+
+	it("has one look when the merchant picks another scheme, or the skin has no dark scheme", () => {
+		expect(css(pick("sand"))).toBe('html[data-skin="fixture"]{--bg:#eeddcc;--accent:#aa0000}');
+		expect(css(pick("night"))).not.toContain("@media");
+		expect(activeDarkScheme("fixture", palette, pick("sand"))).toBeNull();
+		expect(activeDarkScheme("fixture", { ...palette, darkScheme: undefined }, null)).toBeNull();
+		expect(activeDarkScheme("fixture", palette, null)?.id).toBe("night");
+	});
+
+	it("validates darkScheme the same way in core and the skin checker", () => {
+		const cases: [Record<string, unknown>, boolean][] = [
+			[manifest, true],
+			[{ ...manifest, darkScheme: "missing" }, false],
+			[{ ...manifest, darkScheme: "default" }, false],
+			[{ ...manifest, darkScheme: 3 }, false],
+			[{ ...manifest, colorScheme: "dark" }, false],
+			[fixtureManifest({ darkScheme: "night" }), false],
+		];
+		for (const [m, ok] of cases) {
+			const errors = validateManifest(m);
+			expect(errors.length === 0).toBe(ok);
+			expect(draft.validateManifest(m)).toEqual(errors);
+		}
+	});
+
+	it("the switch changes the look on the first press and returns to auto", () => {
+		expect(nextColorMode("auto", false)).toBe("dark");
+		expect(nextColorMode("dark", false)).toBe("light");
+		expect(nextColorMode("light", false)).toBe("auto");
+		expect(nextColorMode("auto", true)).toBe("light");
+		expect(nextColorMode("light", true)).toBe("dark");
+		expect(nextColorMode("dark", true)).toBe("auto");
 	});
 });

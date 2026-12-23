@@ -38,8 +38,10 @@ export interface Banner {
   bg_type?: string;
   bg_css?: string;
   bg_image?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
+  bg_image_dark?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_focal_point?: string;
   bg_video_url?: string;
+  bg_video_url_dark?: string;
   bg_video_poster?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_overlay?: string;
   createdAt: Date;
@@ -83,12 +85,30 @@ export interface HeroSlide {
   bg_type?: string;
   bg_css?: string;
   bg_image?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
+  bg_image_dark?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_focal_point?: string;
   bg_video_url?: string;
+  bg_video_url_dark?: string;
   bg_video_poster?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_overlay?: string;
   accent_css?: string;
   sort_order?: number;
+  createdAt: Date;
+  updatedAt: Date;
+  publishedAt: Date | null;
+  bylines?: ContentBylineCredit[];
+  terms?: Record<string, TaxonomyTerm[]>;
+}
+
+export interface Page {
+  id: string;
+  slug: string | null;
+  status: string;
+  title: string;
+  intro?: string;
+  body?: PortableTextBlock[];
+  cta_label?: string;
+  cta_href?: string;
   createdAt: Date;
   updatedAt: Date;
   publishedAt: Date | null;
@@ -169,8 +189,10 @@ export interface SectionHeader {
   bg_type?: string;
   bg_css?: string;
   bg_image?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
+  bg_image_dark?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_focal_point?: string;
   bg_video_url?: string;
+  bg_video_url_dark?: string;
   bg_video_poster?: { id: string; src?: string; alt?: string; width?: number; height?: number; provider?: string; previewUrl?: string; meta?: Record<string, unknown> };
   bg_overlay?: string;
   createdAt: Date;
@@ -228,6 +250,7 @@ declare module "emdash" {
     banners: Banner;
     category_tiles: CategoryTile;
     hero_slides: HeroSlide;
+    pages: Page;
     posts: Post;
     products: Product;
     section_headers: SectionHeader;

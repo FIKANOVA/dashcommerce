@@ -55,6 +55,7 @@ describe("getActiveSkin", () => {
 		expect(skin).toEqual({
 			id: "precision",
 			colorScheme: "dark",
+			darkMode: false,
 			cssHref: `/_emdash/api/plugins/dashcommerce/skins/css?id=precision&v=${precision?.hash}`,
 			fontsHref: `https://fonts.googleapis.com/css2?${precision?.manifest.fonts}&display=swap`,
 			brandFontsHref: null,
@@ -219,7 +220,11 @@ describe("font preview on the storefront", () => {
 
 	it("an unlisted preview font is ignored, and anonymous visitors get no preview", async () => {
 		const admin = await getActiveSkin(
-			{ url: new URL("https://s.example/?skin=calm&skin_heading=Nope"), cookies: jar(), locals: ADMIN_LOCALS },
+			{
+				url: new URL("https://s.example/?skin=calm&skin_heading=Nope"),
+				cookies: jar(),
+				locals: ADMIN_LOCALS,
+			},
 			settings({}),
 		);
 		expect(admin?.brandFontsHref).toBeNull();

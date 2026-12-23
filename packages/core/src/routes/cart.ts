@@ -20,7 +20,8 @@
  * path-fallback we leave for stale links.
  *
  * The session id is read from the request cookies (`dashcommerce_sid`) and
- * created lazily in `resolveSessionId`. Runtime (`sandbox-entry.ts`)
+ * created lazily in `resolveSessionId`, on the first write: `GET /cart`
+ * never starts a session. Runtime (`sandbox-entry.ts`)
  * registers these under `/_emdash/api/plugins/dashcommerce/cart*`.
  *
  * Any handler that calls `getOrCreate` must attach `setCookie` from
@@ -33,7 +34,7 @@ import type { PluginContext, RouteContext, StorageCollection } from "emdash";
 import { verifyRestoreToken } from "../abandoned-cart/recover";
 import { recalculate } from "../cart/calculate";
 import { readPricingPolicy } from "../cart/pricing-policy";
-import { getCart, getOrCreate, save, switchCurrency } from "../cart/store";
+import { getCart, getOrCreate, newCart, save, switchCurrency } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
 import { regionCode, regionLabel, regionName } from "../data/regions";
@@ -78,6 +79,7 @@ import {
 } from "../vendors/shipping";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
+import { providerTakesCurrency } from "../payment-provider/currencies";
 import { startingCurrencyFor } from "../astro/starting-currency";
 
 // Cart routes must return HTTP 4xx on failure — returning a plain
@@ -179,7 +181,11 @@ export function resolveSessionId(req: Request): { sessionId: string; setCookie?:
  */
 function startingCurrency(ctx: PluginContext, request: Request): () => Promise<CurrencyCode> {
 	return async () =>
-		(await startingCurrencyFor(request, (key) => ctx.kv.get(`settings:${key}`))) as CurrencyCode;
+		(await startingCurrencyFor(
+			request,
+			(key) => ctx.kv.get(`settings:${key}`),
+			providerTakesCurrency,
+		)) as CurrencyCode;
 }
 
 /**
@@ -399,6 +405,13 @@ export const cartRoutes = {
 		public: true,
 		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);
+			// A new shopper reading the cart gets an empty one, with nothing saved
+			// and no session. Pages read the cart as they load, so a session
+			// started here could arrive after the shopper's first add to cart
+			// and replace theirs. The first write starts it.
+			if (setCookie) {
+				return cartResponse(newCart(sessionId, await startingCurrency(ctx, routeCtx.request)()));
+			}
 			const cart = await getOrCreate(ctx, sessionId, startingCurrency(ctx, routeCtx.request));
 			// Re-run recalculate so policy changes made after the cart was
 			// last mutated (tax rate, shipping cost, etc.) show up on reads.
@@ -417,7 +430,7 @@ export const cartRoutes = {
 				repriced.inclusiveTax?.source !== cart.inclusiveTax?.source ||
 				JSON.stringify(repriced.taxLines) !== JSON.stringify(cart.taxLines);
 			const out = changed ? await save(ctx, repriced) : cart;
-			return cartResponse(out, setCookie);
+			return cartResponse(out);
 		},
 	},
 
@@ -486,7 +499,11 @@ export const cartRoutes = {
 			if (!priced) {
 				const available = Object.keys(fields.prices ?? {});
 				const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
-				const switchable = available.filter((c) => enabled.length === 0 || enabled.includes(c));
+				const providerId = await ctx.kv.get("settings:paymentProvider");
+				const switchable = available.filter(
+					(c) =>
+						(enabled.length === 0 || enabled.includes(c)) && providerTakesCurrency(providerId, c),
+				);
 				const hint =
 					switchable.length > 0
 						? `Try switching the storefront currency to ${switchable.join(", ")}.`
@@ -613,6 +630,9 @@ export const cartRoutes = {
 			const enabled = (await ctx.kv.get<string[]>("settings:enabledCurrencies")) ?? [];
 			if (enabled.length > 0 && !enabled.includes(code)) {
 				return errorResponse(`Currency ${code} is not enabled for this store`, 400);
+			}
+			if (!providerTakesCurrency(await ctx.kv.get("settings:paymentProvider"), code)) {
+				return errorResponse(`This store can't take payment in ${code}`, 400);
 			}
 
 			const { sessionId, setCookie } = resolveSessionId(routeCtx.request);

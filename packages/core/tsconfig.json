@@ -4,7 +4,10 @@
     "rootDir": ".",
     "outDir": "dist",
     "noEmit": true,
-    "types": []
+    "types": [],
+    "paths": {
+      "@dashcommerce/core/payment-provider": ["./src/payment-provider/index.ts"]
+    }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "package.json"],
   "exclude": ["dist", "node_modules"]

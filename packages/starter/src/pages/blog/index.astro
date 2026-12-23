@@ -143,8 +143,15 @@ const restCards = rest.map(toCard);
         <div class="blog-empty-icon" aria-hidden="true">✦</div>
         <h2>{t("blog.empty", text)}</h2>
         <p>
-          {t("blog.emptyBody", text)}
-          <a href="/_emdash/admin/content/posts/new">{t("blog.createPost", text)}</a>
+          {/* The "write one" prompt is for signed-in staff, not shoppers. */}
+          {Astro.locals.user ? (
+            <>
+              {t("blog.emptyBody", text)}
+              <a href="/_emdash/admin/content/posts/new">{t("blog.createPost", text)}</a>
+            </>
+          ) : (
+            <a href="/shop">{t("shop.browseAll", text)}</a>
+          )}
         </p>
       </div>
     ) : (
