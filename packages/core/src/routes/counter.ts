@@ -43,6 +43,7 @@ import {
 	type StartInPersonPaymentInput,
 	type StartInPersonPaymentResult,
 } from "../payment-provider";
+import { isComingSoon } from "../products/coming-soon";
 import { normalizeProductFields } from "../products/normalize";
 import { pricedCurrencies } from "../products/priced-currencies";
 import { resolvePrice } from "../products/pricing";
@@ -267,7 +268,11 @@ function notSoldAtCounter(
  */
 async function counterCurrencies(ctx: PluginContext, provider: PaymentProvider): Promise<string[]> {
 	const candidates = (await enabledCurrencies(ctx)).filter((c) => provider.supportsCurrency(c));
-	return pricedCurrencies(ctx, candidates, (fields) => !fields.subscriptionConfig);
+	return pricedCurrencies(
+		ctx,
+		candidates,
+		(fields) => !fields.subscriptionConfig && !fields.comingSoon,
+	);
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -471,8 +476,8 @@ async function startSale(
 		);
 	}
 
-	// Products: published and not a subscription. A vendor's product needs a
-	// method that can split the payment.
+	// Products: published, on sale and not a subscription. A vendor's product
+	// needs a method that can split the payment.
 	if (!ctx.content) return fail("Products are unavailable.", 500);
 	const splitMethods = provider.inPersonSplitMethods ?? [];
 	const items: CartLineItem[] = [];
@@ -482,6 +487,9 @@ async function startSale(
 			return fail("A product in this sale is not available.", 409);
 		}
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
+		if (await isComingSoon(ctx, fields)) {
+			return fail(`${fields.title} is coming soon and isn't on sale yet.`, 409);
+		}
 		if (fields.subscriptionConfig) {
 			return fail(`${fields.title} is a subscription; sell it online.`, 409);
 		}
@@ -916,6 +924,7 @@ async function listProducts(ctx: PluginContext, req: Request): Promise<Response>
 		if (notSoldAtCounter(fields, vendorsSellable)) continue;
 		const price = resolvePrice({ product: fields, variant: null, currency });
 		if (!price) continue;
+		if (await isComingSoon(ctx, fields)) continue;
 		const stamp = recordStamp(row);
 		items.push({
 			productId: row.id,

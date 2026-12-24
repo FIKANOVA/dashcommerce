@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { lineName } from "../item-options";
 import { minorUnitsFactor } from "../minor-units";
 import { t, type StorefrontTextMap } from "../storefront-text";
 import { type TaxLineLike, taxRows } from "../tax-rows";
@@ -26,6 +27,7 @@ interface Money {
 interface CartLine {
 	lineId: string;
 	title: string;
+	attributes?: Record<string, string>;
 	quantity: number;
 	unitPrice: Money;
 	lineSubtotal: Money;
@@ -120,6 +122,23 @@ export interface CheckoutSidebarIslandProps {
 	text?: StorefrontTextMap;
 }
 
+/** What is being bought: each line's quantity, name and total. */
+export function SummaryLines({ items, locale }: { items: CartLine[]; locale: string }) {
+	return (
+		<ul className="dc-sidebar-items">
+			{items.map((it) => (
+				<li key={it.lineId}>
+					<span className="dc-sidebar-qty">{it.quantity}×</span>{" "}
+					<span className="dc-sidebar-title">{lineName(it)}</span>
+					<span className="dc-sidebar-total">
+						{formatMoney(it.lineSubtotal, locale)}
+					</span>
+				</li>
+			))}
+		</ul>
+	);
+}
+
 export default function CheckoutSidebarIsland({
 	locale = "en-US",
 	shippingPicker = true,
@@ -209,17 +228,7 @@ export default function CheckoutSidebarIsland({
 		<aside className="dc-checkout-sidebar" aria-label={t("checkout.orderSummary", text)}>
 			<h3>{t("checkout.orderSummary", text)}</h3>
 			{error && <p role="alert" className="dc-sidebar-error">{error}</p>}
-			<ul className="dc-sidebar-items">
-				{cart.items.map((it) => (
-					<li key={it.lineId}>
-						<span className="dc-sidebar-qty">{it.quantity}×</span>{" "}
-						<span className="dc-sidebar-title">{it.title}</span>
-						<span className="dc-sidebar-total">
-							{formatMoney(it.lineSubtotal, locale)}
-						</span>
-					</li>
-				))}
-			</ul>
+			<SummaryLines items={cart.items} locale={locale} />
 
 			{showsShippingOptions(shippingPicker, Boolean(cart.shippingAddress), methods.length) && (
 				<section className="dc-sidebar-shipping">

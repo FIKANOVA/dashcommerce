@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
+import { lineName } from "../item-options";
 import { minorUnitsFactor } from "../minor-units";
 import { t, type StorefrontTextMap } from "../storefront-text";
 import { type TaxLineLike, taxRows } from "../tax-rows";
@@ -28,6 +29,7 @@ interface CartLine {
 	unitPrice: Money;
 	lineSubtotal: Money;
 	title: string;
+	attributes?: Record<string, string>;
 }
 
 interface CartState {
@@ -63,6 +65,80 @@ export interface CartPageIslandProps {
 	shopHref?: string;
 	locale?: string;
 	text?: StorefrontTextMap;
+}
+
+/** One line of the cart, with its quantity and remove buttons. */
+export function CartRow({
+	line,
+	pending,
+	onQuantity,
+	onRemove,
+	locale,
+	text,
+}: {
+	line: CartLine;
+	pending: boolean;
+	onQuantity: (lineId: string, quantity: number) => void;
+	onRemove: (lineId: string) => void;
+	locale: string;
+	text?: StorefrontTextMap;
+}) {
+	const name = lineName(line);
+	return (
+		<tr>
+			<td>
+				<strong>{name}</strong>
+				<div className="dc-line-unit">
+					{formatMoney(line.unitPrice, locale)} {t("cart.each", text)}
+				</div>
+			</td>
+			<td>
+				<div className="dc-qty-controls">
+					<button
+						type="button"
+						aria-label={t("cart.decreaseQty", text, { title: name })}
+						disabled={pending || line.quantity <= 1}
+						onClick={() => onQuantity(line.lineId, line.quantity - 1)}
+					>
+						−
+					</button>
+					<input
+						type="number"
+						min={1}
+						value={line.quantity}
+						aria-label={t("cart.qtyOf", text, { title: name })}
+						onChange={(e) => {
+							const n = Math.max(1, Number(e.currentTarget.value) || 1);
+							onQuantity(line.lineId, n);
+						}}
+						disabled={pending}
+					/>
+					<button
+						type="button"
+						aria-label={t("cart.increaseQty", text, { title: name })}
+						disabled={pending}
+						onClick={() => onQuantity(line.lineId, line.quantity + 1)}
+					>
+						+
+					</button>
+				</div>
+			</td>
+			<td className="dc-line-total">
+				{formatMoney(line.lineSubtotal, locale)}
+			</td>
+			<td>
+				<button
+					type="button"
+					className="dc-remove"
+					aria-label={t("cart.removeItem", text, { title: name })}
+					disabled={pending}
+					onClick={() => onRemove(line.lineId)}
+				>
+					×
+				</button>
+			</td>
+		</tr>
+	);
 }
 
 export default function CartPageIsland({
@@ -212,59 +288,15 @@ export default function CartPageIsland({
 				</thead>
 				<tbody>
 					{cart.items.map((it) => (
-						<tr key={it.lineId}>
-							<td>
-								<strong>{it.title}</strong>
-								<div className="dc-line-unit">
-									{formatMoney(it.unitPrice, locale)} {t("cart.each", text)}
-								</div>
-							</td>
-							<td>
-								<div className="dc-qty-controls">
-									<button
-										type="button"
-										aria-label={t("cart.decreaseQty", text, { title: it.title })}
-										disabled={pending || it.quantity <= 1}
-										onClick={() => updateQuantity(it.lineId, it.quantity - 1)}
-									>
-										−
-									</button>
-									<input
-										type="number"
-										min={1}
-										value={it.quantity}
-										aria-label={t("cart.qtyOf", text, { title: it.title })}
-										onChange={(e) => {
-											const n = Math.max(1, Number(e.currentTarget.value) || 1);
-											updateQuantity(it.lineId, n);
-										}}
-										disabled={pending}
-									/>
-									<button
-										type="button"
-										aria-label={t("cart.increaseQty", text, { title: it.title })}
-										disabled={pending}
-										onClick={() => updateQuantity(it.lineId, it.quantity + 1)}
-									>
-										+
-									</button>
-								</div>
-							</td>
-							<td className="dc-line-total">
-								{formatMoney(it.lineSubtotal, locale)}
-							</td>
-							<td>
-								<button
-									type="button"
-									className="dc-remove"
-									aria-label={t("cart.removeItem", text, { title: it.title })}
-									disabled={pending}
-									onClick={() => removeLine(it.lineId)}
-								>
-									×
-								</button>
-							</td>
-						</tr>
+						<CartRow
+							key={it.lineId}
+							line={it}
+							pending={pending}
+							onQuantity={updateQuantity}
+							onRemove={removeLine}
+							locale={locale}
+							text={text}
+						/>
 					))}
 				</tbody>
 			</table>

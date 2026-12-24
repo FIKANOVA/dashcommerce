@@ -247,7 +247,9 @@ them).
 3. Re-prices every line from the `products` collection and reads the ledger
    for tracked lines in one `getMany`. The browser never supplies prices. If
    the total changed it saves the corrected cart and returns `CART_CHANGED`
-   with the new cart so the shopper can review it.
+   with the new cart so the shopper can review it. A line whose product is
+   gone (`PRODUCT_NOT_FOUND`) or has `coming_soon` on (`COMING_SOON`) stops
+   the checkout with `CART_INVALID` before any order or Stripe call.
 4. Writes a `pending` order (with `couponCode` and `discountTotal` when a
    coupon applied), creates the single-use Stripe coupon when there is a
    discount, then creates a Checkout Session with core's
@@ -455,7 +457,9 @@ Base path: `/_emdash/api/plugins/dashcommerce-lite`.
 | `checkout/session` | POST | `{ email? }` | `{ ok, url, orderId, orderKey, orderNumber }` |
 | `order` | GET | `?id=&key=` | `{ ok, order }` |
 
-`productId` is the content entry id of a published `products` entry. The
+`productId` is the content entry id of a published `products` entry.
+`cart/items` and `cart/item` answer `COMING_SOON` when that entry's
+`coming_soon` field is on. The
 cart view has `subtotal`, `discountTotal`, `coupon`, `shippingTotal`,
 `taxTotal`, `total` and `taxAtCheckout`. Checkout can also answer
 `COUPON_INVALID` with the cart (coupon removed) in `cart`.

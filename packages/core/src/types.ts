@@ -98,6 +98,8 @@ export interface ProductFields {
 	featured: boolean;
 	isDownloadable: boolean;
 	isVirtual: boolean;
+	/** Announced but not on sale: cart, checkout and counter refuse it. */
+	comingSoon?: boolean;
 	downloadableFiles?: DownloadableFile[];
 	vendorId?: string;
 	/** Exact pay per unit for the vendor. Unset pays them by percentage. Never shown to shoppers. */
@@ -145,6 +147,10 @@ export interface CartLineItem {
 	unitPrice: Money; // resolved server-side per cart.currency
 	lineSubtotal: Money;
 	title: string;
+	/** The variant's SKU; at checkout, the product's own when it has no variants. */
+	sku?: string;
+	/** The variant's options, e.g. `{ size: "M" }`. Read again at checkout, for the order. */
+	attributes?: Record<string, string>;
 	imageMediaId?: string;
 	isDigital: boolean;
 	vendorId?: string;

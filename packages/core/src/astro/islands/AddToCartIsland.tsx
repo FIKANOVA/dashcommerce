@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { takeEarlyAdd } from "../early-add";
 import { extractErrorMessage } from "../extract-error-message";
 import { minorUnitsFactor } from "../minor-units";
-import { t, type StorefrontTextMap } from "../storefront-text";
+import { type StorefrontTextMap, t } from "../storefront-text";
 
 export interface VariantOption {
 	id: string;
@@ -79,6 +80,7 @@ export default function AddToCartIsland({
 	locale = "en-US",
 	showSelection = false,
 }: AddToCartIslandProps) {
+	const root = useRef<HTMLDivElement>(null);
 	const addLabel = label ?? t("product.addToCart", text);
 	const [adding, setAdding] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -246,7 +248,7 @@ export default function AddToCartIsland({
 		await add();
 	}
 
-	async function add() {
+	async function add(count = quantity) {
 		if (!productId) {
 			setError(t("product.missingId", text));
 			return;
@@ -263,7 +265,7 @@ export default function AddToCartIsland({
 				body: JSON.stringify({
 					productId,
 					...(matchedVariant ? { variantId: matchedVariant.id } : variantId ? { variantId } : {}),
-					quantity,
+					quantity: count,
 				}),
 			});
 			if (!res.ok) {
@@ -308,6 +310,15 @@ export default function AddToCartIsland({
 		}
 	}
 
+	// A tap made before this loaded (see `early-add`). Mount only.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs once, on load
+	useEffect(() => {
+		const early = takeEarlyAdd(root.current?.closest("astro-island"));
+		if (early === null) return;
+		setQuantity(early);
+		void add(early);
+	}, []);
+
 	function optionDisabled(key: string, value: string): boolean {
 		const candidates = liveVariants.filter((v) => {
 			if (v.attributes[key] !== value) return false;
@@ -323,7 +334,7 @@ export default function AddToCartIsland({
 	const displayImage = matchedVariant?.imageUrl;
 
 	return (
-		<div className="dc-add-to-cart">
+		<div className="dc-add-to-cart" ref={root}>
 			{showSelection && (displayImage || displayPriceMinor != null || matchedVariant) && (
 				<div className="dc-variant-selection">
 					{displayImage && (
@@ -395,7 +406,7 @@ export default function AddToCartIsland({
 						onChange={(e) => setQuantity(Math.max(1, Number(e.currentTarget.value) || 1))}
 					/>
 				</label>
-				<button type="button" disabled={addDisabled} onClick={add}>
+				<button type="button" disabled={addDisabled} onClick={() => add()}>
 					{adding
 						? t("product.adding", text)
 						: soldOut || variantSoldOut
@@ -440,6 +451,7 @@ export default function AddToCartIsland({
 				</div>
 			)}
 			<style>{`
+				.dc-qty-row button[aria-busy="true"] { opacity: 0.7; cursor: progress; }
 				.dc-add-to-cart__error { color: var(--ember, #a00); margin: 0.5rem 0 0; font-size: 0.9em; }
 				.dc-variant-picker {
 					display: flex; flex-direction: column; gap: 0.75rem;

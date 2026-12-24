@@ -34,7 +34,42 @@ export interface LoadedProduct {
 	fields: ProductFields;
 }
 
-/** Read a published product entry. One content bridge call. */
+const NOT_FOUND: Failure = {
+	ok: false,
+	code: "PRODUCT_NOT_FOUND",
+	message: "Product not found or unavailable",
+};
+
+const COMING_SOON: Failure = {
+	ok: false,
+	code: "COMING_SOON",
+	message: "This product is coming soon and isn't on sale yet.",
+};
+
+/**
+ * Whether the optional `coming_soon` field is on: announced, not on sale.
+ * SQLite returns booleans as 1, other sources as true or text.
+ */
+function isComingSoon(data: Record<string, unknown>): boolean {
+	const value = data.coming_soon;
+	if (typeof value === "string") return value === "1" || value.toLowerCase() === "true";
+	return Boolean(value);
+}
+
+/**
+ * A content entry as a product Lite may sell. Coming-soon products are
+ * refused here, where every read passes, so checkout never keeps one on
+ * the cart record for a later request.
+ */
+function readEntry(
+	entry: { id: string; status: string; data: Record<string, unknown> } | null,
+): LoadedProduct | Failure {
+	if (!entry || entry.status !== "published") return NOT_FOUND;
+	if (isComingSoon(entry.data)) return COMING_SOON;
+	return { id: entry.id, fields: normalizeProductFields(entry.data) };
+}
+
+/** Read a published product that is on sale. One content bridge call. */
 export async function loadProduct(
 	ctx: PluginContext,
 	productId: string,
@@ -42,11 +77,7 @@ export async function loadProduct(
 	if (!ctx.content) {
 		return { ok: false, code: "CONTENT_UNAVAILABLE", message: "content:read is not granted" };
 	}
-	const record = await ctx.content.get(PRODUCTS_COLLECTION, productId);
-	if (!record || record.status !== "published") {
-		return { ok: false, code: "PRODUCT_NOT_FOUND", message: "Product not found or unavailable" };
-	}
-	return { id: record.id, fields: normalizeProductFields(record.data) };
+	return readEntry(await ctx.content.get(PRODUCTS_COLLECTION, productId));
 }
 
 /**
@@ -68,8 +99,8 @@ export async function loadProduct(
  */
 export interface ProductLoad {
 	found: Map<string, LoadedProduct>;
-	/** Not found, or not published. */
-	missing: Set<string>;
+	/** Cannot be sold, and why: not found, not published or coming soon. */
+	refused: Map<string, Failure>;
 	/** Not looked up yet. */
 	pending: string[];
 	/** A list page was read, or listing is not wanted: use gets. */
@@ -79,7 +110,7 @@ export interface ProductLoad {
 export const LIST_PAGE = 100;
 
 export function newProductLoad(ids: string[], allowList = true): ProductLoad {
-	return { found: new Map(), missing: new Set(), pending: [...new Set(ids)], listed: !allowList };
+	return { found: new Map(), refused: new Map(), pending: [...new Set(ids)], listed: !allowList };
 }
 
 export async function loadProducts(
@@ -88,21 +119,24 @@ export async function loadProducts(
 	maxCalls: number,
 ): Promise<ProductLoad> {
 	if (!ctx.content) {
-		for (const id of state.pending) state.missing.add(id);
+		for (const id of state.pending) state.refused.set(id, NOT_FOUND);
 		state.pending = [];
 		return state;
 	}
+	const unread = (id: string) => !state.found.has(id) && !state.refused.has(id);
+	const keep = (id: string, loaded: LoadedProduct | Failure) => {
+		if ("ok" in loaded) state.refused.set(id, loaded);
+		else state.found.set(id, loaded);
+	};
 	let calls = 0;
 	while (state.pending.length > 0 && calls < maxCalls) {
 		const left = maxCalls - calls;
 		if (state.listed || state.pending.length <= left) {
 			for (const id of state.pending.slice(0, left)) {
-				const loaded = await loadProduct(ctx, id);
+				keep(id, await loadProduct(ctx, id));
 				calls += 1;
-				if ("ok" in loaded) state.missing.add(id);
-				else state.found.set(id, loaded);
 			}
-			state.pending = state.pending.filter((id) => !state.found.has(id) && !state.missing.has(id));
+			state.pending = state.pending.filter(unread);
 			break;
 		}
 		const page = await ctx.content.list(PRODUCTS_COLLECTION, {
@@ -114,12 +148,12 @@ export async function loadProducts(
 		const wanted = new Set(state.pending);
 		for (const item of page.items) {
 			if (!wanted.has(item.id) || item.status !== "published") continue;
-			state.found.set(item.id, { id: item.id, fields: normalizeProductFields(item.data) });
+			keep(item.id, readEntry(item));
 		}
-		state.pending = state.pending.filter((id) => !state.found.has(id));
+		state.pending = state.pending.filter(unread);
 		if (!page.hasMore) {
 			// The whole catalog was on the page: the rest do not exist.
-			for (const id of state.pending) state.missing.add(id);
+			for (const id of state.pending) state.refused.set(id, NOT_FOUND);
 			state.pending = [];
 		}
 	}

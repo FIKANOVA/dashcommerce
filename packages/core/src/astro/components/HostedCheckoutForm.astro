@@ -395,6 +395,7 @@ const hcText = {
 </style>
 
 <script>
+  import { lineName } from "../item-options";
   import { minorUnitsFactor } from "../minor-units";
 
   type OnPageCheckoutClient = {
@@ -411,7 +412,7 @@ const hcText = {
   type CartState = {
     sessionId: string;
     currency: string;
-    items: Array<{ lineId: string; title?: string; isDigital?: boolean }>;
+    items: Array<{ lineId: string; title: string; attributes?: Record<string, string>; isDigital?: boolean }>;
     unshippableLineIds?: string[];
     shippingAddress?: { country: string; postalCode: string };
     shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
@@ -901,7 +902,7 @@ const hcText = {
         );
         const unshippable = (cart?.items ?? []).filter((l) => cart?.unshippableLineIds?.includes(l.lineId));
         if (unshippable.length > 0) {
-          setError(locErr, `These items can't be shipped to that location: ${unshippable.map((l) => l.title).join(", ")}. Remove them from your cart to continue.`);
+          setError(locErr, `These items can't be shipped to that location: ${unshippable.map(lineName).join(", ")}. Remove them from your cart to continue.`);
           return;
         }
 

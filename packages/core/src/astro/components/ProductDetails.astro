@@ -11,6 +11,7 @@
 // disabled.
 
 import AddToCartIsland from "../islands/AddToCartIsland.tsx";
+import { EARLY_ADD_SCRIPT } from "../early-add";
 import { shopperCurrency } from "../currency";
 import { minorUnitsFactor } from "../minor-units";
 import { t } from "../storefront-text";
@@ -144,30 +145,33 @@ const outOfStock = d.stock_status === "outofstock";
 			</p>
 		)
 	) : (
-		<AddToCartIsland
-			client:load
-			text={text}
-			productId={product.data.id}
-			variants={variants.map((v) => ({
-				id: v.id,
-				sku: v.sku,
-				attributes: v.attributes,
-				stockQuantity: v.stockQuantity,
-				priceMinor: v.prices[cc]?.amount ?? null,
-				compareAtMinor: v.prices[cc]?.compareAtAmount ?? null,
-				currency: cc,
-				...(v.imageMediaId ? { imageMediaId: v.imageMediaId } : {}),
-				...(v.imageUrl ? { imageUrl: v.imageUrl } : {}),
-			}))}
-			attributeKeys={Array.from(attributeKeys)}
-			disabled={outOfStock && !isVariable}
-			fetchVariants={isVariable && variants.length === 0}
-			basePriceMinor={price?.amount ?? null}
-			compareAtMinor={price?.compareAtAmount ?? null}
-			currency={cc}
-			locale={locale ?? "en-US"}
-			showSelection={isVariable}
-		/>
+		<>
+			<script is:inline set:html={EARLY_ADD_SCRIPT} />
+			<AddToCartIsland
+				client:load
+				text={text}
+				productId={product.data.id}
+				variants={variants.map((v) => ({
+					id: v.id,
+					sku: v.sku,
+					attributes: v.attributes,
+					stockQuantity: v.stockQuantity,
+					priceMinor: v.prices[cc]?.amount ?? null,
+					compareAtMinor: v.prices[cc]?.compareAtAmount ?? null,
+					currency: cc,
+					...(v.imageMediaId ? { imageMediaId: v.imageMediaId } : {}),
+					...(v.imageUrl ? { imageUrl: v.imageUrl } : {}),
+				}))}
+				attributeKeys={Array.from(attributeKeys)}
+				disabled={outOfStock && !isVariable}
+				fetchVariants={isVariable && variants.length === 0}
+				basePriceMinor={price?.amount ?? null}
+				compareAtMinor={price?.compareAtAmount ?? null}
+				currency={cc}
+				locale={locale ?? "en-US"}
+				showSelection={isVariable}
+			/>
+		</>
 	)}
 </article>
 

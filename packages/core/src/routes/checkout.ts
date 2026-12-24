@@ -16,6 +16,7 @@
  */
 
 import type { PluginContext, RouteContext } from "emdash";
+import { lineName } from "../astro/item-options";
 import { EARLIER_PAYMENT_PROCESSING, recordAttempt, stopEarlierAttempt } from "../cart/attempt";
 import { type PricingPolicy, recalculate } from "../cart/calculate";
 import { holdStock, releaseLock, sumActiveLocksForProduct } from "../cart/lock";
@@ -44,9 +45,11 @@ import {
 	resolveProvider,
 	unsupportedHostedCheckoutFeatures,
 } from "../payment-provider";
+import { isComingSoon } from "../products/coming-soon";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
 import { requiresShipping } from "../products/types";
+import { variantDetails } from "../products/variant-details";
 import { isVariantOfProduct } from "../products/variant-guard";
 import { getVariant } from "../products/variants";
 import { type CheckoutMode, DEFAULT_CHECKOUT_MODE } from "../settings/schema";
@@ -143,6 +146,10 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 			continue;
 		}
 		const fields = normalizeProductFields(record.data as Record<string, unknown>);
+		if (await isComingSoon(ctx, fields)) {
+			errors.push({ lineId: line.lineId, productId: line.productId, reason: "not on sale yet" });
+			continue;
+		}
 		if (fields.vendorId) {
 			// Asked again here: the vendor may have been suspended, or lost their
 			// payout account or shipping rules, after the item went into the cart.
@@ -228,8 +235,13 @@ export async function repriceAndCheckStock(ctx: PluginContext, cart: CartState):
 		}
 
 		const weightGrams = variant?.weightGrams ?? fields.weightGrams ?? line.weightGrams;
+		// What was bought, as it is now, so the order still says so if the
+		// variant is edited or deleted later.
+		const { sku: _sku, attributes: _attributes, ...kept } = line;
 		const repriced: CartLineItem = {
-			...line,
+			...kept,
+			...(fields.sku ? { sku: fields.sku } : {}),
+			...variantDetails(variant),
 			unitPrice: priced.unit,
 			lineSubtotal: money(priced.unit.currency, priced.unit.amount * line.quantity),
 			title: fields.title,
@@ -991,7 +1003,7 @@ export const checkoutRoutes = {
 				const lineItems: CheckoutLineItem[] = recalculated.items.map((line) => ({
 					amount: line.unitPrice.amount,
 					currency: line.unitPrice.currency.toLowerCase(),
-					name: line.title,
+					name: lineName(line),
 					quantity: line.quantity,
 					metadata: {
 						productId: line.productId,

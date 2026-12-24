@@ -755,8 +755,9 @@ function isActive(href: string | undefined): boolean {
     }
   }
 
-  /* The menu button and the actions keep their size. On phones a long shop
-     name gives way and ends in an ellipsis instead of pushing the cart off. */
+  /* The menu button and the actions keep their size. On phones the shop name
+     gets smaller to fit. Only a name that is still too long ends in an
+     ellipsis, instead of pushing the cart off. */
   .nav-trigger,
   .header-actions { flex-shrink: 0; }
   @media (max-width: 480px) {
@@ -769,8 +770,31 @@ function isActive(href: string | undefined): boolean {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      font-size: clamp(.75rem, 4vw, 1.15rem);
     }
     .header-row .logo :global(.site-logo-img) { max-width: 100%; }
+    /* The count sits in the cart button's corner, so a filled cart takes no
+       more room from the name than an empty one. */
+    .header-actions :global(.dc-cart-trigger) {
+      position: relative;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0;
+    }
+    .header-actions :global(.dc-cart-trigger__count) {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      font-size: .65rem;
+      font-weight: 700;
+      line-height: 1;
+    }
+  }
+
+  @media (max-width: 359px) {
+    .header-row { gap: .4rem; padding-left: .6rem; padding-right: .6rem; }
+    .header-actions { gap: 0; }
   }
 
   @media (min-width: 901px) {

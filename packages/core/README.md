@@ -193,6 +193,22 @@ POST   /vendor/settings/payout-country    Choose their payout country `{ payoutC
 POST   /vendor/settings/onboarding-link   Stripe Connect only: a Stripe onboarding link `{}`
 ```
 
+### Coming-soon products
+
+Give your `products` collection a boolean field with the slug `coming_soon` (the starter's has one) and a published product with it on can be shown but not bought. Core refuses the sale itself, so hiding Add to cart isn't the only guard:
+
+- `POST /cart/items` answers 409 with `code: "coming_soon"` and "This product is coming soon and isn't on sale yet."
+- `POST /checkout/create-session` and `/checkout/create-intent` answer 409 "Cart validation failed" for a cart that already holds one, with `reason: "not on sale yet"` on its line. No payment starts and no stock is held.
+- A **grouped** product is sold as one line, so it is refused while any product in `child_product_ids` is coming soon. The other children still sell on their own.
+- A **subscription** can't be started. Subscriptions already running keep renewing, and a payment a shopper had already started still becomes an order.
+- **Counter sales** refuse it too, and the counter's product list leaves it out. To sell it in person, switch the field off.
+
+A product without the field, or with it off, sells as usual.
+
+### Which variant was bought
+
+A cart line and an order item both carry the variant's options as `attributes` (`{ "Size": "M" }`) and its `sku`. The cart, the checkout summary, the order pages, the emails and the line names sent to the payment provider all show them after the name: "Logo tee (Size: M)". Checkout reads them from the variant again, so the order keeps what was true when it was placed even if the variant is later edited or deleted. A storefront with its own cart should show `attributes` too, or two sizes of one product look the same.
+
 ### Vendor settings link
 
 Vendors have no login. An Admin sends a vendor a link with `POST /admin/vendors/settings-link` `{ vendorId }`, which answers `{ url, expiresAt, emailed }` and emails the link to the vendor when a mail transport exists. The link is `{site url}/vendor/settings#token=…`: the token sits in the URL fragment, which browsers do not send, and the page passes it to the `/vendor/settings` routes in the `X-Vendor-Token` header. The routes never read it from the query string or the body.
@@ -468,7 +484,7 @@ The order is created through the same path as an online order (stock, coupons, r
 
 The customer's email and phone are optional. With an email, the order, the customer record and the receipt use it. Without one, the order goes to a shared walk-in customer (`walk-in@counter.invalid`, which keeps no phone number) and no receipt is sent. The provider still needs an email to take the payment: the shop email for walk-in sales from Settings (`settings:storeEmail`) is used, or else the seller's own. Every counter screen says a sale is paid only when the screen says **Paid**, never because of a customer's SMS or screenshot. After a set time without use (15 minutes by default, 1 to 240, `settings:counterIdleMinutes`) the page clears the sale on screen and closes the counter; a payment already started still becomes an order.
 
-Orders carry `channel: "in_person"`, `soldBy` (the seller's EmDash user id) and `soldByName`; the order page shows "Counter sale by …" and `GET /admin/orders?channel=in_person` (or `online`) filters by it. Subscription products are sold online only for now, and the product list covers simple prices (not variant pickers).
+Orders carry `channel: "in_person"`, `soldBy` (the seller's EmDash user id) and `soldByName`; the order page shows "Counter sale by …" and `GET /admin/orders?channel=in_person` (or `online`) filters by it. Subscription products are sold online only for now, [coming-soon products](#coming-soon-products) aren't sold at all, and the product list covers simple prices (not variant pickers).
 
 ```
 GET    /admin/counter/setup               Provider, methods, splitMethods, terminals, currency, currencies, country, idleMinutes
