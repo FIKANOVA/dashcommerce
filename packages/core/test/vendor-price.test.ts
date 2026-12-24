@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { PluginContext, RouteContext } from "emdash";
 import { productBeforeSave } from "../src/hooks/content";
+import { format } from "../src/money";
 import { refundOrder } from "../src/orders/refund";
 import {
 	type InitCheckoutInput,
@@ -262,6 +263,33 @@ describe("a vendor price pays the vendor exactly that", () => {
 
 		expect(paid(s)).toEqual([["v1", 260_000]]);
 		expect(s.seen[0]?.platformRemainderMinor).toBe(26_000);
+	});
+
+	it("tells the vendor which variant was bought, and that they are paid its price plus delivery", async () => {
+		const s = store(
+			{ tee: { price: 200_000, vendorId: "v1", vendorPrice: 170_000, type: "variable" } },
+			{ shipping: 25_000 },
+		);
+		const mail: Array<{ to: string; text: string; html: string }> = [];
+		Object.assign(s.ctx, {
+			email: { send: async (message: (typeof mail)[number]) => void mail.push(message) },
+		});
+		s.variant("m", "tee");
+		await s.fill(["tee", 2, "m"]);
+
+		const session = await s.checkout();
+		const order = await s.pay(session.body.orderDraftId, 425_000);
+
+		// Not the 10% fee, which would leave the vendor 385,000.
+		expect(paid(s)).toEqual([["v1", 2 * 170_000 + 25_000]]);
+		expect(order.sellerSplits?.[0]?.vendorAmount).toEqual(kes(365_000));
+		const message = mail.find((m) => m.to === "v1@example.com");
+		expect(message?.text).toContain("2 × tee (size: m) — ");
+		expect(message?.html).toContain("tee (size: m)");
+		expect(message?.text).toContain(`Shipping: ${format(kes(25_000))}`);
+		expect(message?.text).toContain(`Shop's part: -${format(kes(60_000))}`);
+		expect(message?.text).toContain(`Paid to you: ${format(kes(365_000))}`);
+		expect(message?.text).not.toContain("Platform fee");
 	});
 
 	it("keeps the percentage for a product without one", async () => {
