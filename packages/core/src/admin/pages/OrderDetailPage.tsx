@@ -483,6 +483,7 @@ function OrderHeader({
 						<strong>Ship to:</strong> {shipTo}
 					</div>
 				) : null}
+				<VendorDeliveryPlaces order={order} />
 				{targets.length > 0 && (
 					<div style={{ ...rowStyle, marginTop: 4 }}>
 						<span style={{ fontSize: 13, color: T.text }}>Move to:</span>
@@ -502,6 +503,21 @@ function OrderHeader({
 			</div>
 		</Card>
 	);
+}
+
+/**
+ * The place each vendor's delivery fee was charged for, next to the address,
+ * so staff can see when a shopper chose one place and typed another.
+ */
+export function VendorDeliveryPlaces({ order }: { order: Pick<Order, "vendorShipping"> }) {
+	return (order.vendorShipping ?? [])
+		.filter((fee) => fee.place)
+		.map((fee) => (
+			<div key={fee.vendorId} style={{ fontSize: 13, color: T.text }}>
+				<strong>Delivery charged for:</strong> {fee.place} ({fee.vendorName},{" "}
+				<MoneyDisplay value={fee.amount} />)
+			</div>
+		));
 }
 
 /** The receipt email's rows (astro/order-total-rows.ts), then the total. */

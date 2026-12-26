@@ -117,6 +117,8 @@ const hcText = {
   pickupDirections: t("checkout.pickupDirections", text),
   regionChoose: t("checkout.regionChoose", text),
   regionElsewhere: t("checkout.regionElsewhere", text),
+  regionForFee: t("checkout.regionForFee", text),
+  deliveryChanged: t("checkout.deliveryChanged", text),
   areaChoose: t("checkout.areaChoose", text),
   areaElsewhere: t("checkout.areaElsewhere", text),
   trialNote: t("checkout.trialNote", text),
@@ -414,6 +416,9 @@ const hcText = {
     currency: string;
     items: Array<{ lineId: string; title: string; attributes?: Record<string, string>; isDigital?: boolean }>;
     unshippableLineIds?: string[];
+    /** A seller charges by place, and the address has no region yet. */
+    vendorRegionNeeded?: { country: string; label: string };
+    shippingTotal?: Money;
     shippingAddress?: { country: string; postalCode: string };
     shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
     total: Money;
@@ -531,6 +536,42 @@ const hcText = {
       }),
     });
     if (!res.ok) throw new Error(fillTpl(TXT.saveDetailsFailedTpl, { status: res.status }, `Could not save your details (${res.status})`));
+    const { cart } = (await res.json()) as { cart?: CartState };
+    return !deliveryChanged(cart);
+  }
+
+  /** The shipping total the shopper last saw, or null before any was shown. */
+  let shownShipping: Money | null = null;
+  /** Counts location edits and quotes, so a late answer to an old one is dropped. */
+  let quote = 0;
+
+  /** Forget the rates shown: paying waits until the place is quoted again. */
+  function dropQuote() {
+    quote += 1;
+    shownShipping = null;
+    if (methStep) methStep.hidden = true;
+    if (payBtn) payBtn.disabled = true;
+    if (payStep) payStep.dataset.ready = "0";
+  }
+
+  /**
+   * A seller who charges by area prices the town typed with the address, so
+   * it can cost something else than the rate shown. Show the new total and
+   * let the shopper decide, rather than charge an amount they never saw.
+   */
+  function deliveryChanged(cart: CartState | undefined): boolean {
+    const now = cart?.shippingTotal;
+    if (!now || !shownShipping || now.amount === shownShipping.amount) return false;
+    shownShipping = now;
+    window.dispatchEvent(new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }));
+    setError(
+      payErr,
+      fillTpl(
+        TXT.deliveryChanged,
+        { amount: formatMoney(now) },
+        "Delivery is now {amount}. Check the new total, then press the button again.",
+      ),
+    );
     return true;
   }
 
@@ -708,7 +749,12 @@ const hcText = {
   // in Kenya, say), ask which one, with "Elsewhere" for the rest of the
   // country. `cart/shipping-regions` lists them; shops without regional
   // zones list none, and the region field stays hidden.
-  type RegionChoices = Record<string, { label: string; regions: Array<{ code: string; name: string }> }>;
+  // Where a seller charges by place the list is `complete`: every region is
+  // on it and the fee needs one, so there is no "Elsewhere".
+  type RegionChoices = Record<
+    string,
+    { label: string; regions: Array<{ code: string; name: string }>; complete?: boolean }
+  >;
   const ELSEWHERE = "elsewhere";
   const countryInput = document.getElementById("hc-country") as HTMLInputElement | HTMLSelectElement | null;
   const regionTextField = document.getElementById("hc-region-text-field");
@@ -745,7 +791,7 @@ const hcText = {
     prompt.disabled = true;
     regionSelect.add(prompt);
     for (const r of choice.regions) regionSelect.add(new Option(r.name, r.code));
-    regionSelect.add(new Option(TXT.regionElsewhere || "Elsewhere", ELSEWHERE));
+    if (!choice.complete) regionSelect.add(new Option(TXT.regionElsewhere || "Elsewhere", ELSEWHERE));
   }
 
   /**
@@ -849,19 +895,25 @@ const hcText = {
       syncCity();
     });
     areaSelect?.addEventListener("change", syncCity);
-    (async () => {
-      try {
-        const res = await fetch(`${API}/cart/shipping-regions`, { credentials: "include" });
-        if (!res.ok) return;
-        const body = (await res.json()) as { countries?: RegionChoices; areas?: AreaChoices };
-        regionChoices = body.countries ?? {};
-        areaChoices = body.areas ?? {};
-        showRegions();
-        showAreas();
-      } catch {
-        /* network error → no region field; rates match on the country */
-      }
-    })();
+    // The rates shown are for the place they were quoted for: once it is
+    // edited, paying waits for new ones.
+    locForm.addEventListener("input", dropQuote);
+    locForm.addEventListener("change", dropQuote);
+    void loadChoices();
+  }
+
+  async function loadChoices(): Promise<void> {
+    try {
+      const res = await fetch(`${API}/cart/shipping-regions`, { credentials: "include" });
+      if (!res.ok) return;
+      const body = (await res.json()) as { countries?: RegionChoices; areas?: AreaChoices };
+      regionChoices = body.countries ?? {};
+      areaChoices = body.areas ?? {};
+      showRegions();
+      showAreas();
+    } catch {
+      /* network error → no region field; rates match on the country */
+    }
   }
 
   // Sends a minimal `{country, region, postalCode, area?}` to
@@ -879,6 +931,8 @@ const hcText = {
       const postalCode = fieldValue("hc-postal");
       const region = chosenRegion();
       const area = chosenArea();
+      dropQuote();
+      const quoted = quote;
 
       try {
         const locRes = await fetch(`${API}/cart/shipping-location`, {
@@ -890,6 +944,9 @@ const hcText = {
         if (!locRes.ok) {
           throw new Error(await errorMessage(locRes, TXT.saveLocationFailed ?? "Couldn't save your location. Please try again."));
         }
+        // The place was edited while this was on its way: its answer is for
+        // somewhere else.
+        if (quoted !== quote) return;
         syncCity();
         // Lines whose seller doesn't ship to this country. Checkout refuses
         // them, so say which before the shopper goes any further.
@@ -900,6 +957,20 @@ const hcText = {
         window.dispatchEvent(
           new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
         );
+        shownShipping = cart?.shippingTotal ?? null;
+        if (cart?.vendorRegionNeeded) {
+          // The list may not have loaded with the page.
+          await loadChoices();
+          setError(
+            locErr,
+            fillTpl(
+              TXT.regionForFee,
+              { label: cart.vendorRegionNeeded.label.toLowerCase() },
+              "Choose your {label} to see the delivery fee.",
+            ),
+          );
+          return;
+        }
         const unshippable = (cart?.items ?? []).filter((l) => cart?.unshippableLineIds?.includes(l.lineId));
         if (unshippable.length > 0) {
           setError(locErr, `These items can't be shipped to that location: ${unshippable.map(lineName).join(", ")}. Remove them from your cart to continue.`);
@@ -911,6 +982,7 @@ const hcText = {
           throw new Error(await errorMessage(optsRes, TXT.loadRatesFailed ?? "Couldn't load shipping options. Please try again."));
         }
         const { options, required } = (await optsRes.json()) as { options: ShippingOption[]; required?: boolean };
+        if (quoted !== quote) return;
         // Every line ships from its seller for that seller's own fee, shown
         // in the order summary: there is no method to choose.
         if (required === false) {
@@ -930,7 +1002,8 @@ const hcText = {
         if (methStep) methStep.hidden = false;
         methStep?.scrollIntoView({ behavior: "smooth", block: "start" });
       } catch (err) {
-        setError(locErr, err instanceof Error ? err.message : (TXT.loadRatesFailed ?? "Could not load shipping options."));
+        // A TypeError is the browser's own wording for a lost connection.
+        setError(locErr, err instanceof Error && !(err instanceof TypeError) ? err.message : (TXT.loadRatesFailed ?? "Could not load shipping options."));
       } finally {
         if (locBtn) { locBtn.disabled = false; locBtn.textContent = TXT.getRates ?? "Get shipping options →"; }
       }
@@ -976,6 +1049,7 @@ const hcText = {
         applyPickup(options.find((o) => o.methodId === input.value));
         setError(methErr, null);
         if (payBtn) payBtn.disabled = true;
+        const quoted = quote;
         try {
           const res = await fetch(`${API}/cart/shipping-method`, {
             method: "POST",
@@ -986,6 +1060,9 @@ const hcText = {
           if (!res.ok) {
             throw new Error(await errorMessage(res, TXT.saveMethodFailed ?? "Couldn't save that. Please try again."));
           }
+          const { cart } = (await res.json()) as { cart?: CartState };
+          if (quoted !== quote) return;
+          shownShipping = cart?.shippingTotal ?? null;
           window.dispatchEvent(
             new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
           );
@@ -1066,7 +1143,14 @@ const hcText = {
         body: JSON.stringify(selectedProvider && !freeOrder ? { providerId: selectedProvider.value } : {}),
       });
       if (!res.ok) {
-        const failed = (await res.json().catch(() => ({}))) as { error?: unknown; code?: string };
+        const failed = (await res.json().catch(() => ({}))) as { error?: unknown; code?: string; cart?: CartState };
+        // The corrected totals are saved on the cart: show them with the message.
+        if (failed.cart) {
+          window.dispatchEvent(
+            new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
+          );
+          if (shownShipping) shownShipping = failed.cart.shippingTotal ?? null;
+        }
         throw new Error(
           failed.code === "earlier_payment_processing"
             ? TXT.earlierPaymentProcessing ?? "Your earlier payment is still going through. Check your email for a receipt before paying again."

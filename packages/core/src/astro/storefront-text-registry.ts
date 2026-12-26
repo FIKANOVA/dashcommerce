@@ -415,6 +415,18 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				description: "Last choice in the region list, for places no shipping zone names.",
 				default: "Elsewhere",
 			},
+			{
+				key: "checkout.regionForFee",
+				label: "Region needed for the delivery fee",
+				description: "Shown when a seller charges by place and no region is chosen. {label} is the country's word for a region, such as county.",
+				default: "Choose your {label} to see the delivery fee.",
+			},
+			{
+				key: "checkout.deliveryChanged",
+				label: "Delivery fee changed",
+				description: "Shown when the address given at payment changes the delivery fee. {amount} is the new fee.",
+				default: "Delivery is now {amount}. Check the new total, then press the button again.",
+			},
 			{ key: "checkout.area", label: "Area", default: "Area" },
 			{
 				key: "checkout.areaChoose",

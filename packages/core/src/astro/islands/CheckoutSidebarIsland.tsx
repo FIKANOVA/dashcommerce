@@ -50,7 +50,8 @@ interface CartState {
 	currency: string;
 	shippingAddress?: unknown;
 	shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
-	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money }>;
+	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money; place?: string }>;
+	vendorRegionNeeded?: { country: string; label: string };
 }
 interface PickupDetails {
 	location?: string;
@@ -321,10 +322,20 @@ export default function CheckoutSidebarIsland({
 				})()}
 				{cart.vendorShipping?.map((fee) => (
 					<div className="dc-row" key={fee.vendorId}>
-						<span>Shipping · {fee.vendorName}</span>
+						<span>
+							Shipping · {fee.vendorName}
+							{fee.place ? ` · ${fee.place}` : ""}
+						</span>
 						<span>{fee.amount.amount > 0 ? formatMoney(fee.amount, locale) : "Free"}</span>
 					</div>
 				))}
+				{cart.vendorRegionNeeded && (
+					<p>
+						{t("checkout.regionForFee", text, {
+							label: cart.vendorRegionNeeded.label.toLowerCase(),
+						})}
+					</p>
+				)}
 				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax), text).map((row, i) => (
 					<div className="dc-row" key={`${i}-${row.label}`}>
 						<span>{row.label}</span>
