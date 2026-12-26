@@ -89,6 +89,7 @@ describe("the hosted checkout form", () => {
 
 	it("stops payment when the place is edited, or the fee changes with the typed town", () => {
 		expect(form).toContain('locForm.addEventListener("input", dropQuote)');
+		expect(form).toContain('new CustomEvent("dashcommerce:delivery-pending")');
 		expect(form).toContain("return !deliveryChanged(cart);");
 		expect(form).toContain("if (quoted !== quote) return;");
 	});

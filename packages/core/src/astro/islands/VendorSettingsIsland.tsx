@@ -100,8 +100,12 @@ export default function VendorSettingsIsland() {
 				};
 			}
 			return { ok: true, data: data as never };
-		} catch (err) {
-			return { ok: false, status: 0, error: extractErrorMessage(err, "Network error. Try again.") };
+		} catch {
+			return {
+				ok: false,
+				status: 0,
+				error: "Could not reach the store. Check your connection and try again.",
+			};
 		}
 	};
 

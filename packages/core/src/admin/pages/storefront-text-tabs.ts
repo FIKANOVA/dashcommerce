@@ -196,6 +196,7 @@ export const STOREFRONT_TEXT_TABS: readonly StorefrontTextTab[] = [
 					"regionChoose",
 					"regionElsewhere",
 					"regionForFee",
+					"deliveryPending",
 					"deliveryChanged",
 					"pickup",
 					"pickupTitle",

@@ -422,6 +422,12 @@ export const STOREFRONT_TEXT_GROUPS: readonly StorefrontTextGroup[] = [
 				default: "Choose your {label} to see the delivery fee.",
 			},
 			{
+				key: "checkout.deliveryPending",
+				label: "Delivery fee being worked out",
+				description: "Shown in the order summary while the address is being changed.",
+				default: "Worked out next",
+			},
+			{
 				key: "checkout.deliveryChanged",
 				label: "Delivery fee changed",
 				description: "Shown when the address given at payment changes the delivery fee. {amount} is the new fee.",

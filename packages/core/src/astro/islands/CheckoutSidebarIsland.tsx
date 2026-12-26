@@ -150,6 +150,8 @@ export default function CheckoutSidebarIsland({
 	const [methods, setMethods] = useState<ShippingRateOption[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
+	/** The place was edited since these fees were worked out. */
+	const [deliveryPending, setDeliveryPending] = useState(false);
 
 	const reload = useCallback(async () => {
 		try {
@@ -161,6 +163,7 @@ export default function CheckoutSidebarIsland({
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
+			setDeliveryPending(false);
 			setError(null);
 			if (shippingPicker && body.cart.shippingAddress) {
 				const mRes = await fetch(`${API}/cart/shipping-methods`, {
@@ -179,8 +182,13 @@ export default function CheckoutSidebarIsland({
 	useEffect(() => {
 		reload();
 		const onUpdate = () => reload();
+		const onPending = () => setDeliveryPending(true);
 		window.addEventListener("dashcommerce:cart-updated", onUpdate);
-		return () => window.removeEventListener("dashcommerce:cart-updated", onUpdate);
+		window.addEventListener("dashcommerce:delivery-pending", onPending);
+		return () => {
+			window.removeEventListener("dashcommerce:cart-updated", onUpdate);
+			window.removeEventListener("dashcommerce:delivery-pending", onPending);
+		};
 	}, [reload]);
 
 	async function pickMethod(methodId: string) {
@@ -324,9 +332,15 @@ export default function CheckoutSidebarIsland({
 					<div className="dc-row" key={fee.vendorId}>
 						<span>
 							Shipping · {fee.vendorName}
-							{fee.place ? ` · ${fee.place}` : ""}
+							{fee.place && !deliveryPending ? ` · ${fee.place}` : ""}
 						</span>
-						<span>{fee.amount.amount > 0 ? formatMoney(fee.amount, locale) : "Free"}</span>
+						<span>
+							{deliveryPending
+								? t("checkout.deliveryPending", text)
+								: fee.amount.amount > 0
+									? formatMoney(fee.amount, locale)
+									: "Free"}
+						</span>
 					</div>
 				))}
 				{cart.vendorRegionNeeded && (
@@ -344,7 +358,9 @@ export default function CheckoutSidebarIsland({
 				))}
 				<div className="dc-row dc-row-grand">
 					<strong>{t("cart.total", text)}</strong>
-					<strong>{formatMoney(cart.total, locale)}</strong>
+					<strong>
+						{deliveryPending && cart.vendorShipping ? "…" : formatMoney(cart.total, locale)}
+					</strong>
 				</div>
 			</section>
 

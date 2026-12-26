@@ -166,7 +166,8 @@ const hcText = {
         </label>
         <label class="hc-label" id="hc-region-field" hidden>
           <span id="hc-region-label">Region</span>
-          <select id="hc-region" autocomplete="shipping address-level1"></select>
+          <select id="hc-region" autocomplete="shipping address-level1" aria-describedby="hc-region-hint"></select>
+          <small id="hc-region-hint" hidden></small>
         </label>
         <label class="hc-label" id="hc-area-field" hidden>
           <span>{t("checkout.area", text)}</span>
@@ -552,6 +553,8 @@ const hcText = {
     if (methStep) methStep.hidden = true;
     if (payBtn) payBtn.disabled = true;
     if (payStep) payStep.dataset.ready = "0";
+    // The order summary stops showing the old place's fee as today's.
+    window.dispatchEvent(new CustomEvent("dashcommerce:delivery-pending"));
   }
 
   /**
@@ -761,7 +764,17 @@ const hcText = {
   const regionField = document.getElementById("hc-region-field");
   const regionLabel = document.getElementById("hc-region-label");
   const regionSelect = document.getElementById("hc-region") as HTMLSelectElement | null;
+  const regionHint = document.getElementById("hc-region-hint");
   let regionChoices: RegionChoices = {};
+
+  /** Says a seller's fee waits for the region, in the country's own word for one. */
+  function regionNeeded(label: string): string {
+    return fillTpl(
+      TXT.regionForFee,
+      { label: label.toLowerCase() },
+      "Choose your {label} to see the delivery fee.",
+    );
+  }
 
   function showRegions() {
     if (!regionField || !regionSelect) return;
@@ -769,6 +782,10 @@ const hcText = {
     const choice = regionChoices[country];
     regionField.hidden = !choice;
     regionSelect.required = Boolean(choice);
+    if (regionHint) {
+      regionHint.hidden = !choice?.complete;
+      regionHint.textContent = choice?.complete ? regionNeeded(choice.label) : "";
+    }
     // Elsewhere the free-text state or region stays, for region tax rates.
     if (regionTextField) regionTextField.hidden = Boolean(choice);
     // Rebuild only when the country's options change. A country with no
@@ -961,14 +978,7 @@ const hcText = {
         if (cart?.vendorRegionNeeded) {
           // The list may not have loaded with the page.
           await loadChoices();
-          setError(
-            locErr,
-            fillTpl(
-              TXT.regionForFee,
-              { label: cart.vendorRegionNeeded.label.toLowerCase() },
-              "Choose your {label} to see the delivery fee.",
-            ),
-          );
+          setError(locErr, regionNeeded(cart.vendorRegionNeeded.label));
           return;
         }
         const unshippable = (cart?.items ?? []).filter((l) => cart?.unshippableLineIds?.includes(l.lineId));
