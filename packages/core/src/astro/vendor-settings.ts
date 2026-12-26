@@ -8,14 +8,26 @@
  */
 
 import { COUNTRY_TABLE, type CountryInfo, getCountryName } from "./countries";
-import { minorUnitsFactor } from "./minor-units";
+import { decimalsOf, inputToMinor, minorToInput, minorUnitsFactor } from "./minor-units";
+import {
+	PLACES_MAX,
+	type PlaceDraft,
+	type RegionNames,
+	areaProblem,
+	placeKey,
+	placeLabel,
+} from "./vendor-places";
+
+export { inputToMinor, minorToInput };
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
 export interface ShippingRule {
 	countries: string[];
-	/** One fee per order, per currency, in minor units. */
+	/** One fee per order, per currency, in minor units. With places: everywhere else's. */
 	fee: Record<string, number>;
+	/** Places with their own fee. No area: the whole region. */
+	places?: Array<{ region: string; area?: string; fee: Record<string, number> }>;
 }
 
 export interface VendorCoupon {
@@ -40,6 +52,8 @@ export interface VendorSettings {
 	shippingRules: ShippingRule[];
 	coupons: VendorCoupon[];
 	currencies: string[];
+	/** The named regions a rule can list places in, by country. */
+	regions: RegionNames;
 	/** Null: the provider cannot say. Empty: it could not be asked. */
 	payoutCountries: string[] | null;
 }
@@ -65,35 +79,11 @@ export function pickToken(
 
 // ── Money ───────────────────────────────────────────────────────────────────
 
-function decimalsOf(currency: string): number {
-	return String(minorUnitsFactor(currency)).length - 1;
-}
-
 /** An example amount in `currency`, for messages: "5.00", or "500" where there are no decimals. */
 function exampleAmount(currency: string): string {
 	return decimalsOf(currency) === 0
 		? "500"
 		: minorToInput(5 * minorUnitsFactor(currency), currency);
-}
-
-/** Minor units as the text of a fee input: 500 USD is "5.00", 500 JPY is "500". */
-export function minorToInput(minor: number, currency: string): string {
-	return (minor / minorUnitsFactor(currency)).toFixed(decimalsOf(currency));
-}
-
-/**
- * The text of a fee input as minor units, or null when it is not a plain
- * amount of 0 or more with no more decimals than the currency has. Read
- * digit by digit, so no amount is rounded.
- */
-export function inputToMinor(input: string, currency: string): number | null {
-	const match = /^(\d+)(?:\.(\d*))?$/.exec(input.trim());
-	if (!match) return null;
-	const decimals = decimalsOf(currency);
-	const fraction = match[2] ?? "";
-	if (fraction.length > decimals) return null;
-	const minor = Number(`${match[1]}${fraction.padEnd(decimals, "0")}`);
-	return Number.isSafeInteger(minor) ? minor : null;
 }
 
 // ── Shipping rules ──────────────────────────────────────────────────────────
@@ -103,10 +93,26 @@ export interface RuleDraft {
 	countries: string[];
 	/** One entry per store currency; "" means the vendor does not ship in it. */
 	fees: Record<string, string>;
+	places?: PlaceDraft[];
+	/** A pasted list not added to `places` yet. */
+	paste?: string;
 }
 
 export function emptyRuleDraft(currencies: readonly string[]): RuleDraft {
 	return { countries: [], fees: Object.fromEntries(currencies.map((c) => [c, ""])) };
+}
+
+/** A stored fee map as inputs. A fee in a currency the store no longer has is left out. */
+function feesToInputs(
+	fee: Record<string, number> | undefined,
+	currencies: readonly string[],
+): Record<string, string> {
+	return Object.fromEntries(
+		currencies.map((currency) => {
+			const minor = fee?.[currency];
+			return [currency, typeof minor === "number" ? minorToInput(minor, currency) : ""];
+		}),
+	);
 }
 
 /**
@@ -119,13 +125,33 @@ export function rulesToDrafts(
 ): RuleDraft[] {
 	return rules.map((rule) => ({
 		countries: [...rule.countries],
-		fees: Object.fromEntries(
-			currencies.map((currency) => {
-				const fee = rule.fee?.[currency];
-				return [currency, typeof fee === "number" ? minorToInput(fee, currency) : ""];
-			}),
-		),
+		fees: feesToInputs(rule.fee, currencies),
+		...(rule.places?.length
+			? {
+					places: rule.places.map((place) => ({
+						region: place.region,
+						area: place.area ?? "",
+						fees: feesToInputs(place.fee, currencies),
+					})),
+				}
+			: {}),
 	}));
+}
+
+/** Fee inputs as minor units, or the currency whose text is not an amount. */
+function inputsToFee(
+	fees: Record<string, string>,
+	currencies: readonly string[],
+): { fee: Record<string, number> } | { wrong: string } {
+	const fee: Record<string, number> = {};
+	for (const currency of currencies) {
+		const text = (fees[currency] ?? "").trim();
+		if (!text) continue;
+		const minor = inputToMinor(text, currency);
+		if (minor === null) return { wrong: currency };
+		fee[currency] = minor;
+	}
+	return { fee };
 }
 
 /**
@@ -135,32 +161,68 @@ export function rulesToDrafts(
 export function draftsToRules(
 	drafts: readonly RuleDraft[],
 	currencies: readonly string[],
+	regions: RegionNames = {},
 ): { rules: ShippingRule[] } | { error: string } {
 	const seen = new Set<string>();
 	const rules: ShippingRule[] = [];
+	if (drafts.reduce((sum, draft) => sum + (draft.places?.length ?? 0), 0) > PLACES_MAX) {
+		return { error: `A vendor can have up to ${PLACES_MAX} places.` };
+	}
 	for (const [index, draft] of drafts.entries()) {
 		const at = `Rule ${index + 1}`;
-		if (draft.countries.length === 0) return { error: `${at}: choose at least one country.` };
+		const [first] = draft.countries;
+		if (!first) return { error: `${at}: choose at least one country.` };
 		for (const country of draft.countries) {
 			if (seen.has(country)) return { error: `${at}: ${country} is already in another rule.` };
 			seen.add(country);
 		}
-		const fee: Record<string, number> = {};
-		for (const currency of currencies) {
-			const text = (draft.fees[currency] ?? "").trim();
-			if (!text) continue;
-			const minor = inputToMinor(text, currency);
-			if (minor === null) {
+		if (draft.paste?.trim()) {
+			return { error: `${at}: add the pasted places, or clear the box, before saving.` };
+		}
+		const drafted = draft.places ?? [];
+		if (drafted.length > 0 && draft.countries.length > 1) {
+			return { error: `${at}: a rule with places can cover one country only.` };
+		}
+		const places: NonNullable<ShippingRule["places"]> = [];
+		const listed = new Set<string>();
+		for (const place of drafted) {
+			const name = placeLabel(place, first, regions);
+			if (!regions[first]?.regions.some((r) => r.code === place.region)) {
+				return { error: `${at}: ${name} is not a place in ${getCountryName(first)}.` };
+			}
+			const area = place.area.trim();
+			const problem = areaProblem(area);
+			if (problem) return { error: `${at}: ${problem}.` };
+			if (listed.has(placeKey(place))) {
+				return { error: `${at}: ${name} is listed more than once.` };
+			}
+			listed.add(placeKey(place));
+			const read = inputsToFee(place.fees, currencies);
+			if ("wrong" in read) {
 				return {
-					error: `${at}: the ${currency} fee must be an amount like ${exampleAmount(currency)}, 0 or more.`,
+					error: `${at}: the ${read.wrong} fee for ${name} must be an amount like ${exampleAmount(read.wrong)}, 0 or more.`,
 				};
 			}
-			fee[currency] = minor;
+			if (Object.keys(read.fee).length === 0) {
+				return { error: `${at}: enter a fee for ${name}.` };
+			}
+			places.push({ region: place.region, ...(area ? { area } : {}), fee: read.fee });
 		}
-		if (Object.keys(fee).length === 0) {
+		const read = inputsToFee(draft.fees, currencies);
+		if ("wrong" in read) {
+			return {
+				error: `${at}: the ${read.wrong} fee must be an amount like ${exampleAmount(read.wrong)}, 0 or more.`,
+			};
+		}
+		// With places listed, no fee means nowhere else is shipped to.
+		if (Object.keys(read.fee).length === 0 && places.length === 0) {
 			return { error: `${at}: enter a fee in at least one currency.` };
 		}
-		rules.push({ countries: [...draft.countries], fee });
+		rules.push({
+			countries: [...draft.countries],
+			fee: read.fee,
+			...(places.length > 0 ? { places } : {}),
+		});
 	}
 	return { rules };
 }

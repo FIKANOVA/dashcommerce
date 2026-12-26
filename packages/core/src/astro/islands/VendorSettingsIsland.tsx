@@ -22,6 +22,7 @@ import {
 	rulesToDrafts,
 	sellStatusLines,
 } from "../vendor-settings";
+import VendorPlacesEditor from "./VendorPlacesEditor";
 
 /**
  * Vendor settings island: what a vendor reaches through the link the store
@@ -115,6 +116,7 @@ export default function VendorSettingsIsland() {
 			shippingRules: asArray(res.data.shippingRules),
 			coupons: asArray(res.data.coupons),
 			currencies: asArray(res.data.currencies),
+			regions: res.data.regions ?? {},
 			payoutCountries: Array.isArray(res.data.payoutCountries) ? res.data.payoutCountries : null,
 		};
 		setSettings(next);
@@ -468,7 +470,7 @@ function CountryChecklist({
 }
 
 function Shipping({ settings, request, onChange }: SectionProps) {
-	const { currencies } = settings;
+	const { currencies, regions } = settings;
 	const [drafts, setDrafts] = useState<RuleDraft[]>(() =>
 		rulesToDrafts(settings.shippingRules, currencies),
 	);
@@ -488,7 +490,7 @@ function Shipping({ settings, request, onChange }: SectionProps) {
 		e.preventDefault();
 		setError(null);
 		setOk(null);
-		const parsed = draftsToRules(drafts, currencies);
+		const parsed = draftsToRules(drafts, currencies, regions);
 		if ("error" in parsed) return setError(parsed.error);
 		setBusy(true);
 		try {
@@ -531,9 +533,20 @@ function Shipping({ settings, request, onChange }: SectionProps) {
 							disabled={busy}
 							onChange={(countries) => edit(index, { countries })}
 						/>
+						<VendorPlacesEditor
+							ruleNumber={index + 1}
+							draft={draft}
+							currencies={currencies}
+							regions={regions}
+							disabled={busy}
+							onChange={(patch) => edit(index, patch)}
+						/>
+						{draft.places?.length ? (
+							<p>Leave the fee below empty to ship only to the places listed.</p>
+						) : null}
 						{currencies.map((currency) => (
 							<label key={currency}>
-								Fee per order in {currency}
+								{draft.places?.length ? "Everywhere else: fee" : "Fee"} per order in {currency}
 								<input
 									type="number"
 									inputMode="decimal"

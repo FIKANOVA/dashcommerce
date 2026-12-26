@@ -16,6 +16,8 @@ import {
 	emptyRuleDraft,
 	rulesToDrafts,
 } from "../../astro/vendor-settings";
+import VendorPlacesEditor from "../../astro/islands/VendorPlacesEditor";
+import { REGION_TABLE } from "../../data/regions";
 import type { Vendor, VendorPaymentAccount, VendorPayout, VendorShippingRule } from "../../types";
 import {
 	Alert,
@@ -1346,13 +1348,18 @@ function EditVendorModal({
 					<p style={{ fontSize: "0.78em", color: T.textSubtle, margin: "0 0 8px" }}>
 						Where this vendor ships and one fee per order. A country in no rule is not shipped to,
 						and with no rules their physical products cannot be bought. Leave a currency's fee empty
-						where they do not ship in it; enter 0 for free shipping.
+						where they do not ship in it; enter 0 for free shipping. A rule for one country can list
+						places with their own fee.
 					</p>
 					{rules.length === 0 && (
 						<p style={{ fontSize: "0.9em", color: T.textMuted }}>No shipping rules.</p>
 					)}
 					{rules.map((rule, index) => {
 						const taken = countriesInOtherRules(rules, index);
+						const feeLabel = (currency: string) =>
+							rule.places?.length
+								? `Rule ${index + 1}: everywhere else, fee per order in ${currency}`
+								: `Rule ${index + 1}: fee per order in ${currency}`;
 						const edit = (patch: Partial<RuleDraft>) =>
 							changeRules((current) =>
 								current.map((r, i) => (i === index ? { ...r, ...patch } : r)),
@@ -1378,19 +1385,28 @@ function EditVendorModal({
 										placeholder="Add country…"
 									/>
 								</FormField>
+								<VendorPlacesEditor
+									ruleNumber={index + 1}
+									draft={rule}
+									currencies={currencies}
+									regions={REGION_TABLE}
+									disabled={saving}
+									onChange={edit}
+								/>
 								{currencies.map((currency) => (
-									<FormField
-										key={currency}
-										label={`Rule ${index + 1}: fee per order in ${currency}`}
-									>
+									<FormField key={currency} label={feeLabel(currency)}>
 										<Input
 											inputMode="decimal"
-											aria-label={`Rule ${index + 1}: fee per order in ${currency}`}
+											aria-label={feeLabel(currency)}
 											value={rule.fees[currency] ?? ""}
 											onChange={(e) =>
 												edit({ fees: { ...rule.fees, [currency]: e.currentTarget.value } })
 											}
-											placeholder="Does not ship in this currency"
+											placeholder={
+												rule.places?.length
+													? "Does not ship anywhere else"
+													: "Does not ship in this currency"
+											}
 											disabled={saving}
 										/>
 									</FormField>
@@ -1485,7 +1501,9 @@ function EditVendorModal({
 						variant="primary"
 						disabled={!isValid || saving}
 						onClick={async () => {
-							const parsedRules = rulesEdited ? draftsToRules(rules, currencies) : null;
+							const parsedRules = rulesEdited
+								? draftsToRules(rules, currencies, REGION_TABLE)
+								: null;
 							if (parsedRules && "error" in parsedRules) {
 								setRulesError(parsedRules.error);
 								toast.error("Shipping rules not saved", parsedRules.error);

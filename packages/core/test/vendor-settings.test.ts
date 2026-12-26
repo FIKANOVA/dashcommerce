@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import type { RouteContext } from "emdash";
+import { REGION_TABLE } from "../src/data/regions";
 import {
 	createMockPaymentProvider,
 	registerPaymentProvider,
@@ -384,6 +385,7 @@ describe("GET vendor/settings", () => {
 			shippingRules: [{ countries: ["KE"], fee: { KES: 300 } }],
 			coupons: [{ ...coupon("V1TEN", "v1"), id: "V1TEN" }],
 			currencies: ["KES"],
+			regions: REGION_TABLE,
 			payoutCountries: ["KE", "NG"],
 		});
 		const text = JSON.stringify(res.body);
