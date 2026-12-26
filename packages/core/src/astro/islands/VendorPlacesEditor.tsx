@@ -37,6 +37,17 @@ const field: CSSProperties = {
 	border: "1px solid color-mix(in srgb, currentColor 35%, transparent)",
 	borderRadius: 4,
 };
+/** The admin strips a plain button's border, so one looks like text without this. */
+const button = (disabled = false): CSSProperties => ({
+	padding: "8px 12px",
+	font: "inherit",
+	color: "inherit",
+	background: "transparent",
+	border: "1px solid color-mix(in srgb, currentColor 45%, transparent)",
+	borderRadius: 4,
+	cursor: disabled ? "not-allowed" : "pointer",
+	opacity: disabled ? 0.5 : 1,
+});
 const line: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end" };
 const hint: CSSProperties = { fontSize: "0.85em", margin: "4px 0 8px" };
 
@@ -141,6 +152,7 @@ export default function VendorPlacesEditor({
 								))}
 								<button
 									type="button"
+									style={button(disabled)}
 									aria-label={`Remove ${name(place)}`}
 									onClick={() => setPlaces(places.filter((_, i) => i !== index))}
 								>
@@ -183,6 +195,7 @@ export default function VendorPlacesEditor({
 						</label>
 						<button
 							type="button"
+							style={button(disabled || !region || exists)}
 							disabled={!region || exists}
 							onClick={() => {
 								setPlaces([...places, { ...added, fees: {} }]);
@@ -246,6 +259,7 @@ export default function VendorPlacesEditor({
 						<div style={line}>
 							<button
 								type="button"
+								style={button(disabled || !readyToAdd(pasted))}
 								disabled={!readyToAdd(pasted)}
 								onClick={() =>
 									onChange({ places: mergePlaces(places, pasted, currency), paste: "" })
@@ -253,7 +267,12 @@ export default function VendorPlacesEditor({
 							>
 								Add these places
 							</button>
-							<button type="button" disabled={!paste} onClick={() => onChange({ paste: "" })}>
+							<button
+								type="button"
+								style={button(disabled || !paste)}
+								disabled={!paste}
+								onClick={() => onChange({ paste: "" })}
+							>
 								Clear
 							</button>
 						</div>

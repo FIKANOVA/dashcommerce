@@ -349,7 +349,7 @@ async function vendorDoesNotShip(ctx: PluginContext, cart: CartState): Promise<R
 	await save(ctx, cart);
 	return Response.json(
 		{
-			error: "Some items in your cart can't be shipped to your country. Remove them to continue.",
+			error: "Some items in your cart can't be shipped to your address. Remove them to continue.",
 			code: "vendor_does_not_ship",
 			lineIds: cart.unshippableLineIds,
 			cart,
