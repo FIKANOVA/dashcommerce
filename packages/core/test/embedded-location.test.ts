@@ -316,6 +316,19 @@ describe("the location picker", () => {
 		expect(picker.region()).toBe("Nairobi");
 	});
 
+	it("offers no elsewhere where a seller's fee needs the county", async () => {
+		const { KE } = REGIONS.countries;
+		regionsResponse = async () =>
+			reply({ ...REGIONS, countries: { KE: { ...KE, complete: true } } });
+		const { el, picker } = setup();
+		await settle();
+		expect(el.region.texts()).toEqual(["Pick your county", "Nairobi City", "Mombasa"]);
+		expect(picker.complete()).toBe(false);
+		el.region.choose("1");
+		el.area.choose(el.area.options.at(-1)!.value);
+		expect(picker.complete()).toBe(true);
+	});
+
 	it("puts merchant names in as option text", async () => {
 		regionsResponse = async () =>
 			reply({

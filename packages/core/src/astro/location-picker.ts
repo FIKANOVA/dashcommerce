@@ -14,13 +14,18 @@
  * An area as zones compare it (as `areaKey` in `shipping/areas`, which isn't
  * published with the storefront files): no accents, any case or spacing.
  */
-function areaKey(value: string): string {
+export function areaKey(value: string): string {
 	return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
 type RegionChoices = Record<
 	string,
-	{ label: string; regions: Array<{ code: string; name: string }> }
+	{
+		label: string;
+		regions: Array<{ code: string; name: string }>;
+		/** Every region is listed, and a delivery fee needs one: no "Elsewhere". */
+		complete?: boolean;
+	}
 >;
 type AreaChoices = Record<string, { country: string[]; regions: Record<string, string[]> }>;
 
@@ -183,7 +188,7 @@ export function mountLocationPicker(
 		for (const r of choice.regions) {
 			el.region.add(new Option(r.name, r.code, false, r.code === pendingRegion));
 		}
-		el.region.add(new Option(labels.regionElsewhere, ELSEWHERE));
+		if (!choice.complete) el.region.add(new Option(labels.regionElsewhere, ELSEWHERE));
 		// A saved region the list doesn't name is dropped: the shopper chooses.
 		pendingRegion = "";
 		showAreas();

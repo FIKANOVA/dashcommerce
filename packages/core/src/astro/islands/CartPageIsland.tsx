@@ -43,7 +43,7 @@ interface CartState {
 	inclusiveTax?: { rate: number; label?: string };
 	total: Money;
 	currency: string;
-	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money }>;
+	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money; place?: string }>;
 }
 
 export function formatMoney(m: Money | null | undefined, locale = "en-US") {
@@ -338,6 +338,7 @@ export default function CartPageIsland({
 					<div className="dc-total-row" key={fee.vendorId}>
 						<span>
 							{t("cart.shipping", text)} · {fee.vendorName}
+							{fee.place ? ` · ${fee.place}` : ""}
 						</span>
 						<span>{fee.amount.amount > 0 ? formatMoney(fee.amount, locale) : "Free"}</span>
 					</div>

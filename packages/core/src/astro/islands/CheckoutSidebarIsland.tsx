@@ -12,7 +12,7 @@
  * the host page may trigger.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
 import { lineName } from "../item-options";
 import { minorUnitsFactor } from "../minor-units";
@@ -50,7 +50,8 @@ interface CartState {
 	currency: string;
 	shippingAddress?: unknown;
 	shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
-	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money }>;
+	vendorShipping?: Array<{ vendorId: string; vendorName: string; amount: Money; place?: string }>;
+	vendorRegionNeeded?: { country: string; label: string };
 }
 interface PickupDetails {
 	location?: string;
@@ -149,6 +150,10 @@ export default function CheckoutSidebarIsland({
 	const [methods, setMethods] = useState<ShippingRateOption[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
+	/** The place was edited since these fees were worked out. */
+	const [deliveryPending, setDeliveryPending] = useState(false);
+	/** What the form last said; a reload for a coupon must not end the wait. */
+	const awaitingQuote = useRef(false);
 
 	const reload = useCallback(async () => {
 		try {
@@ -160,6 +165,7 @@ export default function CheckoutSidebarIsland({
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
+			setDeliveryPending(awaitingQuote.current);
 			setError(null);
 			if (shippingPicker && body.cart.shippingAddress) {
 				const mRes = await fetch(`${API}/cart/shipping-methods`, {
@@ -178,8 +184,17 @@ export default function CheckoutSidebarIsland({
 	useEffect(() => {
 		reload();
 		const onUpdate = () => reload();
+		// The end of the wait shows with the new fees, once they are loaded.
+		const onPending = (event: Event) => {
+			awaitingQuote.current = Boolean((event as CustomEvent<{ pending?: boolean }>).detail?.pending);
+			if (awaitingQuote.current) setDeliveryPending(true);
+		};
 		window.addEventListener("dashcommerce:cart-updated", onUpdate);
-		return () => window.removeEventListener("dashcommerce:cart-updated", onUpdate);
+		window.addEventListener("dashcommerce:delivery-pending", onPending);
+		return () => {
+			window.removeEventListener("dashcommerce:cart-updated", onUpdate);
+			window.removeEventListener("dashcommerce:delivery-pending", onPending);
+		};
 	}, [reload]);
 
 	async function pickMethod(methodId: string) {
@@ -321,10 +336,26 @@ export default function CheckoutSidebarIsland({
 				})()}
 				{cart.vendorShipping?.map((fee) => (
 					<div className="dc-row" key={fee.vendorId}>
-						<span>Shipping · {fee.vendorName}</span>
-						<span>{fee.amount.amount > 0 ? formatMoney(fee.amount, locale) : "Free"}</span>
+						<span>
+							Shipping · {fee.vendorName}
+							{fee.place && !deliveryPending ? ` · ${fee.place}` : ""}
+						</span>
+						<span>
+							{deliveryPending
+								? t("checkout.deliveryPending", text)
+								: fee.amount.amount > 0
+									? formatMoney(fee.amount, locale)
+									: "Free"}
+						</span>
 					</div>
 				))}
+				{cart.vendorRegionNeeded && (
+					<p>
+						{t("checkout.regionForFee", text, {
+							label: cart.vendorRegionNeeded.label.toLowerCase(),
+						})}
+					</p>
+				)}
 				{taxRows(cart.taxLines, cart.taxTotal, Boolean(cart.inclusiveTax), text).map((row, i) => (
 					<div className="dc-row" key={`${i}-${row.label}`}>
 						<span>{row.label}</span>
@@ -333,7 +364,9 @@ export default function CheckoutSidebarIsland({
 				))}
 				<div className="dc-row dc-row-grand">
 					<strong>{t("cart.total", text)}</strong>
-					<strong>{formatMoney(cart.total, locale)}</strong>
+					<strong>
+						{deliveryPending && cart.vendorShipping ? "…" : formatMoney(cart.total, locale)}
+					</strong>
 				</div>
 			</section>
 

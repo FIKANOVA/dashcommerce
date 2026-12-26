@@ -18,6 +18,7 @@
  */
 
 import type { PluginContext, RouteContext, StorageCollection } from "emdash";
+import { REGION_TABLE } from "../data/regions";
 import type { Coupon, Vendor } from "../types";
 import { getPublicSiteUrl } from "../util/site-url";
 import { isUniqueViolation } from "../util/storage";
@@ -131,6 +132,8 @@ const getSettings: Handler = async (ctx, vendor) => {
 		shippingRules: vendor.shippingRules ?? [],
 		coupons: await couponsOf(ctx, vendor.id),
 		currencies: await storeCurrencies(ctx),
+		// The page's own files can't import the table (see `astro/vendor-places`).
+		regions: REGION_TABLE,
 		payoutCountries: await listActivePayoutCountries(ctx),
 	});
 };
