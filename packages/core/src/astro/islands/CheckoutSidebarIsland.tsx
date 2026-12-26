@@ -12,7 +12,7 @@
  * the host page may trigger.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { extractErrorMessage } from "../extract-error-message";
 import { lineName } from "../item-options";
 import { minorUnitsFactor } from "../minor-units";
@@ -152,6 +152,8 @@ export default function CheckoutSidebarIsland({
 	const [pending, setPending] = useState(false);
 	/** The place was edited since these fees were worked out. */
 	const [deliveryPending, setDeliveryPending] = useState(false);
+	/** What the form last said; a reload for a coupon must not end the wait. */
+	const awaitingQuote = useRef(false);
 
 	const reload = useCallback(async () => {
 		try {
@@ -163,7 +165,7 @@ export default function CheckoutSidebarIsland({
 			}
 			const body = (await res.json()) as { cart: CartState };
 			setCart(body.cart);
-			setDeliveryPending(false);
+			setDeliveryPending(awaitingQuote.current);
 			setError(null);
 			if (shippingPicker && body.cart.shippingAddress) {
 				const mRes = await fetch(`${API}/cart/shipping-methods`, {
@@ -182,7 +184,11 @@ export default function CheckoutSidebarIsland({
 	useEffect(() => {
 		reload();
 		const onUpdate = () => reload();
-		const onPending = () => setDeliveryPending(true);
+		// The end of the wait shows with the new fees, once they are loaded.
+		const onPending = (event: Event) => {
+			awaitingQuote.current = Boolean((event as CustomEvent<{ pending?: boolean }>).detail?.pending);
+			if (awaitingQuote.current) setDeliveryPending(true);
+		};
 		window.addEventListener("dashcommerce:cart-updated", onUpdate);
 		window.addEventListener("dashcommerce:delivery-pending", onPending);
 		return () => {

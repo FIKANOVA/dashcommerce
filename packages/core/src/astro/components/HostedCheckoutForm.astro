@@ -553,8 +553,15 @@ const hcText = {
     if (methStep) methStep.hidden = true;
     if (payBtn) payBtn.disabled = true;
     if (payStep) payStep.dataset.ready = "0";
-    // The order summary stops showing the old place's fee as today's.
-    window.dispatchEvent(new CustomEvent("dashcommerce:delivery-pending"));
+    deliveryPending(true);
+  }
+
+  /**
+   * Tells the order summary whether the place was edited since its fees were
+   * worked out, so it never shows the old place's fee as today's.
+   */
+  function deliveryPending(pending: boolean) {
+    window.dispatchEvent(new CustomEvent("dashcommerce:delivery-pending", { detail: { pending } }));
   }
 
   /**
@@ -971,6 +978,7 @@ const hcText = {
         // The server cleared the chosen shipping for the new location, so the
         // order summary must drop the old shipping, tax and total now, even
         // if no rates come back for it.
+        deliveryPending(false);
         window.dispatchEvent(
           new CustomEvent("dashcommerce:cart-updated", { detail: { silent: true } }),
         );

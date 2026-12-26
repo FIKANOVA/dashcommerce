@@ -89,8 +89,19 @@ describe("the hosted checkout form", () => {
 
 	it("stops payment when the place is edited, or the fee changes with the typed town", () => {
 		expect(form).toContain('locForm.addEventListener("input", dropQuote)');
-		expect(form).toContain('new CustomEvent("dashcommerce:delivery-pending")');
 		expect(form).toContain("return !deliveryChanged(cart);");
 		expect(form).toContain("if (quoted !== quote) return;");
+	});
+
+	it("keeps the old fee out of the summary until the place is quoted, whatever else reloads it", () => {
+		const sidebar = readFileSync(
+			join(import.meta.dir, "../src/astro/islands/CheckoutSidebarIsland.tsx"),
+			"utf8",
+		);
+		// Only the form ends the wait: a coupon also sends `cart-updated`.
+		expect(form).toMatch(/function dropQuote\(\) \{[^}]*deliveryPending\(true\);/);
+		expect(form).toMatch(/deliveryPending\(false\);\s*window\.dispatchEvent\(\s*new CustomEvent\("dashcommerce:cart-updated"/);
+		expect(sidebar).toContain("setDeliveryPending(awaitingQuote.current);");
+		expect(sidebar).not.toContain("setDeliveryPending(false)");
 	});
 });
