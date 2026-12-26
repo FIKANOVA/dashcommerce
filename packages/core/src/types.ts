@@ -206,6 +206,11 @@ export interface VendorShippingFee {
 	vendorId: string;
 	vendorName: string;
 	amount: Money;
+	/**
+	 * The place the fee was matched to, for people to read ("Westlands,
+	 * Nairobi City"). Absent when the vendor charges one fee for the country.
+	 */
+	place?: string;
 }
 
 export interface CartState {
@@ -220,12 +225,18 @@ export interface CartState {
 	shippingMethod?: { id: string; label: string; amount: Money; pickup?: PickupDetails };
 	/**
 	 * What each vendor charges to ship their physical lines to the cart's
-	 * country. Refreshed from the vendor records by `refreshVendorShipping`;
+	 * address. Refreshed from the vendor records by `refreshVendorShipping`;
 	 * `shippingTotal` is these plus the platform's `shippingMethod`.
 	 */
 	vendorShipping?: VendorShippingFee[];
-	/** Physical lines whose vendor does not ship to the cart's country. */
+	/** Physical lines whose vendor does not ship to the cart's address. */
 	unshippableLineIds?: string[];
+	/**
+	 * Set while a vendor charges by place and the address has no region the
+	 * country's list knows, so their fee can't be worked out yet. `label` is
+	 * what the country calls its regions ("County").
+	 */
+	vendorRegionNeeded?: { country: string; label: string };
 	/**
 	 * How the payment is divided between the sellers. Only on the snapshot
 	 * checkout keeps for the order; a stored cart's copy is never read.
@@ -851,11 +862,27 @@ export interface VendorPaymentAccount {
 	updatedAt: IsoDateTime;
 }
 
-export interface VendorShippingRule {
-	/** ISO-2 countries this rule covers. */
-	countries: string[];
+/** One place a vendor has its own fee for: a region, or an area in one. */
+export interface VendorShippingPlace {
+	/** A code from `data/regions`, such as `30` for Nairobi City. */
+	region: string;
+	/** A town, district or estate (see `shipping/areas`). Absent: the whole region. */
+	area?: string;
 	/** One fee per order, per currency, in minor units. */
 	fee: Record<CurrencyCode, number>;
+}
+
+export interface VendorShippingRule {
+	/** ISO-2 countries this rule covers. Exactly one when it has `places`. */
+	countries: string[];
+	/**
+	 * One fee per order, per currency, in minor units. With `places` this is
+	 * the fee for everywhere else in the country, and may be empty: the
+	 * vendor then ships only to the places listed.
+	 */
+	fee: Record<CurrencyCode, number>;
+	/** Places with their own fee. An area wins over its region, whatever the order. */
+	places?: VendorShippingPlace[];
 }
 
 export interface Vendor {

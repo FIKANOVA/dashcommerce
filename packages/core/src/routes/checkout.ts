@@ -329,13 +329,16 @@ async function finalizeCheckoutCart(
  * same lines.
  */
 async function vendorDoesNotShip(ctx: PluginContext, cart: CartState): Promise<Response | null> {
-	// A vendor's physical lines with no fee and no refusal: the country is
-	// blank, so their shipping cannot be priced. Never charge without it.
+	// A vendor's physical lines with no fee and no refusal: the country, or
+	// the region that vendor charges by, is missing, so their shipping cannot
+	// be priced. Never charge without it.
 	if (!(await vendorShippingSettled(ctx, cart))) {
 		await save(ctx, cart);
 		return Response.json(
 			{
-				error: "Pick a ship-to country before paying.",
+				error: cart.vendorRegionNeeded
+					? `Choose your ${cart.vendorRegionNeeded.label.toLowerCase()} before paying.`
+					: "Pick a ship-to country before paying.",
 				code: "shipping_location_required",
 				cart,
 			},

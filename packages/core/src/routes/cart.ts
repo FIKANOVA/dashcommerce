@@ -37,7 +37,7 @@ import { readPricingPolicy } from "../cart/pricing-policy";
 import { getCart, getOrCreate, newCart, save, switchCurrency } from "../cart/store";
 import { refreshAppliedCoupons } from "../coupons/refresh";
 import { resolveDiscount, validateCoupon } from "../coupons/validate";
-import { regionCode, regionLabel, regionName } from "../data/regions";
+import { REGION_TABLE, regionCode, regionLabel, regionName } from "../data/regions";
 import { COMING_SOON, isComingSoon } from "../products/coming-soon";
 import { normalizeProductFields } from "../products/normalize";
 import { resolvePrice } from "../products/pricing";
@@ -52,7 +52,7 @@ import {
 	zoneAreas,
 	zoneRegions,
 } from "../shipping/calculate";
-import { areaError, tidyArea } from "../shipping/areas";
+import { areaError, areaMatches, tidyArea } from "../shipping/areas";
 import { isPlausiblePostcode, POSTCODE_MAX_LENGTH } from "../shipping/postcodes";
 import type {
 	CartLineItem,
@@ -77,7 +77,8 @@ import {
 import {
 	platformShippedItems,
 	refreshVendorShipping,
-	vendorShipToCountries,
+	vendorAreas,
+	vendorCoverage,
 } from "../vendors/shipping";
 import { readLiveOnHand, recordStamp } from "../inventory/stock";
 import { sumActiveLocksForProduct } from "../cart/lock";
@@ -337,14 +338,32 @@ export const cartRoutes = {
 			if (items.every((item) => item.isDigital)) {
 				return Response.json({ digitalOnly: true, destinations: [] }, { headers });
 			}
-			// A country is offered when every vendor shipping their own lines has a
-			// rule for it and, if the platform ships any lines, so does the platform.
-			const vendorCountries = await vendorShipToCountries(ctx, items, cart.currency);
+			// A place is offered when every vendor shipping their own lines ships
+			// there and, if the platform ships any lines, so does the platform.
+			const vendors = await vendorCoverage(ctx, items, cart.currency);
+			const destination = (
+				country: string,
+				configured: Iterable<string>,
+				ships: (region: string) => boolean,
+			) => {
+				const anyRegion = ships("");
+				const regions = [...configured].filter(ships).sort();
+				const excludedRegions = anyRegion
+					? [...configured].filter((region) => !ships(region)).sort()
+					: [];
+				return anyRegion || regions.length
+					? [{ country, anyRegion, regions, excludedRegions }]
+					: [];
+			};
 			const platformItems = await platformShippedItems(ctx, items);
-			if (vendorCountries && platformItems.every((item) => item.isDigital)) {
-				const destinations = [...vendorCountries]
+			if (vendors && platformItems.every((item) => item.isDigital)) {
+				const destinations = [...vendors.countries]
 					.sort()
-					.map((country) => ({ country, anyRegion: true, regions: [], excludedRegions: [] }));
+					.flatMap((country) =>
+						destination(country, vendors.regions(country), (region) =>
+							vendors.ships(country, region),
+						),
+					);
 				return Response.json({ digitalOnly: false, destinations }, { headers });
 			}
 			const stores = ctx.storage as unknown as {
@@ -370,10 +389,14 @@ export const cartRoutes = {
 				}
 			}
 			const destinations = [...regionsByCountry]
-				.filter(([country]) => !vendorCountries || vendorCountries.has(country.toUpperCase()))
+				.filter(([country]) => !vendors || vendors.countries.includes(country.toUpperCase()))
 				.sort(([a], [b]) => a.localeCompare(b))
 				.flatMap(([country, configured]) => {
-					const supportsRegion = (region: string) => {
+					for (const region of vendors?.regions(country.toUpperCase()) ?? []) {
+						configured.add(region);
+					}
+					return destination(country, configured, (region) => {
+						if (vendors && !vendors.ships(country.toUpperCase(), region)) return false;
 						// The methods checkout would offer there, pickups of broader
 						// zones included, so this list agrees with the options.
 						const offered = methodsForAddress(
@@ -390,15 +413,7 @@ export const cartRoutes = {
 								couponsGiveFreeShipping,
 							}).length > 0
 						);
-					};
-					const anyRegion = supportsRegion("");
-					const regions = [...configured].filter(supportsRegion).sort();
-					const excludedRegions = anyRegion
-						? [...configured].filter((region) => !supportsRegion(region)).sort()
-						: [];
-					return anyRegion || regions.length
-						? [{ country, anyRegion, regions, excludedRegions }]
-						: [];
+					});
 				});
 			return Response.json({ digitalOnly: false, destinations }, { headers });
 		},
@@ -618,6 +633,7 @@ export const cartRoutes = {
 				shippingMethod: undefined,
 				vendorShipping: undefined,
 				unshippableLineIds: undefined,
+				vendorRegionNeeded: undefined,
 			};
 			const saved = await save(ctx, recalculate(emptied, await readPricingPolicy(ctx)));
 			return cartResponse(saved, setCookie);
@@ -997,10 +1013,14 @@ export const cartRoutes = {
 	 * change. `areas` lists the areas zones name, by country: `{ KE: {
 	 * country: [...], regions: { "30": ["Kilimani", "Westlands"] } } }`;
 	 * hosted checkout offers them where they apply.
+	 *
+	 * Where a vendor in the shopper's cart charges by place, their areas are
+	 * listed too and the country lists all its regions, marked `complete`:
+	 * there is no "elsewhere" to choose, because the fee needs the region.
 	 */
 	"cart/shipping-regions": {
 		public: true,
-		handler: async (_routeCtx: RouteContext, ctx: PluginContext) => {
+		handler: async (routeCtx: RouteContext, ctx: PluginContext) => {
 			const zonesStore = (
 				ctx.storage as unknown as {
 					shipping_zones: {
@@ -1013,7 +1033,7 @@ export const cartRoutes = {
 			const zones = (await zonesStore.query({ limit: 200 })).items.map((r) => r.data);
 			const countries: Record<
 				string,
-				{ label: string; regions: Array<{ code: string; name: string }> }
+				{ label: string; regions: Array<{ code: string; name: string }>; complete?: boolean }
 			> = {};
 			for (const [country, codes] of Object.entries(zoneRegions(zones))) {
 				countries[country] = {
@@ -1023,7 +1043,29 @@ export const cartRoutes = {
 						.sort((a, b) => a.name.localeCompare(b.name)),
 				};
 			}
-			return jsonResponse({ countries, areas: zoneAreas(zones) });
+			const areas = zoneAreas(zones);
+			const cart = await getCart(ctx, resolveSessionId(routeCtx.request).sessionId);
+			for (const [country, regions] of Object.entries(await vendorAreas(ctx, cart?.items ?? []))) {
+				countries[country] = {
+					label: regionLabel(country),
+					regions: [...(REGION_TABLE[country]?.regions ?? [])].sort((a, b) =>
+						a.name.localeCompare(b.name),
+					),
+					complete: true,
+				};
+				for (const [region, listed] of Object.entries(regions)) {
+					const entry = areas[country] ?? { country: [], regions: {} };
+					areas[country] = entry;
+					const list = entry.regions[region] ?? [];
+					for (const area of listed) if (!areaMatches(area, list)) list.push(area);
+					entry.regions[region] = list.sort((a, b) => a.localeCompare(b));
+				}
+			}
+			// The lists depend on the shopper's cart, so nothing may share them.
+			return jsonResponse(
+				{ countries, areas },
+				{ headers: { "Cache-Control": "private, no-store" } },
+			);
 		},
 	},
 
