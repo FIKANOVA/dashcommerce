@@ -154,7 +154,7 @@ POST   /cart/currency                     Switch currency (empty cart only)
 POST   /cart/coupon                       Apply coupon
 DELETE /cart/coupon/remove?code={code}    Remove coupon
 POST   /cart/shipping-location            Set country + region + postal (hosted checkout pre-flight)
-GET    /cart/shipping-regions             Regions the shipping zones name, by country
+GET    /cart/shipping-regions             Regions the shipping zones name, by country, plus the places vendors in the cart charge by
 POST   /cart/shipping-address             Full address (embedded checkout)
 POST   /cart/contact                      Email + billing address
 POST   /cart/shipping-methods             List rates for current ship-to (merchant methods plus any registered live providers)
@@ -209,13 +209,39 @@ A product without the field, or with it off, sells as usual.
 
 A cart line and an order item both carry the variant's options as `attributes` (`{ "Size": "M" }`) and its `sku`. The cart, the checkout summary, the order pages, the emails and the line names sent to the payment provider all show them after the name: "Logo tee (Size: M)". Checkout reads them from the variant again, so the order keeps what was true when it was placed even if the variant is later edited or deleted. A storefront with its own cart should show `attributes` too, or two sizes of one product look the same.
 
+### Delivery fees by place
+
+A vendor's shipping rule charges one fee per order for the countries it covers. A rule for one country can also list places with their own fee:
+
+```json
+{
+	"countries": ["KE"],
+	"fee": { "KES": 90000 },
+	"places": [
+		{ "region": "30", "area": "Westlands", "fee": { "KES": 20000 } },
+		{ "region": "30", "fee": { "KES": 35000 } }
+	]
+}
+```
+
+`region` is a code from the country's list (`30` is Nairobi City; saving also accepts the name), and `area` is a town, district or estate, left out for the whole region. Fees are in minor units. The shopper's address decides: the area first, then the region, then the rule's own `fee`, which covers everywhere else. The order of the list never matters, and neither do case, accents or extra spaces in an area.
+
+- Leave the rule's `fee` empty (`{}`) to ship only to the places listed. Anywhere else is refused, never charged zero.
+- A place with no fee in the cart's currency is not shipped to in that currency; core doesn't fall back to a wider, cheaper fee.
+- The fee needs the shopper's region, so checkout lists every region of that country with no "Elsewhere", and payment answers 409 `shipping_location_required` until one is chosen.
+- A vendor can list up to 300 places. Rules without `places` work as before.
+
+The fee is worked out again when the shopper pays, and a changed total is shown first (409 `cart_totals_changed`). The order keeps the place each fee was charged for in `vendorShipping[].place`, and the order page shows it next to the address. The vendor is paid the fee in full. With Stripe's hosted page the shopper types the final address on Stripe, which can't re-price delivery, so compare the two before shipping.
+
+Admins edit places on the Vendors page and vendors on their settings page. Both take a list pasted from a spreadsheet, one place a line: region, area, fee.
+
 ### Vendor settings link
 
 Vendors have no login. An Admin sends a vendor a link with `POST /admin/vendors/settings-link` `{ vendorId }`, which answers `{ url, expiresAt, emailed }` and emails the link to the vendor when a mail transport exists. The link is `{site url}/vendor/settings#token=…`: the token sits in the URL fragment, which browsers do not send, and the page passes it to the `/vendor/settings` routes in the `X-Vendor-Token` header. The routes never read it from the query string or the body.
 
 The token names one vendor, is signed like the download and cart-restore tokens, and lasts 7 days. Sending a vendor a new link ends every link sent to them before, so that is also how to cut off a link that went astray. A suspended vendor's link is refused until they are unsuspended. Every refused token gets the same 401.
 
-Each route acts on the vendor in the token and no other: a vendor id in the request is ignored, another seller's coupon answers 404 like one that does not exist, and `GET /vendor/settings` returns the vendor's name, payout country, whether they have a payout account, why they cannot sell (`sellBlock`), their shipping rules and coupons, the store's currencies and the countries the provider pays in. It never returns account references, other vendors or settings. `onboarding-link` works on Stripe Connect only; with another provider the store adds the vendor's payout account on the Vendors page.
+Each route acts on the vendor in the token and no other: a vendor id in the request is ignored, another seller's coupon answers 404 like one that does not exist, and `GET /vendor/settings` returns the vendor's name, payout country, whether they have a payout account, why they cannot sell (`sellBlock`), their shipping rules and coupons, the store's currencies, the named regions a rule can list places in and the countries the provider pays in. It never returns account references, other vendors or settings. `onboarding-link` works on Stripe Connect only; with another provider the store adds the vendor's payout account on the Vendors page.
 
 **The page.** The link opens `/vendor/settings` on your site, so a marketplace store needs that page. Mount the `<VendorSettings>` component on it; it takes no props:
 
