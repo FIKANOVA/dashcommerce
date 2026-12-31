@@ -208,6 +208,37 @@ describe("getActiveSkin", () => {
 		expect(skin?.optionCss).toBe('html[data-skin="mine"]{--header-layout:stacked}');
 		expect(resolveStorefrontSkin).toBe(getActiveSkin);
 	});
+
+	it("gives an uploaded skin with options its dark mode too", async () => {
+		const colors = [{ token: "--color-bg", label: "Background", default: "#ffffff" }];
+		const schemes = [
+			{ id: "default", name: "Light", values: { "--color-bg": "#ffffff" } },
+			{ id: "night", name: "Night", values: { "--color-bg": "#111111" } },
+		];
+		const options = [
+			{ id: "wide", label: "Wide", type: "toggle", attr: "data-wide", default: true },
+		];
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings({
+				storefrontSkin: "mine",
+				uploadedSkinsIndex: {
+					mine: {
+						colorScheme: "light",
+						hash: "0123456789abcdef",
+						colors,
+						schemes,
+						darkScheme: "night",
+						options,
+					},
+				},
+			}),
+		);
+		expect(skin?.darkMode).toBe(true);
+		expect(skin?.colorCss).toContain("#111111");
+		expect(skin?.options).toEqual({ wide: true });
+		expect(Object.keys(skin?.optionAttrs ?? {})).toEqual(["data-wide"]);
+	});
 });
 
 describe("brand fonts on the storefront", () => {
