@@ -1,5 +1,41 @@
 # Changelog — @dashcommerce/core
 
+## 0.13.2
+
+### Patch Changes
+
+- [#267](https://github.com/emdashCommerce/dashcommerce/pull/267) [`77a9d86`](https://github.com/emdashCommerce/dashcommerce/commit/77a9d866f33ba9d3de3cef26cb547cbf480c6df9) Thanks [@moset15](https://github.com/moset15)! - Orders now say which variant was bought. A line's options (size, colour) and SKU were never saved on the order, so the vendor's new-order email, the receipt and the admin order page all showed only the product's name, and `/extension/orders/item` returned an empty `sku` and no `attributes`. Checkout now records both from the variant as it is at that moment, for online and counter sales. The vendor's email, the receipt, the thank-you page and the shopper's account show the options after the name, "Logo tee (Size: M, Colour: Black)", and the admin order page lists them above the SKU. A product without variants keeps its own SKU on the order. The shopper's order routes return `attributes` on each item that has them, but not the SKU; the authenticated `/extension/orders/item` route returns both. Orders placed before this change stay as they were.
+
+## 0.13.1
+
+### Patch Changes
+
+- [#275](https://github.com/emdashCommerce/dashcommerce/pull/275) [`40928b0`](https://github.com/emdashCommerce/dashcommerce/commit/40928b0c5b89c67bb781d6680132e1556ba80092) Thanks [@half2me](https://github.com/half2me)! - Fix the add-to-cart button re-rendering forever on a product page that passes no `variants`. The default was a new empty array on each render, so the effect that copies the prop into state ran, set state and rendered again.
+
+- [#276](https://github.com/emdashCommerce/dashcommerce/pull/276) [`df865fc`](https://github.com/emdashCommerce/dashcommerce/commit/df865fcddd12410aba138b6c407fe6d873d01935) Thanks [@half2me](https://github.com/half2me)! - `extension/orders` and `extension/events` return every row when followed page by page. Both asked storage for 200 rows, of which EmDash returns at most 100, returned the first `limit` of them, and gave the cursor for the next page, so with the default limit of 50 the other rows were never returned; `since` was only applied after the page was read. The time, the order and the limit are now part of the storage query. Pages come oldest change first across the whole list, not only within one page. Discard any cursor saved from an earlier version: the order has changed, so it would resume in the wrong place. Start again from `since` instead.
+
+- [#277](https://github.com/emdashCommerce/dashcommerce/pull/277) [`ea2c031`](https://github.com/emdashCommerce/dashcommerce/commit/ea2c0313ea3daaf01a1467a9545f612c0054415f) Thanks [@half2me](https://github.com/half2me)! - The revenue, top products, top customers and MRR reports count every order, line, customer and active subscription. They asked storage for 1,000 rows, but EmDash returns at most 100 a query, so a store past that saw figures for only part of its orders, without a warning. They now read page by page, as the dashboard revenue widget does.
+
+## 0.13.0
+
+### Minor Changes
+
+- [#272](https://github.com/emdashCommerce/dashcommerce/pull/272) [`421d6f3`](https://github.com/emdashCommerce/dashcommerce/commit/421d6f3e025dd17bae3e952771e3b5c6b3d0d5cb) Thanks [@cavewebs](https://github.com/cavewebs)! - Skins can declare customisation `options` in `dashcommerce-skin.json`. Appearance renders those select and toggle controls from the manifest, and `SkinHead` applies the saved values as HTML `data-*` attributes and CSS tokens so a template that already renders `<SkinHead />` does not need an npm update when a skin adds options.
+
+### Patch Changes
+
+- [#271](https://github.com/emdashCommerce/dashcommerce/pull/271) [`c506255`](https://github.com/emdashCommerce/dashcommerce/commit/c506255826b130a7cd84625321d35d805df316c4) Thanks [@cavewebs](https://github.com/cavewebs)! - Appearance and Settings now include quiet links to skins and extensions on the DashCommerce Marketplace.
+
+## 0.12.2
+
+### Patch Changes
+
+- [#264](https://github.com/emdashCommerce/dashcommerce/pull/264) [`7811d80`](https://github.com/emdashCommerce/dashcommerce/commit/7811d80181a838e072ca38021fe6328b4e2aca9b) Thanks [@moset15](https://github.com/moset15)! - Fix a new shopper's first item disappearing from the cart. Reading the cart no longer starts a session, so a slow read can't replace the cart the shopper has just added to.
+
+- [#255](https://github.com/emdashCommerce/dashcommerce/pull/255) [`439d4fb`](https://github.com/emdashCommerce/dashcommerce/commit/439d4fbce660fddb2741bdc528b5c4785d697424) Thanks [@moset15](https://github.com/moset15)! - Pressing Pay again now stops the shopper's earlier checkout attempt at the provider first, where the provider allows it, so both can't be paid. Core cancels the Stripe card form's PaymentIntent, and calls a provider's new optional `cancelCheckout` for any other checkout; the Stripe adapter expires the Checkout Session. If the earlier attempt is paid or its payment is still going through, `checkout/create-intent` and `checkout/create-session` answer 409 `earlier_payment_processing`, make no new payment, draft, stock hold or free order, and both checkout forms show the new storefront text `checkout.earlierPaymentProcessing`. A provider error lets the new attempt go ahead, with a warning in the log. Core keeps one `attempt:<sessionId>` record per cart session, deleted when that attempt's order is created, or when its Stripe Checkout Session ends without one (expired, a failed bank debit, or a subscription whose first payment is still on its way). The conformance kit checks `cancelCheckout` when a provider has it.
+
+- [#259](https://github.com/emdashCommerce/dashcommerce/pull/259) [`a5369b4`](https://github.com/emdashCommerce/dashcommerce/commit/a5369b46244ceb2e8acee5e608d58991134db828) Thanks [@moset15](https://github.com/moset15)! - Pausing or resuming a Stripe subscription from the admin now saves Stripe's reply to the subscription at once, so the row shows Paused and its Resume button (or Active again) without waiting for the `customer.subscription.updated` webhook. Each pause and resume is its own request to Stripe, so pausing again soon after a resume really pauses; before, Stripe replayed its first answer to the repeated request key. The webhook still updates the row as before. Keep is unchanged: it waits for the webhook, so a repeated Keep reuses its request key.
+
 ## 0.12.1
 
 ### Patch Changes

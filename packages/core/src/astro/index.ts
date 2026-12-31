@@ -40,6 +40,7 @@ export {
 	SKIN_PREVIEW_PARAM,
 	getActiveSkin,
 	hasSkinPreviewParam,
+	resolveStorefrontSkin,
 	withoutSkinParam,
 } from "./skins";
 export {
@@ -58,6 +59,18 @@ export {
 	toColorInputValue,
 	tokenRole,
 } from "./skin-colors";
+export {
+	type SkinOptionChoice,
+	type SkinOptionDef,
+	type SkinOptionValues,
+	type StorefrontSkinOptions,
+	buildSkinOptionCss,
+	optionHtmlAttrsFrom,
+	parseSkinOptionsSetting,
+	resolveSkinOptionValues,
+	sanitizeOptionValue,
+	skinOptionHtmlAttrs,
+} from "./skin-options";
 export { BUILTIN_SKINS, type BuiltinSkin } from "./skins-builtin.generated";
 export {
 	STOREFRONT_TEXT_DEFAULTS,

@@ -8,6 +8,7 @@
  */
 
 import type { SkinColorSchemeDef, SkinColorToken } from "./skin-colors";
+import type { SkinOptionDef } from "./skin-options";
 
 /** Skin ids: `^[a-z][a-z0-9-]{1,39}$`. */
 export const SKIN_ID_PATTERN = /^[a-z][a-z0-9-]{1,39}$/;
@@ -48,6 +49,12 @@ export const ALLOW_SKIN_PREVIEW_SETTING = "allowSkinPreview";
  */
 export const STOREFRONT_SKIN_COLORS_SETTING = "storefrontSkinColors";
 /**
+ * Per-skin option overrides: `{ [skinId]: { [optionId]: string | boolean } }`.
+ * Applied only while that skin is active or previewed. Not writable through
+ * the generic settings route (use `POST admin/skins/options`).
+ */
+export const STOREFRONT_SKIN_OPTIONS_SETTING = "storefrontSkinOptions";
+/**
  * Internal setting the plugin keeps in sync with its `skins` storage
  * collection: what the storefront needs to link an uploaded skin, keyed by
  * id. Not writable through the settings route.
@@ -68,6 +75,8 @@ export interface SkinLinkInfo {
 	schemes?: SkinColorSchemeDef[];
 	/** Id of the scheme shown in dark mode. */
 	darkScheme?: string;
+	/** Optional customisation options declared on the skin manifest. */
+	options?: SkinOptionDef[];
 }
 
 export function skinCssHref(id: string, hash: string): string {
