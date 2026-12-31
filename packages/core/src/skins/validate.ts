@@ -11,13 +11,18 @@
  */
 
 import postcss from "postcss";
-import { validateDarkScheme, validateManifestColorFields } from "../astro/skin-colors";
-import type { SkinColorSchemeDef, SkinColorToken } from "../astro/skin-colors";
+import {
+	type SkinColorSchemeDef,
+	type SkinColorToken,
+	validateDarkScheme,
+	validateManifestColorFields,
+} from "../astro/skin-colors";
 import {
 	SKIN_FONTS_PATTERN,
 	SKIN_FONTS_PATTERN_SOURCE,
 	SKIN_ID_PATTERN,
 } from "../astro/skin-contract";
+import { type SkinOptionDef, validateManifestOptionFields } from "../astro/skin-options";
 import { CORE_CLASSES } from "./core-classes.generated";
 
 export const REQUIRED_TOKENS = [
@@ -73,6 +78,7 @@ const MANIFEST_KEYS = new Set([
 	"colors",
 	"schemes",
 	"darkScheme",
+	"options",
 ]);
 
 export const FONTS_PATTERN_SOURCE = SKIN_FONTS_PATTERN_SOURCE;
@@ -579,6 +585,7 @@ export interface SkinManifest {
 	colors?: SkinColorToken[];
 	schemes?: SkinColorSchemeDef[];
 	darkScheme?: string;
+	options?: SkinOptionDef[];
 }
 
 export function validateManifest(input: unknown): string[] {
@@ -652,6 +659,7 @@ export function validateManifest(input: unknown): string[] {
 		}
 	}
 	errors.push(...validateManifestColorFields(m), ...validateDarkScheme(m));
+	errors.push(...validateManifestOptionFields(m));
 	return errors;
 }
 

@@ -34,6 +34,7 @@ import {
 	SKIN_PREVIEW_HEADING_PARAM,
 	SKIN_PREVIEW_PARAM,
 	STOREFRONT_SKIN_COLORS_SETTING,
+	STOREFRONT_SKIN_OPTIONS_SETTING,
 	STOREFRONT_SKIN_SETTING,
 	type SkinColorScheme,
 	type SkinLinkInfo,
@@ -42,6 +43,15 @@ import {
 	skinCssHref,
 	skinFontsHref,
 } from "./skin-contract";
+import {
+	type SkinOptionDef,
+	type SkinOptionValues,
+	buildSkinOptionCss,
+	optionFieldsFrom,
+	optionHtmlAttrsFrom,
+	parseSkinOptionsSetting,
+	resolveSkinOptionValues,
+} from "./skin-options";
 import { BUILTIN_SKINS } from "./skins-builtin.generated";
 
 export {
@@ -72,6 +82,15 @@ export interface ActiveSkin {
 	colorsHref: string | null;
 	/** True when the skin comes from a `?skin=` preview or the `dc_skin` cookie. */
 	preview: boolean;
+	/** Effective option values: manifest defaults overlaid by saved overrides. */
+	options: SkinOptionValues;
+	/** HTML `data-*` attributes for those options. */
+	optionAttrs: Record<string, string>;
+	/**
+	 * Scoped option-token CSS (`html[data-skin="id"]{--token:…}`), or "" when
+	 * the skin has no token-bound options.
+	 */
+	optionCss: string;
 }
 
 interface CookieJar {
@@ -106,8 +125,12 @@ function isAdminVisitor(locals: SkinRequest["locals"]): boolean {
 	return typeof user?.role === "number" && user.role >= ADMIN_ROLE;
 }
 
-function paletteFrom(source: unknown): Partial<SkinPalette> {
-	return colorFieldsFrom(source) ?? {};
+function paletteFrom(source: unknown): Partial<SkinPalette> & { options?: SkinOptionDef[] } {
+	const options = optionFieldsFrom(source);
+	return {
+		...(colorFieldsFrom(source) ?? {}),
+		...(options.length > 0 ? { options } : {}),
+	};
 }
 
 function builtinLink(id: string): SkinLinkInfo | null {
@@ -209,6 +232,7 @@ export async function getActiveSkin(
 		link: SkinLinkInfo,
 		preview: boolean,
 		selectionRaw: unknown,
+		optionsRaw: unknown,
 		previewFonts?: BrandFonts,
 	): Promise<ActiveSkin> => {
 		const stored = parseColorSelection(selectionRaw);
@@ -224,6 +248,11 @@ export async function getActiveSkin(
 			link.darkScheme,
 		);
 		const colorCssHash = await skinColorCssHash(colorCss);
+		const defs = link.options ?? [];
+		const savedOptions = parseSkinOptionsSetting(optionsRaw)[id];
+		const options = resolveSkinOptionValues(defs, savedOptions);
+		const optionAttrs = optionHtmlAttrsFrom(defs, options);
+		const optionCss = buildSkinOptionCss(id, defs, options);
 		return {
 			id,
 			colorScheme: link.colorScheme,
@@ -235,6 +264,9 @@ export async function getActiveSkin(
 			colorCssHash,
 			colorsHref: colorCss ? skinColorsHref(id, colorCssHash, previewFonts) : null,
 			preview,
+			options,
+			optionAttrs,
+			optionCss,
 		};
 	};
 
@@ -255,13 +287,14 @@ export async function getActiveSkin(
 					setPreviewCookie(astro.cookies, requested);
 				}
 				const selection = await readSetting(STOREFRONT_SKIN_COLORS_SETTING);
+				const optionOverrides = await readSetting(STOREFRONT_SKIN_OPTIONS_SETTING);
 				const previewFonts = fontPreview
 					? (parseBrandFonts({
 							heading: q.get(SKIN_PREVIEW_HEADING_PARAM),
 							body: q.get(SKIN_PREVIEW_BODY_PARAM),
 						}) ?? {})
 					: undefined;
-				return toActive(requested, link, true, selection, previewFonts);
+				return toActive(requested, link, true, selection, optionOverrides, previewFonts);
 			}
 			// Unknown id: drop a stale cookie and fall back to the store's skin.
 			if (param === null) clearPreviewCookie(astro.cookies);
@@ -273,5 +306,12 @@ export async function getActiveSkin(
 	const link = await resolve(stored);
 	if (!link) return null;
 	const selection = await readSetting(STOREFRONT_SKIN_COLORS_SETTING);
-	return toActive(stored, link, false, selection);
+	const optionOverrides = await readSetting(STOREFRONT_SKIN_OPTIONS_SETTING);
+	return toActive(stored, link, false, selection, optionOverrides);
 }
+
+/**
+ * Alias of `getActiveSkin`. Layouts that already call this (or `getActiveSkin`)
+ * pick up skin `options` without a template update.
+ */
+export const resolveStorefrontSkin = getActiveSkin;

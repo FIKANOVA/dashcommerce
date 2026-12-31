@@ -9,6 +9,7 @@ import {
 	SKIN_PREVIEW_COOKIE,
 	getActiveSkin,
 	hasSkinPreviewParam,
+	resolveStorefrontSkin,
 	withoutSkinParam,
 } from "../src/astro/skins";
 import { BUILTIN_SKINS } from "../src/astro/skins-builtin.generated";
@@ -63,6 +64,9 @@ describe("getActiveSkin", () => {
 			colorCssHash: "0",
 			colorsHref: null,
 			preview: false,
+			options: {},
+			optionAttrs: {},
+			optionCss: "",
 		});
 	});
 
@@ -173,6 +177,37 @@ describe("getActiveSkin", () => {
 		expect(skin?.id).toBe("bold");
 		expect(skin?.colorCss).toBe("");
 	});
+
+	it("resolves uploaded skin options onto attrs and CSS tokens", async () => {
+		const options = [
+			{
+				id: "headerLayout",
+				label: "Header layout",
+				type: "select",
+				attr: "data-header-layout",
+				token: "--header-layout",
+				default: "split",
+				choices: [
+					{ value: "split", label: "Split" },
+					{ value: "stacked", label: "Stacked" },
+				],
+			},
+		];
+		const skin = await getActiveSkin(
+			{ url: new URL("https://s.example/"), cookies: jar() },
+			settings({
+				storefrontSkin: "mine",
+				uploadedSkinsIndex: {
+					mine: { colorScheme: "light", hash: "0123456789abcdef", options },
+				},
+				storefrontSkinOptions: { mine: { headerLayout: "stacked" } },
+			}),
+		);
+		expect(skin?.options).toEqual({ headerLayout: "stacked" });
+		expect(skin?.optionAttrs).toEqual({ "data-header-layout": "stacked" });
+		expect(skin?.optionCss).toBe('html[data-skin="mine"]{--header-layout:stacked}');
+		expect(resolveStorefrontSkin).toBe(getActiveSkin);
+	});
 });
 
 describe("brand fonts on the storefront", () => {
@@ -261,5 +296,8 @@ describe("SkinHead colours", () => {
 		const brand = src.indexOf('<link rel="stylesheet" href={skin.brandFontsHref}');
 		expect(brand).toBeGreaterThan(src.indexOf("href={skin.fontsHref}"));
 		expect(src).toContain("(skin.fontsHref || skin.brandFontsHref)");
+		expect(src).toContain("set:html={skin.optionCss}");
+		expect(src).toContain("dcSkinOptionAttrs");
+		expect(src).toContain("document.documentElement");
 	});
 });
